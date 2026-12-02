@@ -24,13 +24,14 @@ def fill_missing_data():
 _ALBUMS, _YEARS = "albums", "years"
 
 
-def fill_missing_for_import(result) -> None:
+def fill_missing_for_import(result, steps=None) -> None:
     """At the end of an import (mp3 tags, a YouTube playlist, Leina Radio's
     requests): which missing data to fill in for its songs - added or found
     already there (`result.entries`, an ImportResult) - in one checkbox list,
     then those steps for just these songs, with the entries they were read
     from (a title's year, "Legenda (1991)", for the years). Genres aren't
-    offered yet. Albums go first: Years looks a song with an album up by it."""
+    offered yet. Albums go first: Years looks a song with an album up by it.
+    `steps` ("albums" / "years") answers the list without asking (mdcli)."""
     entries = getattr(result, "entries", None) or {}
     if not entries:
         return
@@ -48,7 +49,7 @@ def fill_missing_for_import(result) -> None:
                                                 f"by the album, else the title)", value=_YEARS, checked=True))
     if not choices:
         return
-    picked = questionary.checkbox(
+    picked = [choice.value for choice in choices if choice.value in steps] if steps is not None else questionary.checkbox(
         f"Fill in missing data for the {len(songs)} imported song(s)? (space toggles, enter confirms, "
         f"nothing ticked = no)", choices=choices).ask()
     if not picked:

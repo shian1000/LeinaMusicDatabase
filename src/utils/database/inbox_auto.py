@@ -472,7 +472,7 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
             case.auto_note = ("adding a song waits for your approval (or a rule of yours in "
                               "Settings -> Automation -> My rules)")
         return
-    from utils.discoveries.import_engine import LocalSongMatcher, run_import_batch
+    from utils.discoveries.import_engine import LocalSongMatcher, run_import_batch, same_name_artists
     from utils.ui.prompts import unattended
 
     matcher = LocalSongMatcher(session)
@@ -481,6 +481,11 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
         artist, title = case.suggested or (case.latest.artist, case.latest.title)
         if not (artist and title):
             case.auto_note = "it has no artist or no title to be added as"
+            continue
+        # Which of them it is, only the owner tells (2026-12-01: "Rondo" went to "Рондо") - no rule overrides it
+        if len(several := same_name_artists(artist, session)) > 1:
+            case.auto_note = (f'several artists go by "{artist}": '
+                              + ", ".join(f"{a.name} (#{a.id})" for a in several))
             continue
         sender = _sender_of(case, senders)
         case.auto_facts = song_request_facts(case, artist, title, senders, matcher,

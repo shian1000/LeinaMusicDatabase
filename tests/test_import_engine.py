@@ -33,6 +33,7 @@ def env(tmp_path, monkeypatch):
     session = sessionmaker(bind=engine)()
     monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", (session, None))
     monkeypatch.setattr(ie, "_SPELL_CHECK_CACHE", {})
+    monkeypatch.setattr(ie, "_VIDEO_CHANNELS", {})
     monkeypatch.setattr(ie.spellcheck_cache, "save", lambda: None)
 
     spelling = {}  # artist (or (artist, title)) -> what MusicBrainz "corrects" it to
@@ -530,6 +531,108 @@ def test_a_new_song_takes_musicbrainz_accents_but_not_its_case(env, unattended):
     assert _songs(session) == [("Bojana Vunturišević", "Kese etikete"), ("Detour", "Ljubav"),
                                ("Detour", "Plešem sama"), ("Ūkanose", "Gintariniai Kariai")]
     assert env["questions"] == []
+
+
+def test_musicbrainz_accents_arent_taken_over_the_channels_plain_spelling(env, monkeypatch):
+    # 2026-12-01, "Download (2018.10)": "KASTYTIS KERBEDIS - Sustok, traukinį"
+    # (video SUXPM3Lxfk8, channel "Kastytis Kerbedis Official") was added as
+    # "Kąstytis Kerbedis", MusicBrainz's own misspelling
+    from utils.common.sanitize import SOURCE_REQUEST, sanitize_metadata
+    from utils.common.song_entry import SongEntry
+    from utils.youtube import import_from_playlist
+
+    fetched = []
+    videos = {"SUXPM3Lxfk8": {"channel": "Kastytis Kerbedis Official", "title": "KASTYTIS KERBEDIS - Sustok, traukinį"},
+              "plesem01": {"channel": "Detour", "title": "Detour - Plesem sama"}}
+    monkeypatch.setattr(import_from_playlist, "fetch_video_info",
+                        lambda video_id: fetched.append(video_id) or videos.get(video_id))
+    env["spelling"][("KASTYTIS KERBEDIS", "Sustok, traukinį")] = {
+        "found": True, "corrected_artist": "Kąstytis Kerbedis", "corrected_title": "Sustok, traukinį"}
+    env["spelling"][("Detour", "Plesem sama")] = {"found": True, "corrected_artist": "Detour",
+                                                   "corrected_title": "Plešem sama"}
+
+    def request(artist, title, video_id):
+        return sanitize_metadata(SongEntry({"artist_name": artist, "title": title, "feat_artists": [],
+                                            "youtube_video_id": video_id}, source=SOURCE_REQUEST), SOURCE_REQUEST)
+
+    ie.run_import_batch([request("KASTYTIS KERBEDIS", "Sustok, traukinį", "SUXPM3Lxfk8"),
+                         request("Detour", "Plesem sama", "plesem01")])
+
+    assert _songs(env["session"]) == [("Detour", "Plešem sama"), ("KASTYTIS KERBEDIS", "Sustok, traukinį")]
+    assert fetched == ["SUXPM3Lxfk8", "plesem01"]  # only where MusicBrainz adds accents
+    # a channel spelling it with the accents leaves them, and the playlist import's channel is used as read
+    accented = SongEntry({"artist_name": "Kastytis Kerbedis", "title": "Sustok, traukinį"},
+                         source="youtube", channel="Kąstytis Kerbedis")
+    env["spelling"][("Kastytis Kerbedis", "Sustok, traukinį")] = env["spelling"][("KASTYTIS KERBEDIS", "Sustok, traukinį")]
+    assert ie.musicbrainz_accents(accented, "corrected_artist") == "Kąstytis Kerbedis"
+    accented.channel = "KastytisKerbedisOfficial"  # not the name's words
+    assert ie.musicbrainz_accents(accented, "corrected_artist") == "Kąstytis Kerbedis"
+    accented.channel = "Kastytis Kerbedis - Topic"
+    assert ie.musicbrainz_accents(accented, "corrected_artist") is None
+    assert fetched == ["SUXPM3Lxfk8", "plesem01"]
+
+
+def _rondos(session):
+    # 2026-12-01: a request for the Lithuanian "Rondo" went to the Russian
+    # "Рондо" (Latin form "Rondo"), which was the only one then
+    russian = _artist(session, "Рондо", "Kaskadior", id=307, name_latin="Rondo")
+    lithuanian = _artist(session, "Rondo", "Eglė mano sesė", id=5113)
+    return russian, lithuanian
+
+
+def test_an_artist_name_several_artists_go_by_is_asked(env, monkeypatch):
+    from utils.ui import prompts
+
+    session = env["session"]
+    russian, _ = _rondos(session)
+    asked = []
+    monkeypatch.setattr(prompts, "choose", lambda question, choices, back="Back": asked.append(
+        (question, [c.title for c in choices], back)) or choices[0].value)
+
+    songs = ie.run_import_batch([_entry("Rondo", "Margarita"), _entry("RONDO", "Laikas")])
+
+    assert asked == [('Which artist is "Rondo"?', ["Рондо (#307)", "Rondo (#5113)", 'A new artist "Rondo"'], "Skip it")]
+    assert [song.artist_id for song in songs] == [russian.id, russian.id]  # asked once for the name
+    assert ("Рондо", "Margarita") in _songs(session) and ("Рондо", "Laikas") in _songs(session)
+
+
+def test_a_new_artist_of_a_name_several_go_by(env, monkeypatch):
+    from utils.ui import prompts
+
+    session = env["session"]
+    _rondos(session)
+    monkeypatch.setattr(prompts, "choose", lambda question, choices, back="Back": choices[-1].value)
+
+    [song] = ie.run_import_batch([_entry("Рондо", "Margarita")])  # "Рондо" is the Lithuanian's "Rondo" too
+
+    assert song.artist.name == "Рондо" and song.artist.id not in (307, 5113)
+
+
+def test_an_artist_name_several_go_by_is_never_picked_unattended(env):
+    from utils.ui.prompts import unattended
+
+    session = env["session"]
+    _rondos(session)
+    _artist(session, "BECK", "Moon on the Water")
+    _artist(session, "Beck", "Loser")
+
+    with unattended():
+        result = ie.run_import_batch([_entry("Rondo", "Margarita"), _entry("Beck", "Devils Haircut")])
+
+    assert result == [] and session.query(Song).count() == 4
+
+
+def test_one_artist_by_its_latin_form_is_still_found_unasked(env, monkeypatch):
+    from utils.ui import prompts
+
+    session = env["session"]
+    russian = _artist(session, "Рондо", "Kaskadior", id=307, name_latin="Rondo")
+    monkeypatch.setattr(prompts, "choose", lambda *a, **kw: pytest.fail("asked"))
+
+    [song] = ie.run_import_batch([_entry("Rondo", "Margarita")])
+
+    assert song.artist_id == russian.id
+    assert ie.same_name_artists("rondo", session) == [russian]
 
 
 def test_an_artist_written_with_and_is_the_one_written_with_a_plus(env):

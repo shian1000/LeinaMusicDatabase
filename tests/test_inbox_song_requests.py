@@ -226,7 +226,7 @@ def test_an_unknown_channel_suggests_the_artist_from_the_title_even_a_new_one(en
     ("Some Uploads", "Бумбокс і", None),
     ("Some Uploads", "Air Безодня", None),                     # a short lone name starts many titles
     ("Some Uploads", "Бумбоксы Безодня", None),                # not exactly the name
-    ("Some Uploads", "Безодня Бумбокс", None),
+    ("Some Uploads", "Безодня Бумбокс", ("Бумбокс", "Безодня")),  # ending with one: an uploader's channel
     # only a bracket left for the title: the song's title was the channel
     ("I Follow Rivers", "Бумбокс (La Vie d'Adèle)", ("Бумбокс", "I Follow Rivers")),
     ("Some Uploads", "Бумбокс (Original)", ("Бумбокс", "Some Uploads")),  # brackets aside: swapped
@@ -247,7 +247,9 @@ def test_a_title_without_a_separator_starting_with_known_artists_suggests_them(e
     (None, "Безодня BoomBox", ("Бумбокс", "Безодня")),                 # a synonym
     (None, "Безодня (Live) Okean Elzy", ("Okean Elzy", "Безодня (Live)")),
     (None, "Безодня, Бумбокс", ("Бумбокс", "Безодня")),
-    ("Some Uploads", "Безодня Бумбокс", None),  # a channel is the likelier artist
+    # a channel music.db doesn't know is an uploader's ("sonka1965", 2026-12-01)
+    ("Some Uploads", "Безодня Бумбокс", ("Бумбокс", "Безодня")),
+    ("Okean Elzy", "Безодня Бумбокс", None),    # a known artist's channel is the likelier artist
     (None, "Бумбокс", None),                    # nothing left for the title
     (None, "(Live) Бумбокс", None),
     (None, "Безодня Air", None),                # a short lone name ends many titles
@@ -317,6 +319,34 @@ def test_a_title_ending_with_its_artist_finds_the_song_in_the_database(env):
 
     assert case.status == sr.ALREADY_IN_DATABASE
     assert case.existing.id == 2
+
+
+def test_a_title_ending_with_a_known_artist_on_an_unknown_channel_is_split(env):
+    # 2026-12-01, "Download (2018.10)": the uploader "sonka1965" / "Zacznij od
+    # Bacha Zbigniew Wodecki" - music.db has Zbigniew Wodecki's "Zacznij od Bacha" (#645)
+    wodecki = Artist(id=60, name="Zbigniew Wodecki")
+    song = Song(id=645, title="Zacznij od Bacha", artist=wodecki)
+    env["session"].add(song)
+    env["session"].commit()
+    env["matcher"].songs.append(song)
+    env["matcher"].artists.append(wodecki)
+    _request(env["inbox"], "2026-12-01_10-00-00_001.db",
+             [{"title": "Zacznij od Bacha Zbigniew Wodecki", "artist": "sonka1965", "youtube_video_id": "bach01"}])
+
+    _, [case] = _cases(env)
+
+    assert case.suggested == ("Zbigniew Wodecki", "Zacznij od Bacha")
+    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == 645
+
+
+def test_a_title_ending_with_a_known_artist_on_a_known_artists_channel_isnt_split(env):
+    wodecki = Artist(id=60, name="Zbigniew Wodecki")
+    env["matcher"].artists.append(wodecki)
+
+    # Elise Trouw's own upload of a song named after another artist stays hers
+    assert sr.suggested_artist_title("Elise Trouw", "Zacznij od Bacha Zbigniew Wodecki", env["matcher"]) is None
+    assert sr.suggested_artist_title("sonka1965", "Zacznij od Bacha Zbigniew Wodeck", env["matcher"]) is None  # never fuzzy
+    assert sr.suggested_artist_title("Release", "Zacznij od Bacha Zbigniew Wodecki", env["matcher"]) is None
 
 
 @pytest.mark.parametrize("title, found", [
@@ -1442,12 +1472,82 @@ def test_the_pass_doesnt_add_a_title_an_artist_of_a_related_name_has(env, monkey
     automation_settings.CONFIG_PATH.unlink()
 
 
+def test_the_pass_doesnt_add_a_title_an_artist_ending_the_requested_name_has(env, monkeypatch):
+    # 2026-12-01, "Download (2018.10)": "Carlos Santana - Bella" was added as a
+    # new artist next to "Santana - Bella" (#675)
+    from utils.common import automation_settings
+    session = env["session"]
+    santana = Artist(id=675, name="Santana")
+    session.add_all([santana, Song(id=675, title="Bella", artist=santana)])
+    session.commit()
+    env["matcher"].artists.append(santana)
+    imported = _rule_adds_everything(monkeypatch, env)
+    _request(env["inbox"], "2026-12-01_10-00-00_001.db", [
+        {"title": "Bella", "artist": "Carlos Santana", "youtube_video_id": "bella01"},
+        {"title": "Oye Como Va", "artist": "Carlos Santana"}])
+
+    result = ia.auto_resolve(session, pr.read_new_requests())
+
+    assert [(e.artist, e.title) for e in imported] == [("Carlos Santana", "Oye Como Va")]
+    assert result.to_review == 1
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    [case] = [c for c in cases if c.latest.title == "Bella"]
+    pr.load_case_checks([case], 24)
+    assert '"Santana" (#675) has "Bella" already' in case.auto_note
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def test_an_artist_found_normally_isnt_related_by_the_end_of_its_name(env, monkeypatch):
+    from utils.common import automation_settings
+    session = env["session"]
+    santana, carlos = Artist(id=675, name="Santana"), Artist(id=676, name="Carlos Santana")
+    session.add_all([santana, carlos, Song(id=675, title="Bella", artist=santana)])
+    session.commit()
+    env["matcher"].artists.extend([santana, carlos])
+    imported = _rule_adds_everything(monkeypatch, env)
+    _request(env["inbox"], "2026-12-01_10-00-00_001.db", [
+        {"title": "Bella", "artist": "Carlos Santana", "youtube_video_id": "bella01"}])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert [(e.artist, e.title) for e in imported] == [("Carlos Santana", "Bella")]
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def test_the_pass_leaves_a_request_by_a_name_several_artists_go_by(env, monkeypatch):
+    # 2026-12-01: "Rondo" (Lithuanian) was credited to "Рондо" (Russian, Latin form "Rondo")
+    from utils.common import automation_settings
+    session = env["session"]
+    russian = Artist(id=307, name="Рондо", name_latin="Rondo")
+    lithuanian = Artist(id=5113, name="Rondo")
+    session.add_all([russian, lithuanian])
+    session.commit()
+    env["matcher"].artists.extend([russian, lithuanian])
+    imported = _rule_adds_everything(monkeypatch, env)
+    _request(env["inbox"], "2026-12-01_10-00-00_001.db", [
+        {"title": "Margarita", "artist": "Rondo", "youtube_video_id": "rondo01"},
+        {"title": "Moji drugovi", "artist": "Bajaga"}])
+
+    result = ia.auto_resolve(session, pr.read_new_requests())
+
+    assert [(e.artist, e.title) for e in imported] == [("Bajaga", "Moji drugovi")]
+    assert result.to_review == 1
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    [case] = [c for c in cases if c.latest.title == "Margarita"]
+    pr.load_case_checks([case], 24)
+    assert case.auto_note == 'several artists go by "Rondo": Рондо (#307), Rondo (#5113)'
+    automation_settings.CONFIG_PATH.unlink()
+
+
 def test_related_artist_names():
     assert sr.related_artist_names("Bajaga", "Bajaga i Instruktori")
     assert sr.related_artist_names("BAJAGA I INSTRUKTORI", "bajaga")
     assert not sr.related_artist_names("Bajaga", "Bajagan")
     assert not sr.related_artist_names("Air", "Air Supply")  # too short to tell
     assert not sr.related_artist_names("Bajaga", "Ruski voz")
+    assert not sr.related_artist_names("Carlos Santana", "Santana")  # only for an unknown artist
+    assert sr._related_keys("carlos santana", "santana", ending=True)
+    assert not sr._related_keys("the air", "air", ending=True)  # too short to tell
 
 
 def test_a_label_part_needs_its_year():

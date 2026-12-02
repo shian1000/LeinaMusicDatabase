@@ -109,6 +109,19 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
         recording, release = pair
         return not _is_queried_song(recording, title), _release_group_year(recordings, release) or 9999
 
+    # The song's own recordings before a version's, even a reissue of its
+    # album: Muse's "Sing for Absolution" got "Black Holes and Revelations"
+    # (2006), a bonus Glastonbury live track ("live, 2004-06-27: ..."), over
+    # the 2020 "Absolution" edition the first 5 hits had (2026-12-01)
+    for own_song in (True, False):
+        found = _pick_among([r for r in recordings if _is_queried_song(r, title) == own_song], counts, album_rank)
+        if found[0] is not None:
+            return found
+    return None, None, None
+
+
+def _pick_among(recordings, counts, album_rank) -> tuple:
+    """_pick_release_with_entry()'s choice among `recordings`."""
     # A reissue only when nothing else is left: Czesław Niemen's "Dziwny jest
     # ten świat" (1967) is among the hits only as its 1991 edition
     for reissues in (False, True):
@@ -244,7 +257,7 @@ def _album_year(recordings, recording, release, first_appearances) -> int | None
     if year is None or (first and year > first):
         own = _release_group_first_year(release.get("release-group", {}).get("id"))
         year = min(y for y in (year, own) if y) if (year or own) else None
-    return year
+    return _original_album_year(release, recording, year)
 
 
 def _album_result(title: str, recording, release, artist: str, recordings) -> DiscoveryResult:
@@ -432,6 +445,7 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
         if result:
             found = _album_result(result, result_recording, result_release, artist, recordings)
             if (result_release.get("release-group", {}).get("primary-type") == "Album"
+                    and _is_queried_song(result_recording, song)
                     and not _is_various_artists_release(result_release)
                     and not _is_reissue(result_release, result_recording, recordings, _first_appearances(recordings))):
                 return found
@@ -496,6 +510,40 @@ def _extract_year(date_str: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
+# A release's disambiguation or title saying it is a later edition of an album
+_LATER_EDITION_RE = re.compile(r"\b(?:remaster(?:ed)?|re-?issue[ds]?|anniversary|expanded|deluxe)\b", re.IGNORECASE)
+
+
+def _original_album_year(release, recording, year: int | None) -> int | None:
+    """For a release that says it is a later edition ("Remastered"), the
+    earliest year of an album of the same title by the same artist
+    (MusicBrainz artist id) when earlier than `year`, else `year`. MusicBrainz
+    files some reissues as a release group of their own, which the searches
+    by name may be all that find: Hiroshi Yoshimura's "Green" (1986, credited
+    "吉村弘") was found only as its 2020 "Hiroshi Yoshimura = 吉村弘" edition
+    (2026-12-01). One more request, only for such a release."""
+    if not year or not _LATER_EDITION_RE.search(f'{release.get("disambiguation") or ""} {release.get("title") or ""}'):
+        return year
+    ids = sorted(_artist_ids(release.get("artist-credit")) or _artist_ids((recording or {}).get("artist-credit")))
+    title = _release_title(release)
+    if not ids or not title:
+        return year
+    query = f'releasegroup:{lucene_quote(title)} AND ({" OR ".join(f"arid:{i}" for i in ids)})'
+    try:
+        with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
+            groups = musicbrainzngs.search_release_groups(query=query, limit=10).get("release-group-list", [])
+    except musicbrainzngs.WebServiceError as e:
+        flog(f"[MusicBrainz] error for the first edition of '{title}': {e}")
+        return year
+    primary = release.get("release-group", {}).get("primary-type")
+    years = [_extract_year(group.get("first-release-date")) for group in groups
+             if title_resembles(title, group.get("title", ""), allow_subtitle=False)
+             and group.get("primary-type") == primary
+             and not any(t in _SKIPPED_SECONDARY_TYPES for t in group.get("secondary-type-list", []))]
+    years = [y for y in years if y and MIN_PLAUSIBLE_RELEASE_YEAR <= y < year]
+    return min(years, default=year)
+
+
 def _release_year_from_artist_recordings(artist: str, album: str, delay: float) -> YearDiscoveryResult | None:
     """Album-mode fallback: a release this artist has a recording on.
 
@@ -520,7 +568,7 @@ def _release_year_from_artist_recordings(artist: str, album: str, delay: float) 
             title = release.get("title", "")
             if not title_resembles(album, title, allow_subtitle=allow_subtitle):
                 continue
-            year = _release_year(release)
+            year = _original_album_year(release, recording, _release_year(release))
             if year:
                 time.sleep(delay)
                 return YearDiscoveryResult(year=year, matched_title=title,
@@ -563,14 +611,15 @@ def get_release_year(artist: str, query: str, is_single: bool, delay: float = 1.
             # reissue's year, the earliest of a recording titled like the song
             # first - not the first listed: Josipa Lisac's "O jednoj mladosti"
             # (1973) got a 2018 studio session's year
-            dated = [(not _is_queried_song(recording, query), year, recording)
+            dated = [(not _is_queried_song(recording, query), year, recording, release)
                      for recording in recordings for release in recording.get("release-list", [])
                      if _release_counts(release, recording, artist)
                      and not _is_reissue(release, recording, recordings, first_appearances)
                      and (year := _release_year(release))]
             if not dated:
                 return None
-            _, year, recording = min(dated, key=lambda entry: entry[:2])
+            _, year, recording, release = min(dated, key=lambda entry: entry[:2])
+            year = _original_album_year(release, recording, year)
             time.sleep(delay)
             matched_title, matched_artist = _recording_title_artist(recording, artist)
             return YearDiscoveryResult(year=year, matched_title=matched_title, matched_artist=matched_artist)

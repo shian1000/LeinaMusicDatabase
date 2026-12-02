@@ -669,8 +669,8 @@ def _show_song_request(case, position: str) -> None:
     _show_auto_note(case)
 
 
-def _ask_song_request(case):
-    """(_ADD, artist, title, full_album), _REJECT_SONG, _SKIP or _STOP. A
+def _song_request_choices(case) -> list:
+    """The answers offered for a song request, the first one pre-selected. A
     request as long as a full album or a mix (full_album_offer()) is offered
     as one first: mixes are added, not rejected (owner, 2026-11-26)."""
     report = case.latest
@@ -679,7 +679,7 @@ def _ask_song_request(case):
     as_full_album = ([questionary.Choice([("", "Add it as a full album / mix ("),
                                           *song_tokens(report.artist, report.title), ("", ")")], _ADD_FULL_ALBUM)]
                      if offer is not False and report.artist and not is_generic_channel_artist(report.artist) else [])
-    choices = [
+    return [
         *(as_full_album if offer else []),
         *[questionary.Choice([("", "Add it as "), *song_tokens(*suggestion)], (_ADD_SUGGESTED, suggestion))
           for suggestion in case.suggestions],
@@ -693,6 +693,14 @@ def _ask_song_request(case):
         questionary.Choice(_SKIP, _SKIP),
         questionary.Choice(_STOP, _STOP),
     ]
+
+
+def _ask_song_request(case):
+    """(_ADD, artist, title, full_album), _REJECT_SONG, _SKIP or _STOP."""
+    report = case.latest
+    suggested = case.suggested
+    offer = full_album_offer(case)
+    choices = _song_request_choices(case)
     while True:
         answer = questionary.select("What should the database do?", choices=choices).ask()
         if answer is None:

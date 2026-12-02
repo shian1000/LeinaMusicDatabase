@@ -11,8 +11,10 @@ this index is the map of everything else.
 - [Data model](data-model.md) — the two SQLite databases, their schemas (including albums and where cover images live), and identifier policy.
 - [System registry](systems/index.md) — which subsystem owns which feature, and how they depend on
   each other.
-- [Runbooks](runbooks/) — operational procedures. Currently just
-  [database backup, restore, migrations, and sharing with the mobile app](runbooks/database.md).
+- [Runbooks](runbooks/) — operational procedures:
+  [database backup, restore, migrations, and sharing with the mobile app](runbooks/database.md) and
+  [mdcli, the commands for agents and scripts](runbooks/agent-cli.md) (requests review, editing,
+  sharing as JSON commands instead of the menus).
 
 ## Durable records
 

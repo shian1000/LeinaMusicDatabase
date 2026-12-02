@@ -323,7 +323,13 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   request pass asks its own questions there (2026-11-13): a dead link, a found link, a field
   correction and a song to add (`song_request`), each case's facts kept in `auto_checks.json` and
   logged with the owner's answer. A blocker no rule overrides: for links nothing checked or no
-  video to put in; for corrections a value that can't be stored, the song gone, the row no longer
+  video to put in; for a song to add an artist name several database artists go by - name, Latin
+  form or a transliteration, case aside, in any alphabet (2026-12-01: the Lithuanian "Rondo" was
+  credited to the Russian "Рондо", Latin form "Rondo"; "Beck" / "BECK" the same) - the note
+  naming them ('several artists go by "Rondo": Рондо (#307), Rondo (#5113)',
+  `import_engine.same_name_artists()`), and the import (in the review too) asks which of them it
+  is or "A new artist", never picking one unattended (the entry is left out); one artist found
+  only by its Latin form or a transliteration is still taken unasked; for corrections a value that can't be stored, the song gone, the row no longer
   the song's, several artists of that name or one credited already, a rename that merges artists
   or albums, a video found bad or not checked. A song a rule takes is added through
   `run_import_batch()` inside `prompts.unattended()`: its "use the similar song / artist?"
@@ -367,6 +373,8 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   `utils/database/inbox_requests.py`; `main.py` prints a line at startup when some are waiting; N
   counts `new/` + `review/`). It shows how many files are new (unchecked) and how many wait for
   review, then runs the automatic pass over `new/` and asks about everything in `review/`.
+  The same without the menu, for an agent or a script: `mdcli requests status|auto|list|answer`
+  ([agent-cli runbook](agent-cli.md)).
   For `dead_youtube_links`: follows `song_id` through `song_id_changes`, settles without asking a
   report whose song is gone or whose link already changed (another id or "N/A"), groups repeats of
   one (song, dead video), checks with yt-dlp whether the dead link and the phone's video play and
@@ -529,7 +537,11 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   would add a title (normalized, as stored) another request of the same run adds first for an
   artist of a related name - equal, one name starting the other by whole words
   (`related_artist_names()`), or the same database artist - or that an artist of a related
-  name other than its own already has (`twin_of_added_song()`, the note says which).
+  name other than its own already has (`twin_of_added_song()`, the note says which). For an
+  artist the matcher doesn't find, one name *ending* the other by whole words is related too
+  (owner, 2026-12-01: "Carlos Santana - Bella" was added as a new artist next to "Santana -
+  Bella" #675; only this fallback - an artist found the normal way is trusted; the same
+  `SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS` for the shorter name).
   **Mixes and compilations are added, not rejected** (owner, 2026-11-26): a request as long as a
   full album or a mix (`full_album_offer()`: `FULL_ALBUM_MIN_DURATION_S`, or a full-album marker
   in its title) is offered "Add it as a full album / mix (artist - title)" first, with the names
@@ -545,7 +557,13 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   adds - asked for or by a rule, in the menu or unattended - takes MusicBrainz's accents when they
   are all its spelling adds (`import_engine.musicbrainz_accents()` → `normalizer.with_diacritics_of()`:
   "Plesem sama" → "Plešem sama", the request's own case kept; "Kese etikete" stays, MusicBrainz's
-  "Kese Etikete" being a case change only). An artist whose name says "and" another way is the same
+  "Kese Etikete" being a case change only) - but not when the entry's YouTube channel has the
+  same words without those accents (`_channel_spells_plain()`: "KASTYTIS KERBEDIS", channel
+  "Kastytis Kerbedis Official", stays, though MusicBrainz's own data spells him "Kąstytis
+  Kerbedis", 2026-12-01). The playlist import's entry carries its channel; a request, which Leina
+  Radio sends without one, has its video's fetched (yt-dlp, `_entry_channel()`), only when
+  MusicBrainz would add accents. Not the video's title: the request's names are mostly read from
+  it, so it would undo every accent ("Plesem sama"). An artist whose name says "and" another way is the same
   artist (`normalizer.and_word_key()`, `import_engine.and_word_twins()`): "Florence and the Machine"
   is "Florence + the Machine", and a request by "The Ball And Chain" finds the song of a duplicate
   "The Ball & Chain" (the matcher tries the twin after the artist of that very name); "A & B"
@@ -599,8 +617,13 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   generic Topic channel, only ever a suggestion). A request with no artist at all (a file on Leina Radio's phone without an artist
   tag, named "Title Artist") is also split when its title *ends* with one artist music.db knows by
   exactly that name, same length rules ("Arriving somewhere but not here Porcupine Tree" ->
-  Porcupine Tree / "Arriving somewhere but not here", then settled as already in the database);
-  with a channel as the artist it isn't, the channel being the likelier artist. When music.db
+  Porcupine Tree / "Arriving somewhere but not here", then settled as already in the database),
+  and so is one whose artist is a channel music.db doesn't know, an uploader's (2026-12-01:
+  "sonka1965" / "Zacznij od Bacha Zbigniew Wodecki" -> Zbigniew Wodecki / "Zacznij od Bacha",
+  settled as #645 - the "already in the database" check tries the suggestion first). Never with
+  a known artist's channel (the likelier artist then), a generic Topic channel, or a name only
+  one of several joined ("Eslabon Armado y Peso Pluma"); a title that is wholly known artists is
+  the swap below first. When music.db
   knows neither side, the owner's review (never the automatic pass, which never uses it) asks
   MusicBrainz (`musicbrainz_suggestion()`, through the cached `check_spelling()`): a recording
   titled like the request's artist by an artist named like its title suggests the swap ("Moya" /

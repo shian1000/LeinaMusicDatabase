@@ -1,5 +1,6 @@
 import re
 import time
+import unicodedata
 from utils.common.title_patterns import YEAR
 
 from utils.database.datatables import Song, Artist
@@ -13,6 +14,7 @@ from utils.database.datatables import artist_categories
 from utils.database.database_management import add_db_entry
 from utils.common.text_utils import normalize, check_spelling, spelling_lookup_failed, similarity, are_artists_entries_similar, scaled_similarity_threshold, remove_brackets, strip_track_number_prefix, similarity_at_least, strip_trailing_feat, is_blacklisted_album
 from utils.common.sanitize.text import strip_trailing_junk_suffix
+from utils.common.sanitize.pipeline import SOURCE_REQUEST
 from utils.common.version_names import title_with_version
 from utils.common.artist_credits import feat_credits, propose_artist_split, strip_feat_credits, with_credits
 from utils.database.latin_names import artist_synonyms, song_titles, transliterated_artist_ids
@@ -28,7 +30,7 @@ from utils.database.song_kinds import (
 from config.constants import SINGLES_ALBUM, SONG_KIND_FULL_ALBUM
 from config.constants import NAMELESS_AUTO_ACCEPT_MIN_CHARS, NAMELESS_AUTO_ACCEPT_MIN_WORDS, FILE_MATCH_SCORE_TITLE_WEIGHT, FILE_TITLE_PREFIX_MIN_LENGTH, FILE_TITLE_SIMILARITY_THRESHOLD, SPELLING_CHECK_THRESHOLD, TITLE_AMPERSAND_WORDS
 from utils.common import spellcheck_cache
-from utils.common.normalizer import and_word_key, has_and_word, name_key, with_diacritics_of
+from utils.common.normalizer import and_word_key, fold_diacritics, has_and_word, name_key, with_diacritics_of
 from utils.common.musicbrainz_client import MBStats
 from utils.ui.artist_split_review import review_artist_splits
 from utils.ui.album_resolution_review import offer_album_resolution
@@ -77,7 +79,49 @@ def musicbrainz_accents(metadata: dict, field: str) -> str | None:
     if not name or not metadata.artist:
         return None
     spelling = _spell_check(metadata.artist, metadata.title)
-    return with_diacritics_of(name, spelling.get(field) or "") if spelling.get("found") else None
+    accented = with_diacritics_of(name, spelling.get(field) or "") if spelling.get("found") else None
+    if accented and _channel_spells_plain(metadata, accented):
+        mlog(f"[Spelling] \"{name}\" kept: its YouTube channel writes it without MusicBrainz's accents "
+             f"({accented!r})", trace.DETAIL)
+        return None
+    return accented
+
+
+# video id -> its YouTube channel (None when it can't be had), for this run
+_VIDEO_CHANNELS: dict = {}
+
+
+def _entry_channel(metadata) -> str | None:
+    """The entry's YouTube channel: as the playlist import read it, else -
+    for a request, which Leina Radio sends without one - its video's
+    (yt-dlp, once per video and run)."""
+    if metadata.channel or metadata.source != SOURCE_REQUEST or not metadata.youtube_video_id:
+        return metadata.channel
+    video_id = metadata.youtube_video_id
+    if video_id not in _VIDEO_CHANNELS:
+        from utils.youtube.import_from_playlist import fetch_video_info  # imports this module
+        info = fetch_video_info(video_id) or {}
+        _VIDEO_CHANNELS[video_id] = info.get("channel") or info.get("uploader") or None
+    return _VIDEO_CHANNELS[video_id]
+
+
+def _channel_spells_plain(metadata, accented: str) -> bool:
+    """Whether the entry's YouTube channel has `accented`'s words, whole and
+    in a row, without the accents MusicBrainz added: "Kastytis Kerbedis
+    Official" for MusicBrainz's "Kąstytis Kerbedis" (2026-12-01; its own data
+    misspells him). The artist's own channel knows the name better. Not the
+    video's title: the request's names are mostly read from it, so it would
+    undo every accent ("Plesem sama")."""
+    channel = _entry_channel(metadata)
+    if not channel:
+        return False
+    channel = unicodedata.normalize("NFC", channel)
+    folded = fold_diacritics(channel).casefold()
+    wanted = fold_diacritics(unicodedata.normalize("NFC", accented)).casefold()
+    for found in re.finditer(rf"(?<!\w){re.escape(wanted)}(?!\w)", folded):
+        if with_diacritics_of(channel[found.start():found.end()], accented) is not None:
+            return True  # the channel's letters lack accents MusicBrainz has
+    return False
 
 def find_similar_artist(metadata: dict) -> list:
     """
@@ -217,6 +261,34 @@ def find_matching_artist(name: str, session=None, artist_pool=None) -> Artist | 
     return artist
 
 
+def same_name_artists(name: str | None, session=None) -> list[Artist]:
+    """Every artist called `name` (case aside) by its name, Latin form or a
+    transliteration of its name, `name`'s own Latin forms counted too - in
+    id order. More than one is never picked by itself (owner, 2026-12-01: a
+    request for the Lithuanian "Rondo" went to the Russian "Рондо", Latin
+    form "Rondo"; "Beck" / "BECK" the same): the import asks which, and the
+    automatic pass leaves the request for review."""
+    if not name or not name.strip():
+        return []
+    from utils.database.transliterations import worked_out_forms  # imports latin_names' romanizer
+
+    from utils.database.datatables import NameTransliteration
+
+    music_session = session or open_and_set_global_database_sessions()[0]
+    names = {n.strip().casefold() for n in (name, *worked_out_forms(name).values()) if n and n.strip()}
+    # Compared here, SQLite's lower() leaving "Рондо" as it is; its length()
+    # counts characters, so it narrows the rows read
+    lengths = {len(n) for n in names} | {len(name.strip())}
+    ids = {row_id for row_id, *own in music_session.query(Artist.id, Artist.name, Artist.name_latin).filter(
+               or_(func.length(func.trim(Artist.name)).in_(lengths), func.length(func.trim(Artist.name_latin)).in_(lengths)))
+           if any((n or "").strip().casefold() in names for n in own)}
+    ids |= {row_id for row_id, value in music_session.query(NameTransliteration.row_id, NameTransliteration.value)
+            .filter(NameTransliteration.table_name == "artists", NameTransliteration.column_name == "name",
+                    func.length(func.trim(NameTransliteration.value)).in_(lengths))
+            if (value or "").strip().casefold() in names}
+    return music_session.query(Artist).filter(Artist.id.in_(ids)).order_by(Artist.id).all() if ids else []
+
+
 def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
     """Does the exact/fuzzy local lookup for find_matching_artist(), also
     returning whether the broad (pre-similarity-filter) search found any
@@ -334,6 +406,15 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
         slog(f"    [CACHE HIT] Artist found in cache", priority=1)
         return cached_value, False
 
+    # Several artists by this very name (in any alphabet): asked which after the batch
+    same_name = same_name_artists(new_artist_name)
+    if len(same_name) > 1:
+        mlog(f"[Artist] \"{new_artist_name}\": {len(same_name)} artists go by it, asked later", trace.DETAIL)
+        pending_conflicts.append({"metadata": metadata, "normalized_name": normalized_name,
+                                  "candidate_artists": same_name, "same_name": True})
+        artist_cache[normalized_name] = _PENDING_ARTIST
+        return None, True
+
     # Optimization 1/2/3: exact match, then local fuzzy match against
     # length-similar candidates (see _match_artist_locally()).
     existing_artist, had_local_candidates = _match_artist_locally(new_artist_name)
@@ -377,6 +458,34 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     artist_cache[normalized_name] = new_artist_obj
 
     return new_artist_obj, False
+
+_NEW_ARTIST = "new artist"
+
+
+def _pick_same_name_artist(metadata, candidates: list) -> Artist | None:
+    """Which of the artists going by the entry's artist name it is, or a new
+    one of that name (same_name_artists()); None when nobody answers - never
+    picked unattended, the entry is left out."""
+    from utils.ui.prompts import choose
+
+    name = metadata.artist
+    show(f"Several artists go by {styled(name, 'green')} ({_entry_label(metadata)}): "
+         + ", ".join(f"{styled(a.name, 'blue')} (#{a.id})" for a in candidates))
+    picked = choose(f'Which artist is "{name}"?',
+                    [questionary.Choice(title=f"{a.name} (#{a.id})" + (f", {a.origin}" if a.origin else ""), value=a)
+                     for a in candidates] + [questionary.Choice(title=f'A new artist "{name}"', value=_NEW_ARTIST)],
+                    back="Skip it")
+    if picked is None:
+        return None
+    if picked != _NEW_ARTIST:
+        return picked
+    artist = Artist(name=name)
+    if metadata.origin:
+        artist.origin = metadata.origin
+    add_db_entry(artist)
+    open_and_set_global_database_sessions()[0].commit()
+    return artist
+
 
 def song_year(value) -> int | None:
     """An entry's year as a number; a tag's whole date ("2017-12-01") counts
@@ -1469,6 +1578,13 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
             normalized_name = conflict["normalized_name"]
             new_artist_name = conflict_metadata.artist
 
+            if conflict.get("same_name"):
+                resolved_artist = _pick_same_name_artist(conflict_metadata, conflict["candidate_artists"])
+                if resolved_artist is not None:
+                    artist_cache[normalized_name] = resolved_artist
+                print()
+                continue  # unanswered: its entries are left out below
+
             resolved_artist = None
             for candidate in conflict["candidate_artists"]:
                 show(f"Found similar artist {styled(candidate.name, 'blue')} but you were trying to add {styled(new_artist_name, 'green')}")
@@ -1502,6 +1618,10 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
     # right away.
     for deferred_metadata in deferred_entries:
         deferred_artist_obj, _ = resolve_artist(deferred_metadata, artist_cache, pending_artist_conflicts)
+        if deferred_artist_obj is None:
+            skipped_songs.append(_entry_label(deferred_metadata))
+            reason_for_skipping.append(f"Several artists go by \"{as_entry(deferred_metadata).artist}\", none picked")
+            continue
         deferred_song_obj, deferred_is_pending = resolve_song(deferred_metadata, deferred_artist_obj,
                                                               pending_song_conflicts, entries)
         music_session.commit()

@@ -312,8 +312,9 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
     as the database spells it when `artist` is one of its other names
     ("familyboombox" / "Ангела" -> ("Бумбокс", "Ангела")), unless it starts
     with known artists (_artists_at_start()), or - asked with no artist at
-    all, a file on the phone named "Title Artist" - ends with one
-    (_artist_at_end()), or is swapped with an unknown artist
+    all, a file on the phone named "Title Artist", or by a channel the
+    database doesn't know ("sonka1965" / "Zacznij od Bacha Zbigniew
+    Wodecki") - ends with one (_artist_at_end()), or is swapped with an unknown artist
     (_swapped_artist_title()). A channel named a known artist's name and a
     channel affix ("PomplamooseMusic", "OfficialClutch":
     channel_base_name()) is that artist too. A title is read without its
@@ -330,12 +331,16 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
         at_start = _artists_at_start(artist, title, matcher)
         if at_start is not None:
             return at_start
-        at_end = None if artist else _artist_at_end(title, matcher)
-        if at_end is not None:
-            return at_end
         swapped = _swapped_artist_title(artist, title, matcher)
         if swapped is not None:
             return swapped
+        # A channel music.db doesn't know may be an uploader's, a known
+        # artist's name ending the title the likelier artist: "sonka1965" /
+        # "Zacznij od Bacha Zbigniew Wodecki" (2026-12-01)
+        uploader = artist and not is_generic_channel_artist(artist) and matcher.artist(artist) is None
+        at_end = _artist_at_end(title, matcher) if not artist or uploader else None
+        if at_end is not None:
+            return at_end
         known = _known_by_other_name(artist, matcher) or _known_by_channel_name(artist, matcher)
         return (known.name, title) if known is not None and title else None
     in_title = matcher.artist(parts[0])
@@ -489,6 +494,8 @@ def _artist_at_end(title: str, matcher) -> tuple | None:
         rest = title[:words[i].start()].strip().rstrip(",").strip()
         if not _BRACKETED.sub("", rest).strip():
             return None
+        if words[i - 1].group().lower() in _TITLE_ARTIST_JOINERS - {","}:
+            return None  # "Eslabon Armado y Peso Pluma": one of several artists, no title
         return db_artist.name, rest
     return None
 
@@ -1103,13 +1110,18 @@ def related_artist_names(a: str | None, b: str | None) -> bool:
     return _related_keys(normalize(a or ""), normalize(b or ""))
 
 
-def _related_keys(ka: str, kb: str) -> bool:
-    """related_artist_names() of two normalize()d names."""
+def _related_keys(ka: str, kb: str, ending: bool = False) -> bool:
+    """related_artist_names() of two normalize()d names; `ending` also takes
+    one name ending the other by whole words ("Carlos Santana" / "Santana") -
+    only for a requested artist the database doesn't know (2026-12-01: the
+    pass added "Carlos Santana - Bella" next to "Santana - Bella" #675; the
+    owner's choice: a fallback only, an artist found the normal way is
+    trusted)."""
     if not ka or not kb:
         return False
     short, long = sorted((ka, kb), key=len)
     return short == long or (len(name_key(short)) >= SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS
-                             and long.startswith(short + " "))
+                             and (long.startswith(short + " ") or (ending and long.endswith(" " + short))))
 
 
 def twin_of_added_song(session, taken: list, matcher) -> dict[int, str]:
@@ -1119,8 +1131,10 @@ def twin_of_added_song(session, taken: list, matcher) -> dict[int, str]:
     one of the run adds first for an artist of a related name
     (related_artist_names(), or the same database artist), or that an
     artist of a related name other than its own has in the database already
-    - the same song, most likely, under the band's two names. They wait for
-    the owner's review."""
+    - the same song, most likely, under the band's two names. An artist the
+    matcher doesn't find is also related to a name its own ends with by
+    whole words ("Carlos Santana" / "Santana"). They wait for the owner's
+    review."""
     if not taken:
         return {}
     from utils.database.datatables import Artist
@@ -1131,13 +1145,16 @@ def twin_of_added_song(session, taken: list, matcher) -> dict[int, str]:
     for i, (case, artist, title) in enumerate(taken):
         key, wanted = normalize(case.metadata(artist, title).title), normalize(artist)
         own = matcher.artist(artist)
+        ending = own is None
         earlier = next(((a, t) for a, t, k, o in kept if k == key and (
-            related_artist_names(artist, a) or (own is not None and o is not None and own.id == o.id))), None)
+            _related_keys(wanted, normalize(a), ending) or (own is not None and o is not None and own.id == o.id))),
+            None)
         if earlier is not None:
             twins[i] = f'another request of this run adds "{earlier[0]} - {earlier[1]}" - the same song?'
             continue
         other = next((db_artist for db_artist, names in artists
-                      if (own is None or db_artist.id != own.id) and any(_related_keys(wanted, n) for n in names)
+                      if (own is None or db_artist.id != own.id)
+                      and any(_related_keys(wanted, n, ending) for n in names)
                       and any(normalize(song.title or "") == key for song in db_artist.songs)), None)
         if other is not None:
             twins[i] = f'the database\'s "{other.name}" (#{other.id}) has "{title}" already - the same song?'

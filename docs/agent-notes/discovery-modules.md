@@ -931,6 +931,22 @@ reissue. Further rules, each from a real miss (2026-11-19, second round):
   became Renman's original "Nemreš Bolivit"'s album from some other module (MusicBrainz has no
   recording of it). Which module gave "Death to the Pixies" and Robbie Williams' 2003 isn't in
   `debug.log` (MusicBrainz found no album for the Pixies song then).
+- **The song's own recordings first** (2026-12-01): `_pick_release_with_entry()` picks among
+  the recordings `_is_queried_song()` accepts before any version's, reissues included, and
+  `_search_album()` stops at the first 5 hits only for an album of the song's own recording:
+  Muse's "Sing for Absolution" got "Black Holes and Revelations" (2006), on which a Glastonbury
+  live recording ("live, 2004-06-27: ...") is a bonus track, because the first 5 hits had the
+  studio recording only on the 2020 "Absolution" edition (a reissue); the 25 hits have the 2003
+  one.
+- **A later edition filed as a release group of its own** (2026-12-01): a release whose
+  disambiguation or title says remaster / reissue / anniversary / expanded / deluxe
+  (`_LATER_EDITION_RE`) is dated by the earliest same-titled group of the same type by the same
+  MusicBrainz artist id when earlier (`_original_album_year()`, one `arid:` release-group search,
+  only for such a release) - in the album's year, the album-mode fallback and single mode.
+  Hiroshi Yoshimura's "Green" (1986) was found only as its 2020 "Remastered" edition: the 1986
+  groups are credited "吉村弘", which `artist:"Hiroshi Yoshimura"` doesn't find. The main
+  release-group search still takes the first title-matching group it gets (its answer carries no
+  release disambiguation, and self-titled albums share titles).
 - **`first_appearance_year()`**: the same earliest year as one request, for the manager's
   `year_after_the_song()` (below). A re-check of the 68 songs with a
 MusicBrainz album on 2026-11-19 changed only reissues and compilations ("CDN", 2017, for Hey's

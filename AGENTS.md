@@ -67,11 +67,36 @@ When this file disagrees with the code, trust the code and fix this file.
   collection; they work on temporary copies of the databases - `tests/manual/_sandbox.py`)
 - Before any out-of-band DB write: `python tools/db_inspect.py` — its first line says whether the
   app is using the databases, from the app lock (see Database safety)
+- Agent / script commands instead of the menus: `./mdcli.sh <group> <action>` (below)
 
 Use the venv and the pinned versions. Don't install globally or bump dependencies unless the task
 requires it. The project is GPLv3 (`LICENSE`, user's choice 2026-10-21, same as the phone app): a new
 dependency must be GPL-compatible (MIT, BSD, Apache 2.0, LGPL, GPLv2-or-later, GPLv3 — not
 GPLv2-only or proprietary).
+
+## Agent command line (mdcli)
+
+`mdcli.py` / `mdcli.sh` at the root, code in `src/agent_cli/` (a sibling of `src/menu/`, ADR-0001):
+Resolve new requests (`requests status|auto|list|answer <answers.json>`), the song / artist
+editor (`song show|find|set|artist|kind|cover|add-video|merge|delete`, `artist
+show|find|rename|set|delete`) and `share submit`, answering in JSON on stdout (messages on
+stderr). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
+file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
+- Every command calls what the menu calls: the review's own choice lists
+  (`inbox_request_review._choices()` / `_found_choices()` / `_correction_choices()` /
+  `_song_request_choices()`) mapped to stable keys, then the same apply functions in the same
+  order. A new menu answer needs its key in `agent_cli/request_review.py`, or `list` fails on it.
+- Writing commands hold `app_lock.try_exclusive_lock()` (refused, exit 3, while the app is open).
+- Questions the menus ask on the way run inside `prompts.scripted(answers)`: unattended mode with
+  the answers file's `followups` looked up first (by rule / `"<module>.<function>"` / a piece of
+  the text); `questionary` / `input()` called directly are answered from it or cancelled
+  (`agent_cli/context.answered_prompts()`). Every question reached is in the output. A new prompt
+  helper in `prompts.py` must consult `_given()` too.
+- An album is cleared with `song set <id> album --clear` or `-` in the song editor
+  (`albums.clear_song_albums()`: text, row link, track / disc number); `merge_songs()` fills empty
+  fields from the dropped song, so a merge never clears one.
+- Never run it against the real databases from a test or a check: tests use temp copies
+  (`tests/test_agent_cli.py`).
 
 ## Module map
 
@@ -223,7 +248,9 @@ non-trivial work in that area.
   facts (`link_facts()`, `field_correction_facts()`, `song_request_facts()`, kept in
   `auto_checks.json` and logged with the owner's answer) - except what a blocker stops
   (`link_blocker()`, `field_correction_blocker()`: a value that can't be stored, a song or row
-  gone, an artist that can't be told apart, a merge, a bad or unchecked video), which no rule
+  gone, an artist that can't be told apart, a merge, a bad or unchecked video; for a song to add,
+  an artist name several database artists go by, `import_engine.same_name_artists()` - which the
+  import itself always asks about, never picking one unattended), which no rule
   overrides. A user's `add_songs` permission is only such a fact. The rest goes to `Inbox/review/` with
   a note why. Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
   same pass, then asks about `review/`. Otherwise a phone's value never lands without review or a
@@ -1249,7 +1276,7 @@ non-trivial work in that area.
   a wait succeeds when its CSS selector matches, no Chrome and no timeouts) — use it for a new
   scraping test instead of mocking the driver by hand (`tests/test_scraping_fetchers.py`).
 - Don't claim a check passed unless you ran it in this workspace.
-- Driving `main.py` yourself (asked to run a review and watch it): it's a `questionary` TUI, so
+- Prefer `mdcli` (Agent command line, above) to driving the menus. Driving `main.py` yourself (asked to run a review and watch it): it's a `questionary` TUI, so
   run it under a pty and pick each option by its text, never by a count of arrow presses - a
   list's length varies (the request review adds a suggestion line), and a fixed count rejected two
   requests on 2026-11-21 (undo: runbook → "Songs to add"). A yes/no prompt answers on its key, so

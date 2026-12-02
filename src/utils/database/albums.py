@@ -506,6 +506,22 @@ def clear_album_text(songs: list[Song]) -> None:
         song.album = None
 
 
+def clear_song_albums(songs: list[Song]) -> list[tuple]:
+    """Take the songs off their album altogether - a wrongly stored album (a
+    remix given its original's): the album text (clear_album_text(), the row
+    follows at the flush) and the track / disc number, which only meant
+    something on it. Returns (song, old album, old track, old disc) of each
+    song that had any. merge_songs() fills an empty album from the dropped
+    song, so a merge never clears one. Caller commits."""
+    cleared = [(song, song.album, song.track_number, song.disc_number) for song in songs
+               if song.album or song.track_number is not None or song.disc_number is not None]
+    clear_album_text(songs)
+    for song in songs:
+        song.track_number = None
+        song.disc_number = None
+    return cleared
+
+
 def unlink_songs(session, songs: list[Song]) -> None:
     """Take songs back off their album row (album text kept) - the resolver's
     starting point for splitting a title by hand."""

@@ -657,13 +657,15 @@ def _drop_pending_decisions(session) -> None:
 
 # ==================== the automatic pass's notes ====================
 
-def save_case_checks(cases: list) -> None:
+def save_case_checks(cases: list, merge: bool = False) -> None:
     """Remember each case's YouTube check (links, and YouTube link
     corrections) and auto_note, for the review. `cases`: link and field
-    correction cases."""
+    correction cases. `merge`: keep what the entry holds besides (the
+    automatic pass's facts - mdcli saves a check it made for the review)."""
     checks = _load_json(CHECKS_FILE, {})
     for case in cases:
-        entry = {"note": getattr(case, "auto_note", None)}
+        earlier = checks.get(case.key) if merge else None
+        entry = {**(earlier if isinstance(earlier, dict) else {}), "note": getattr(case, "auto_note", None)}
         if getattr(case, "auto_facts", None):
             entry["facts"] = case.auto_facts  # for the decision log, with the owner's answer
         if getattr(case, "checked_at", None):

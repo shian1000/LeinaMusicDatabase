@@ -156,7 +156,12 @@ anonymous clients to roughly 1 request/second and answers 503 above that.
    `_match_artist_locally()` - the latter also returns whether *any* local
    candidate existed at all (not just whether one passed the similarity bar),
    which is what `resolve_artist()` uses to decide whether a MusicBrainz
-   fallback is even worth attempting. `find_matching_artist()` is reused outside
+   fallback is even worth attempting. Before either, `same_name_artists()`: a name
+   several artists go by (name, Latin form, transliteration, case aside, the name's own
+   Latin forms counted - "Rondo" / "Рондо") is queued like a similar-artist conflict
+   (`"same_name": True`) and asked after the batch with `prompts.choose()` (which one, or
+   "A new artist"; unattended nothing is picked and its entries are left out). SQLite's
+   `lower()` is ASCII-only, so it compares in Python, the rows narrowed by `length()`. `find_matching_artist()` is reused outside
    this module too, by the YouTube importer's artist/title swap detection - see
    `docs/agent-notes/youtube-search-matching.md`.
 2. **Disk-backed cache** — `utils/common/spellcheck_cache.py`, persisted to

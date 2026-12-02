@@ -687,3 +687,94 @@ def test_a_remix_album_is_no_songs_album():
     from utils.common.text_utils import is_blacklisted_album
     assert is_blacklisted_album("Space Cat, The Remixes")
     assert is_blacklisted_album("The Remixes")
+
+
+def _muse(title, releases, disambiguation=None):
+    recording = {"title": title, "artist-credit": [{"name": "Muse", "artist": {"id": "muse", "name": "Muse"}}],
+                 "release-list": [{"status": "Official", "artist-credit": [{"artist": {"id": "muse"}}], **r}
+                                  for r in releases]}
+    if disambiguation:
+        recording["disambiguation"] = disambiguation
+    return recording
+
+
+def test_a_live_versions_bonus_album_isnt_the_songs_album(monkeypatch):
+    # Muse - "Sing for Absolution" got "Black Holes and Revelations" (2006):
+    # the first 5 hits (recorded 2026-12-01, trimmed) had the studio recording
+    # only on the 2020 "Absolution" edition and a compilation, and a
+    # Glastonbury live recording that is a bonus track of a BHaR edition
+    absolution = "rg-absolution"
+    first_five = [
+        _muse("Sing for Absolution", [_yu_release("Absolution", "2020", absolution)]),
+        _muse("Sing for Absolution", [_yu_release("Brits 25", "2005-01-31", "rg-brits", secondary_types=["Compilation"])]),
+        _muse("Sing for Absolution", [{**_yu_release("Kangaroo Blues", None, "rg-kb", secondary_types=["Live"]),
+                                       "status": "Bootleg"}]),
+        _muse("Sing for Absolution", [{**_yu_release("2004-04-21: Water Street Music Hall", "2004-04-21", "rg-ws",
+                                                     secondary_types=["Live"]), "status": "Bootleg"}]),
+        _muse("Sing for Absolution", [_yu_release("Black Holes and Revelations", "2006-07-11", "rg-bhar"),
+                                      _yu_release("Absolution Tour", "2005-12-12", "rg-tour", secondary_types=["Live"])],
+              disambiguation="live, 2004-06-27: Glastonbury Festival, Worthy Farm, Pilton, UK"),
+    ]
+    more = [_muse("Sing for Absolution", [_yu_release("Absolution XX", "2023-11-17", absolution),
+                                          _yu_release("Absolution", "2003-09-15", absolution),
+                                          _yu_release("Brits 25", "2005-01-31", "rg-brits", secondary_types=["Compilation"])])]
+    searches = []
+
+    def search(query, limit):
+        searches.append(limit)
+        return {"recording-list": first_five if limit == 5 else first_five + more}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", search)
+    monkeypatch.setattr(music_brainz_fetcher.time, "sleep", lambda seconds: None)
+
+    result = get_album_name("Muse", "Sing for Absolution")
+
+    assert (result.album, result.year, searches) == ("Absolution", 2003, [5, 25])
+    # Within the first five alone, the studio recording's reissue beats the live one's album
+    assert music_brainz_fetcher._pick_release(first_five, "Muse", "Sing for Absolution")[0] == "Absolution"
+
+
+# Hiroshi Yoshimura - "Green" (recorded 2026-12-01, trimmed): the searches by
+# his Latin name find only the 2020 "Remastered" edition, a release group of
+# its own; the 1986 album's two groups are credited "吉村弘", the same artist id
+YOSHIMURA = "9a197894-1a40-4650-89a2-928dcfcd1ef6"
+GREEN_2020 = {"id": "02e5686e", "title": "Green", "status": "Official", "disambiguation": "Remastered",
+              "date": "2020-06-26",
+              "artist-credit": [{"name": "Hiroshi Yoshimura", "artist": {"id": YOSHIMURA, "name": "吉村弘"}}, " = ",
+                                {"name": "吉村弘", "artist": {"id": YOSHIMURA, "name": "吉村弘"}}],
+              "release-group": {"id": "85c1cd64", "title": "Green", "primary-type": "Album"}}
+GREEN_RECORDING = {"title": "Green", "artist-credit": GREEN_2020["artist-credit"], "release-list": [GREEN_2020]}
+GREEN_GROUPS = [{"title": "Green", "first-release-date": "1986", "primary-type": "Album"},
+                {"title": "Green", "first-release-date": "1986", "primary-type": "Album"},
+                {"title": "Green", "first-release-date": "2020-06-26", "primary-type": "Album"},
+                {"title": "Green (Live)", "first-release-date": "1985", "primary-type": "Album",
+                 "secondary-type-list": ["Live"]}]
+
+
+def _yoshimura_searches(monkeypatch):
+    queries = []
+
+    def search_release_groups(query, limit):
+        queries.append(query)
+        return {"release-group-list": GREEN_GROUPS if f"arid:{YOSHIMURA}" in query else []}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_release_groups", search_release_groups)
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings",
+                        lambda query, limit: {"recording-list": [GREEN_RECORDING]})
+    monkeypatch.setattr(music_brainz_fetcher.time, "sleep", lambda seconds: None)
+    return queries
+
+
+def test_a_remastered_edition_filed_apart_is_dated_by_the_original_album(monkeypatch):
+    queries = _yoshimura_searches(monkeypatch)
+
+    assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=False).year == 1986
+    assert queries[-1] == f'releasegroup:"Green" AND (arid:{YOSHIMURA})'
+    assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=True).year == 1986
+    assert get_album_name("Hiroshi Yoshimura", "Green").year == 1986
+
+
+def test_a_release_that_isnt_a_later_edition_isnt_looked_up_again(monkeypatch):
+    queries = _yoshimura_searches(monkeypatch)
+    monkeypatch.setitem(GREEN_2020, "disambiguation", "")
+
+    assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=True).year == 2020
+    assert queries == []
