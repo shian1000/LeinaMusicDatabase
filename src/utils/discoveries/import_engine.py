@@ -29,6 +29,7 @@ from utils.database.song_kinds import (
 )
 from config.constants import SINGLES_ALBUM, SONG_KIND_FULL_ALBUM
 from config.constants import NAMELESS_AUTO_ACCEPT_MIN_CHARS, NAMELESS_AUTO_ACCEPT_MIN_WORDS, FILE_MATCH_SCORE_TITLE_WEIGHT, FILE_TITLE_PREFIX_MIN_LENGTH, FILE_TITLE_SIMILARITY_THRESHOLD, SPELLING_CHECK_THRESHOLD, TITLE_AMPERSAND_WORDS
+from config.constants import FILE_TITLE_CENSORED_MIN_LETTERS, FILE_TITLE_SPACELESS_MIN_CHARS
 from utils.common import spellcheck_cache
 from utils.common.normalizer import and_word_key, fold_diacritics, has_and_word, name_key, with_diacritics_of
 from utils.common.musicbrainz_client import MBStats
@@ -360,10 +361,47 @@ def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
 
     for similar_artist in filtered_candidates:
         for known in known_names(similar_artist):
-            if similarity(name, known) > scaled_similarity_threshold(name, known, SPELLING_CHECK_THRESHOLD):
+            # A name with whole words more isn't a spelling of it: asked
+            # (resolve_artist(), extended_artists()), never taken silently
+            if (similarity(name, known) > scaled_similarity_threshold(name, known, SPELLING_CHECK_THRESHOLD)
+                    and not extends_by_words(name, known)):
                 return similar_artist, True
 
     return None, True
+
+
+def extends_by_words(a: str | None, b: str | None) -> bool:
+    """Whether one name is the other with whole words more at its start or
+    end (normalized, so full-width letters read as plain ones): "Zbigniew
+    Stonoga" / "ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺" (2026-12-02: a request was
+    credited to that junk-named artist without a question)."""
+    short, long = sorted((normalize(a or ""), normalize(b or "")), key=len)
+    if not short or short == long or not (long.startswith(short + " ") or long.endswith(" " + short)):
+        return False
+    return bool(set(long.removeprefix(short).removesuffix(short).split()) - {"the"})  # "The Caesars" is "Caesars"
+
+
+def _junk_extension(name: str, known: str) -> bool:
+    """extends_by_words(), the words more being of another alphabet than the
+    name's (Latin "zbigniew stonoga" + "ョ壱遺"): no other artist's name, a
+    junk-named copy of this one."""
+    if not extends_by_words(name, known):
+        return False
+    short, long = sorted((normalize(name), normalize(known)), key=len)
+    extra = long.removeprefix(short).removesuffix(short)
+    return fold_diacritics(short).isascii() != fold_diacritics(extra).isascii()
+
+
+def extended_artists(name: str, session=None, artist_pool=None) -> list[Artist]:
+    """The artists the local search finds for `name` whose name (or
+    synonym) is it with words of another alphabet more (_junk_extension()) -
+    for the import to ask about, never to take silently."""
+    if not name or not normalize(name):
+        return []
+    music_session = session or open_and_set_global_database_sessions()[0]
+    return [artist for artist in get_artists_from_db_session(artist_categories[0], normalize(name),
+                                                             session=music_session, artist_pool=artist_pool)[:50]
+            if any(_junk_extension(name, known) for known in (artist.name, *artist_synonyms(artist)) if known)]
 
 
 def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts: list = None) -> tuple:
@@ -418,6 +456,17 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     # Optimization 1/2/3: exact match, then local fuzzy match against
     # length-similar candidates (see _match_artist_locally()).
     existing_artist, had_local_candidates = _match_artist_locally(new_artist_name)
+    # Found by a Latin form, a synonym or likeness, but its name is this one
+    # with words more: asked after the batch, never taken silently (2026-12-02)
+    extended = ([existing_artist] if existing_artist is not None and _junk_extension(new_artist_name, existing_artist.name)
+                else extended_artists(new_artist_name) if existing_artist is None and had_local_candidates else [])
+    if extended:
+        show(f"Found artist {styled(extended[0].name, 'blue')} whose name has more words than "
+             f"{styled(new_artist_name, 'green')} - review deferred until the import finishes")
+        pending_conflicts.append({"metadata": metadata, "normalized_name": normalized_name,
+                                  "candidate_artists": extended})
+        artist_cache[normalized_name] = _PENDING_ARTIST
+        return None, True
 
     if existing_artist:
         mlog(f"[Artist] \"{new_artist_name}\" is {existing_artist.name!r} (id {existing_artist.id}), found locally",
@@ -700,7 +749,11 @@ def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = N
     "Шкідлива звичка" still finds "Шкідлива звичка feat. YanGo". Only then
     without a leading "The": "The Time Is Running Out" finds "Time Is Running
     Out", but "The Man (Official Video)" is "The Man" when "Man" is beside it.
-    With `feat_artists`, all that among the songs crediting them first."""
+    With `feat_artists`, all that among the songs crediting them first.
+    Last, the one song whose title differs only in its spaces ("Igra
+    rokenrol cela Jugoslavija" is "Igra rok en rol cela Jugoslavija"), or
+    that a title censored with "*" stands for ("Bułgarskie centrum hu***y" -
+    "... Hujozy") - long titles only (_spaceless_or_censored())."""
     if credited := _with_feats(artist_songs, feat_artists):
         if (song := find_song_loosely(title, credited, duration_s, project=project, cover=cover)) is not None:
             return song
@@ -711,7 +764,40 @@ def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = N
             if song is None and (core := _title_core(title, drop_feat, drop_the)):
                 song = next((s for s in artist_songs
                              if core in (_title_core(t, drop_feat, drop_the) for t in song_titles(s))), None)
-    return song
+    return song or _spaceless_or_censored(title, artist_songs)
+
+
+# A censored word: stars inside or at the end of a word ("hu***y", "k***a", "f**")
+_CENSORED_RE = re.compile(r"(?<=\w)\*+|\*+(?=\w)")
+_STARS = "qqcensoredqq"  # stands for a run of stars while the title is normalized
+
+
+def _spaceless_or_censored(title: str, artist_songs: list) -> Song | None:
+    """The one song among one artist's `artist_songs` (songs_for_entry()
+    already applied) whose title, cored, is `title`'s without any spaces
+    (FILE_TITLE_SPACELESS_MIN_CHARS long at least: "Igra rokenrol cela
+    Jugoslavija" / "Igra rok en rol ...", a CJK title's "〜" for a "/"), or
+    that `title` censored with "*" inside a word stands for, each run of
+    stars as one or more letters (FILE_TITLE_CENSORED_MIN_LETTERS letters
+    besides: "Bułgarskie centrum hu***y" / "Bułgarskie Centrum Hujozy").
+    None for none or several - never across artists."""
+    key = _title_core(title, drop_feat=False, drop_the=False).replace(" ", "")
+    if len(key) >= FILE_TITLE_SPACELESS_MIN_CHARS:
+        found = [s for s in artist_songs
+                 if any(_title_core(t, drop_feat=False, drop_the=False).replace(" ", "") == key for t in song_titles(s))]
+        if len(found) == 1:
+            return found[0]
+    if not _CENSORED_RE.search(title or ""):
+        return None
+    patterns = []
+    for form in (normalize, lambda t: _title_core(t, drop_feat=False, drop_the=False)):
+        text = form(_CENSORED_RE.sub(_STARS, title))
+        if len(re.sub(r"\W", "", text.replace(_STARS, ""))) < FILE_TITLE_CENSORED_MIN_LETTERS:
+            return None
+        patterns.append((form, re.compile(re.escape(text).replace(_STARS, r"\w+"))))
+    found = [s for s in artist_songs
+             if any(pattern.fullmatch(form(t)) for t in song_titles(s) for form, pattern in patterns)]
+    return found[0] if len(found) == 1 else None
 
 
 def is_distinctive_title(title: str) -> bool:
@@ -1392,7 +1478,7 @@ def _settle_song_conflicts(pending_conflicts: list, session, entries: dict | Non
         show(f"Found similar song {styled(existing_song.title, 'blue')} by {styled(existing_song.artist.name, 'cyan')} but you were trying to add {styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')}")
         if ask_yes_no("Do you wish to use the song already in the database?", rule="import_existing_song",
                       about=f"{artist_obj.name} - {metadata.title}: the song already in the database, "
-                            f"{existing_song.artist.name} - {existing_song.title}",
+                            f"#{getattr(existing_song, 'id', '?')} {existing_song.artist.name} - {existing_song.title}",
                       facts={"title_similarity": round(similarity(existing_song.title, metadata.title), 3),
                              "same_when_normalized": normalize(existing_song.title) == normalize(metadata.title),
                              "same_artist": existing_song.artist_id == artist_obj.id}):
@@ -1590,7 +1676,7 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
                 show(f"Found similar artist {styled(candidate.name, 'blue')} but you were trying to add {styled(new_artist_name, 'green')}")
                 confirmation = ask_yes_no(
                     "Do you wish to use the artist already in the database?", rule="import_existing_artist",
-                    about=f"{new_artist_name}: the artist already in the database, {candidate.name}",
+                    about=f"{new_artist_name}: the artist already in the database, #{getattr(candidate, 'id', '?')} {candidate.name}",
                     facts={"name_similarity": round(similarity(candidate.name, new_artist_name or ""), 3),
                            "same_when_normalized": normalize(candidate.name) == normalize(new_artist_name)})
                 if confirmation:

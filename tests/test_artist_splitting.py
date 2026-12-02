@@ -275,3 +275,56 @@ def test_apply_gives_the_joined_artists_album_rows_to_the_first_part():
     assert album is not None and album.artist is not None
     assert album.artist.name == "Futro"
     session.close()
+
+
+# ==================== 2026-12-02: "Buba Corelli & Jala" ====================
+
+def _duo_song(session, title, main, other):
+    song = Song(title=title, artist=main)
+    session.add(song)
+    session.flush()
+    add_additional_artist(song, other, "main")
+    session.flush()
+
+
+def test_a_part_named_as_the_start_of_an_existing_artist_is_that_artist(session):
+    buba = _artist_with_song(session, "Buba Corelli", "Solo")
+    jala = _artist_with_song(session, "Jala Brat", "Solo 2")
+    _duo_song(session, "Jutro", buba, jala)
+    joined = _artist_with_song(session, "Buba Corelli & Jala", "Mrzim te")
+
+    [candidate] = split.find_split_candidates(session, [joined])
+
+    assert candidate.existing == {"Buba Corelli": buba, "Jala": jala}
+    assert candidate.preselected  # Jala Brat shares a song with Buba Corelli
+    assert "Jala [existing: Jala Brat]" in review._describe(candidate)
+    parts = split.apply_artist_split(session, candidate)
+    assert [a.id for a in parts] == [buba.id, jala.id]
+    assert session.query(Artist).filter_by(name="Jala").count() == 0
+
+
+def test_a_longer_name_match_without_a_shared_song_is_existing_but_not_preselected(session):
+    buba = _artist_with_song(session, "Buba Corelli", "Solo")
+    jala = _artist_with_song(session, "Jala Brat", "Solo 2")
+    joined = _artist_with_song(session, "Buba Corelli & Jala", "Mrzim te")
+    [candidate] = split.find_split_candidates(session, [joined])
+    assert candidate.existing["Jala"] is jala and not candidate.preselected
+
+
+def test_several_longer_names_need_the_shared_song_and_a_word_boundary(session):
+    buba = _artist_with_song(session, "Buba Corelli", "Solo")
+    _artist_with_song(session, "Jala Brat", "Solo 2")
+    _artist_with_song(session, "Jala Band", "Solo 3")
+    _artist_with_song(session, "Jalapeño", "Solo 4")  # not a whole word
+    joined = _artist_with_song(session, "Buba Corelli & Jala", "Mrzim te")
+    [candidate] = split.find_split_candidates(session, [joined])
+    assert set(candidate.existing) == {"Buba Corelli"} and not candidate.preselected
+
+
+def test_a_part_that_is_an_artists_latin_form_is_that_artist(session):
+    kino = Artist(name="Кино", name_latin="Kino")
+    session.add_all([kino, Song(title="Группа крови", artist=kino)])
+    _artist_with_song(session, "Bi-2", "Solo")
+    joined = _artist_with_song(session, "Bi-2 & Kino", "Duet")
+    [candidate] = split.find_split_candidates(session, [joined])
+    assert candidate.existing["Kino"] is kino

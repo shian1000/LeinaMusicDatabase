@@ -137,7 +137,7 @@ def test_a_step_listed_twice_runs_twice():
                      "invisible_chars", "whitespace", "lookalike_letters",
                      "project_name", "cover_credit", "feat_to_credits", "title_year", "artist_in_title",
                      "site_names", "pipe_suffix", "junk_brackets_anywhere", "producer_credit", "hashtags",
-                     "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year",
+                     "block_decorations", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year",
                      "junk_marker_brackets", "quote_marks", "whitespace", "edge_separators"]
 
 
@@ -270,7 +270,7 @@ def test_clean_names_runs_every_step_that_is_on(settings_file):
     assert before == ["html_entities", "cp1250_mojibake"]
     assert after == ["media_extension", "file_name_artifacts", "invisible_chars", "whitespace", "title_year",
                      "artist_in_title", "site_names", "topic_channel", "band_word", "pipe_suffix", "junk_brackets_anywhere", "hashtags",
-                     "junk_marker_brackets", "junk_phrases", "title_year", "junk_marker_brackets", "quote_marks",
+                     "block_decorations", "junk_marker_brackets", "junk_phrases", "title_year", "junk_marker_brackets", "quote_marks",
                      "whitespace", "edge_separators"]
     s.set_switch_on("artist_in_title", False)
     assert "artist_in_title" not in name_cleanup.stored_step_passes()[1]

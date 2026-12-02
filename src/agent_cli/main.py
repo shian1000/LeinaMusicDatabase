@@ -74,6 +74,22 @@ def build_parser() -> argparse.ArgumentParser:
     merge = sub.add_parser("merge", help="merge_songs(): fold <dropped> into --into <kept>")
     merge.add_argument("id", type=int)
     merge.add_argument("--into", type=int, required=True)
+    feat = sub.add_parser("feat", help="add / remove an additional artist (co-artist or guest)")
+    feat.add_argument("id", type=int)
+    feat.add_argument("change", choices=("add", "remove"))
+    feat.add_argument("name", nargs="?")
+    feat.add_argument("--id", dest="artist_id", type=int, help="the artist's id (needed when several share the name)")
+    feat.add_argument("--new", action="store_true", help="add: a new artist of that name")
+    feat.add_argument("--role", choices=("main", "feat"), default="feat", help="add: main = co-artist, feat = guest")
+    remove_video = sub.add_parser("remove-video", help="take an additional YouTube video off the song")
+    remove_video.add_argument("id", type=int)
+    remove_video.add_argument("video")
+    add = sub.add_parser("add", help="add a song through the import (as an approved request is added)")
+    add.add_argument("--artist", required=True)
+    add.add_argument("--title", required=True)
+    add.add_argument("--youtube", help="its YouTube video (link or id)")
+    add.add_argument("--kind", choices=("song", "full_album"))
+    add.add_argument("--followups", help="a JSON file whose \"followups\" answer the import's questions")
     delete = sub.add_parser("delete")
     delete.add_argument("id", type=int)
     delete.add_argument("--requests", choices=("reject", "keep"),
@@ -95,10 +111,20 @@ def build_parser() -> argparse.ArgumentParser:
     artist_setter.add_argument("value", nargs="?")
     artist_setter.add_argument("--clear", action="store_true")
     sub.add_parser("delete").add_argument("id", type=int)
+    split = sub.add_parser("split", help="Split joined artist names: the proposals for these artists")
+    split.add_argument("ids", type=int, nargs="+")
+    split.add_argument("--apply", action="store_true", help="split them (without: only show the proposals)")
+
+    run_all = groups.add_parser("run-all", help='Manage database -> "Run all clean-ups and lookups in order"')
+    run_all.set_defaults(action="")
+    run_all.add_argument("--steps", help="comma-separated step keys (default: those on in Settings)")
+    run_all.add_argument("--answers", help="a JSON file whose \"followups\" answer the steps' questions")
 
     share = groups.add_parser("share", help="Settings -> Server")
     sub = share.add_subparsers(dest="action", required=True, parser_class=_Parser)
     sub.add_parser("submit", help="Submit database for sharing")
+    publish = sub.add_parser("publish", help="Public database on GitHub -> Publish now")
+    publish.add_argument("--force", action="store_true", help="publish even when the catalog hasn't changed")
     return parser
 
 
@@ -131,6 +157,12 @@ def _dispatch(args) -> dict:
         return editing.song_add_video(args.id, args.video)
     if key == ("song", "merge"):
         return editing.song_merge(args.id, args.into)
+    if key == ("song", "feat"):
+        return editing.song_feat(args.id, args.change, args.name, args.artist_id, args.role, args.new)
+    if key == ("song", "remove-video"):
+        return editing.song_remove_video(args.id, args.video)
+    if key == ("song", "add"):
+        return editing.song_add(args.artist, args.title, args.youtube, args.kind, args.followups)
     if key == ("song", "delete"):
         return editing.song_delete(args.id, args.requests, args.anyway)
     if key == ("artist", "show"):
@@ -143,8 +175,15 @@ def _dispatch(args) -> dict:
         return editing.artist_set(args.id, args.field, args.value, args.clear)
     if key == ("artist", "delete"):
         return editing.artist_delete(args.id)
+    if key == ("artist", "split"):
+        return editing.artist_split(args.ids, args.apply)
+    if key == ("run-all", ""):
+        from agent_cli.run_all import run_all
+        return run_all(args.steps, args.answers)
     if key == ("share", "submit"):
         return editing.share_submit()
+    if key == ("share", "publish"):
+        return editing.share_publish(args.force)
     raise CliError(f"unknown command {' '.join(key)}", code="usage")
 
 

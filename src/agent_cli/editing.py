@@ -485,3 +485,186 @@ def share_submit() -> dict:
         except SharingUnavailableError as exc:
             raise CliError(f"Not shared: {exc}", code="sharing_unavailable") from exc
         return {"global_mood_changes_applied": len(applied), "shared": [str(p) for p in published]}
+
+
+def share_publish(force: bool = False) -> dict:
+    """Settings -> Server -> "Public database on GitHub" -> "Publish now":
+    the phones' global mood changes applied first, as the menu does, then
+    public_database.publish(). Unchanged catalog: status "unchanged", nothing
+    uploaded - `force` publishes anyway (the menu's "Publish it anyway?")."""
+    from utils.database import public_database
+    from utils.database.moods import apply_global_mood_changes_quietly
+
+    missing = public_database.missing_setup()
+    if missing:
+        raise CliError(f"Not set up yet: {' and '.join(missing)} missing in .env (Settings -> Server -> Public "
+                       f"database on GitHub -> How to set it up)", code="not_set_up", missing=missing)
+    with database(write=True):
+        applied = apply_global_mood_changes_quietly()
+        result = public_database.publish(force=force)
+        answer = {"status": result.status, "message": result.message, "url": result.url,
+                  "global_mood_changes_applied": len(applied)}
+        if result.status in (public_database.FAILED, public_database.SKIPPED):
+            raise CliError(f"Not published: {result.message}", code="publish_failed", **answer)
+        if result.status == public_database.UNCHANGED:
+            answer["hint"] = "nothing uploaded - --force publishes anyway"
+        return answer
+
+
+# ==================== artist split, song credits, videos, adding ====================
+
+def _candidate_json(candidate) -> dict:
+    proposal = candidate.proposal
+    return {"artist": _artist_brief(candidate.artist), "main": list(proposal.main), "feat": list(proposal.feat),
+            "existing": {name: artist.id for name, artist in candidate.existing.items()},
+            "songs": candidate.song_count, "preselected": bool(candidate.preselected)}
+
+
+def artist_split(artist_ids: list, apply: bool = False) -> dict:
+    """Manage database -> "Split joined artist names" for the artists given:
+    find_split_candidates() for them (as the menu proposes them), and with
+    `apply` apply_artist_split() to each - the songs moved onto the parts
+    (existing artists reused, new ones made), the joined artist deleted once
+    unused. Without `apply` only the proposals."""
+    from utils.database.artist_splitting import apply_artist_split, find_split_candidates
+    from utils.database.database_sessions import submit_global_database_session
+
+    with database(write=apply) as session:
+        artists = [_artist(session, artist_id) for artist_id in dict.fromkeys(int(i) for i in artist_ids)]
+        candidates = find_split_candidates(session, artists)
+        proposed = {c.artist.id for c in candidates}
+        result = {"candidates": [_candidate_json(c) for c in candidates],
+                  "not_proposed": [_artist_brief(a) for a in artists if a.id not in proposed], "applied": apply}
+        if not apply:
+            return result
+        created, split = {}, []
+        for candidate in candidates:
+            joined = _artist_brief(candidate.artist)
+            parts = apply_artist_split(session, candidate, created)
+            split.append({"artist": joined, "into": [_artist_brief(a) for a in parts]})
+        submit_global_database_session()
+        result["split"] = split
+        return result
+
+
+ROLES = ("main", "feat")
+
+
+def song_feat(song_id, action: str, name: str | None = None, artist_id=None, role: str = "feat",
+              new: bool = False) -> dict:
+    """The editor's "additional artists": `add` credits an artist (by name -
+    the one going by it, `new` for a new one - or `artist_id`) as `role`
+    (main = co-artist, feat = guest; an artist already credited gets the
+    role changed), `remove` drops one (the artist row stays)."""
+    from config.constants import ADDITIONAL_ARTIST_ROLE_FEAT, ADDITIONAL_ARTIST_ROLE_MAIN
+    from utils.database.database_management import add_db_entry
+    from utils.database.database_sessions import submit_global_database_session
+    from utils.database.song_artists import (
+        add_additional_artist,
+        additional_artist_role,
+        remove_additional_artist,
+        set_additional_artist_role,
+    )
+
+    if action not in ("add", "remove"):
+        raise CliError("song feat <id> add|remove", code="bad_arguments")
+    if role not in ROLES:
+        raise CliError(f"--role {'|'.join(ROLES)}", code="bad_arguments")
+    if action == "remove" and new:
+        raise CliError("--new only adds", code="bad_arguments")
+    wanted_role = {"main": ADDITIONAL_ARTIST_ROLE_MAIN, "feat": ADDITIONAL_ARTIST_ROLE_FEAT}[role]
+    with database(write=True) as session:
+        song = _song(session, song_id)
+        target, is_new = _target_artist(session, name, artist_id, new)
+        before = _snapshot(session, song)
+        try:
+            if action == "remove":
+                remove_additional_artist(song, target)
+            elif not is_new and additional_artist_role(song, target):
+                if additional_artist_role(song, target) == wanted_role:
+                    raise CliError(f'"{target.name}" is credited as {wanted_role} already', code="nothing_to_do")
+                set_additional_artist_role(song, target, wanted_role)
+            else:
+                if is_new:
+                    target = add_db_entry(target)
+                add_additional_artist(song, target, wanted_role)
+        except ValueError as exc:
+            session.rollback()
+            raise CliError(str(exc), code="bad_value") from exc
+        submit_global_database_session()
+        return {"song_id": song.id, "artist": _artist_brief(target), "new_artist": is_new,
+                "changes": _changes(before, _snapshot(session, song))}
+
+
+def song_remove_video(song_id, video: str) -> dict:
+    """An additional YouTube video taken off the song (drop_additional_videos(),
+    as the review does with a video found wrong for it). Not the song's own
+    link - `song set <id> youtube` changes or clears that."""
+    from utils.database.additional_videos import additional_video_ids, drop_additional_videos
+    from utils.database.database_sessions import submit_global_database_session
+    from utils.youtube.manage_youtube_playlists import extract_video_id
+
+    video_id = extract_video_id(video.strip())
+    if video_id is None:
+        raise CliError(f"{video!r} isn't a YouTube video link", code="bad_value")
+    with database(write=True) as session:
+        song = _song(session, song_id)
+        if video_id == song.youtube_video_id:
+            raise CliError(f"{video_id} is the song's own link - song set {song.id} youtube <other> (or --clear)",
+                           code="bad_arguments")
+        if video_id not in additional_video_ids(session, song.id):
+            raise CliError(f"{video_id} isn't an additional video of song #{song.id}", code="not_found",
+                           additional_videos=additional_video_ids(session, song.id))
+        before = _snapshot(session, song)
+        drop_additional_videos(session, [video_id], song.id)
+        submit_global_database_session()
+        return {"song_id": song.id, "video_id": video_id, "changes": _changes(before, _snapshot(session, song))}
+
+
+def song_add(artist: str, title: str, youtube: str | None = None, kind: str | None = None,
+             followups_file: str | None = None) -> dict:
+    """A song added the way the review adds an approved request: one entry
+    through run_import_batch() (the artist found or made, a similar song or
+    artist asked about, joined names offered for splitting), names as typed -
+    no cleanup, as for any name typed by hand. Its questions are answered
+    from `followups_file` (the answers file's "followups" format), else as
+    `requests answer` answers them; all are in the output."""
+    from config.constants import LANGUAGE_UNKNOWN
+    from utils.common.song_entry import SongEntry
+    from utils.database.additional_videos import song_for_video
+    from utils.database.database_sessions import submit_global_database_session
+    from utils.discoveries import import_engine
+    from utils.youtube.manage_youtube_playlists import extract_video_id
+    from agent_cli.context import nobody_asked
+
+    artist, title = (artist or "").strip(), (title or "").strip()
+    if not artist or not title:
+        raise CliError("give --artist and --title", code="bad_arguments")
+    if kind not in (None, "song", "full_album"):
+        raise CliError("--kind song|full_album", code="bad_arguments")
+    video_id = None
+    if youtube:
+        video_id = extract_video_id(youtube.strip())
+        if video_id is None:
+            raise CliError(f"{youtube!r} isn't a YouTube video link", code="bad_value")
+    followups = None
+    if followups_file:
+        from agent_cli.request_review import read_answers
+        followups = read_answers(followups_file).get("followups")
+    with database(write=True) as session:
+        if video_id and (owner := song_for_video(session, video_id)) is not None:
+            raise CliError(f"{video_id} is song #{owner.id}'s video already", code="in_use",
+                           song=song_json(session, owner))
+        entry = SongEntry({"artist_name": artist, "title": title, "feat_artists": [], "album": None, "year": None,
+                           "language": LANGUAGE_UNKNOWN, "origin": None, "youtube_video_id": video_id})
+        if kind == "full_album":
+            entry["full_album"] = True
+        with nobody_asked(followups, ("split_artists",)) as script:
+            result = import_engine.run_import_batch([entry])
+        submit_global_database_session()
+        log = {"followups": script.log, "taken_by_rules": [{"step": s, "item": i} for s, i in script.taken]}
+        if entry.song_id is None:
+            raise CliError("the import left it out (its summary on stderr says why)", code="left_out", **log)
+        song = _song(session, entry.song_id)
+        return {"song_id": song.id, "new_song": song.id in [s.id for s in result], "song": song_json(session, song),
+                **log}

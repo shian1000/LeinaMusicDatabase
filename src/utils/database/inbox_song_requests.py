@@ -100,6 +100,11 @@ from config.constants import (
     ADDITIONAL_VIDEO_IMPORT,
     ARTIST_JOINING_WORDS,
     DUPLICATE_TITLE_EXTRA_JUNK,
+    DUPLICATE_VERSION_WORDS,
+    MIX_MIN_DURATION_S,
+    SONG_REQUEST_JOINED_TITLE_MIN_CHARS,
+    SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY,
+    SONG_REQUEST_SURNAME_MIN_CHARS,
     GENERIC_TOPIC_CHANNELS,
     LANGUAGE_UNKNOWN,
     SONG_REQUEST_COLON_ARTIST_MAX_WORDS,
@@ -144,6 +149,12 @@ SUGGESTED_FROM_SPOTIFY = "Spotify's other artists are the title's guests"
 SUGGESTED_FROM_MUSICBRAINZ_SWAP = "MusicBrainz has it with the artist and title swapped"
 SUGGESTED_FROM_MUSICBRAINZ_TITLE = "MusicBrainz: the title starts with the artist"
 SUGGESTED_FROM_MUSICBRAINZ_CHANNEL = "MusicBrainz knows the artist the channel is named after"
+SUGGESTED_FROM_CHANNEL_START = "the channel's name starts with a known artist's"
+SUGGESTED_FROM_JOINED = "the request's artist and title are one title of the database"
+SUGGESTED_FROM_CLEANED = "the title without what an upload adds"
+SUGGESTED_FROM_CO_ARTIST = "the title starts with another known artist"
+SUGGESTED_FROM_TAGGED = "the request's artist is the start of the video's title, the channel its artist"
+SUGGESTED_FROM_DESCRIBED = "the title only describes the song, the artist part is its title, the channel its artist"
 
 # Answers
 ADD = "added"
@@ -183,6 +194,9 @@ class SongRequestCase:
     suggested: tuple | None = None  # (artist, title) read out of the title or the description, see the module docstring
     also_suggested: list = field(default_factory=list)  # the description's other readings, (artist, title) each
     suggested_from: str | None = None  # SUGGESTED_FROM_TITLE / _DESCRIPTION / _CHANNEL / _MUSICBRAINZ_*
+    # (Song, why) the request may be although nothing settled it - offered
+    # first in the review, never taken by the automatic pass (possible_song())
+    possible: tuple | None = None
 
     @property
     def suggestions(self) -> list[tuple]:
@@ -263,7 +277,20 @@ class SongRequestCase:
 
 # A mix's or a compilation's name in a request's title ("Masayoshi Takanaka
 # mix", "sad indie kid (...) // playlist pt. 1") - a word of its own, not "remix"
-_MIX_TITLE_RE = re.compile(r"(?:^| )(?:mix|megamix|mixtape|minimix|playlist|compilation)(?: |$)")
+_MIX_TITLE_RE = re.compile(r"(?:^| )(?:mix|megamix|mixtape|minimix|playlist|compilation|skladanka|skladanki)(?: |$)")
+# ... but a version's "<kind> Mix" is no compilation ("Club Mix", "Radio Mix",
+# "Extended Mix"), even a long one
+_VERSION_MIX_RE = re.compile(r"(?:^| )(?:club|radio|extended|original|dub|vocal|instrumental|edit|house|vip|short|"
+                             r"long|single|album|video|main|clean|dirty|12|7|12 inch|remix|re|alternate|alt|"
+                             r"bonus|special|acoustic|live) mix(?: |$)")
+
+
+def _names_a_mix(title: str | None) -> bool:
+    """Whether a request's title names a mix, a playlist or a compilation
+    as a word of its own ("MIX DO ROBIENIA WSTYDU NA WSI", "Masayoshi
+    Takanaka mix", "składanka") - not a remix, nor a version's "Club Mix"."""
+    key = normalize(title or "")
+    return bool(_MIX_TITLE_RE.search(key)) and not _VERSION_MIX_RE.search(key)
 
 
 def full_album_offer(case: SongRequestCase) -> bool | None:
@@ -271,16 +298,20 @@ def full_album_offer(case: SongRequestCase) -> bool | None:
     (songs.kind; mixes and compilations are added, not rejected - owner,
     2026-11-26): True = offered first, the recording being as long as a full
     album or a mix, or its title saying it's a whole album
-    (looks_like_full_album()); None = offered, not first, when no length is
-    known and its title names a mix, a playlist or a compilation (a song may
-    be called "... Mix"); False = not offered."""
+    (looks_like_full_album()), or naming a mix / compilation with at least
+    MIX_MIN_DURATION_S of recording (a 14-minute "MIX DO ROBIENIA WSTYDU NA
+    WSI", 2026-12-02); None = offered, not first, when no length is known
+    and its title names a mix, a playlist or a compilation (a song may be
+    called "... Mix"); False = not offered."""
     from utils.database.song_kinds import looks_like_full_album
 
     if looks_like_full_album(case.latest.title, case.duration_s):
         return True
-    if case.duration_s is None and _MIX_TITLE_RE.search(normalize(case.latest.title or "")):
+    if not _names_a_mix(case.latest.title):
+        return False
+    if case.duration_s is None:
         return None
-    return False
+    return True if case.duration_s >= MIX_MIN_DURATION_S else False
 
 
 def _request_rows(session, model) -> dict:
@@ -324,7 +355,34 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
     and Lorien Testard" / "Clair Obscur: Expedition 33" is a work's title -
     the review asks MusicBrainz instead, musicbrainz_suggestion()). None
     otherwise - a known artist's channel uploading another artist's song is
-    left as asked."""
+    left as asked. Never a reading whose title is only a version word
+    ("Gothic" / "REMIX" out of "[REMIX] SIEKAM CEBULKĘ" / "GOTHIC REMIX",
+    2026-12-02), nor one for a request whose artist starts with a junk tag
+    ("[REMIX] ...": the start of a video title, read by
+    tagged_channel_suggestion() instead)."""
+    if leading_tag(artist) is not None:
+        return None
+    reading = _suggested_artist_title(artist, title, matcher)
+    if reading is None or is_version_only(reading[1]) or not _BRACKETED.sub("", reading[0] or "").strip():
+        return None
+    return None if _no_title_left(reading[1]) else reading
+
+
+# What leaves no title: punctuation, and years beside a bracket ("(Audio
+# 1994)", "(audio) - 1995" split off "Đurđevdan - ..." / "Kalashnjikov - ...";
+# "1979" alone is a title)
+_PUNCTUATION_RE = re.compile(r"[\W_]+")
+_YEAR_WORD_RE = re.compile(r"\b(?:19|20)\d\d\b")
+
+
+def _no_title_left(title: str | None) -> bool:
+    bare = _BRACKETED.sub("", title or "")
+    if not _PUNCTUATION_RE.sub("", bare):
+        return True
+    return bare != (title or "") and not _PUNCTUATION_RE.sub("", _YEAR_WORD_RE.sub("", bare))
+
+
+def _suggested_artist_title(artist: str | None, title: str | None, matcher) -> tuple | None:
     title = without_label_parts(title or "")
     parts = _split_title(title, colon=not credits_several_artists(artist))
     if parts is None:
@@ -341,13 +399,111 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
         at_end = _artist_at_end(title, matcher) if not artist or uploader else None
         if at_end is not None:
             return at_end
-        known = _known_by_other_name(artist, matcher) or _known_by_channel_name(artist, matcher)
+        co_artist = _co_artist_reading(artist, title, matcher)
+        if co_artist is not None:
+            return co_artist
+        known = (_known_by_other_name(artist, matcher) or _known_by_channel_name(artist, matcher)
+                 or known_at_channel_start(artist, matcher))
         return (known.name, title) if known is not None and title else None
     in_title = matcher.artist(parts[0])
     asked = matcher.artist(artist) if artist else None
     if asked is not None and (in_title is None or asked.id != in_title.id):
         return None
     return (in_title.name if in_title is not None else parts[0]), parts[1]
+
+
+# Words a title made only of them names a version, not a song ("GOTHIC
+# REMIX" alone, "Live"): never a reading's title
+_VERSION_ONLY_WORDS = DUPLICATE_VERSION_WORDS | {"remixed", "mixed", "cover", "covered", "reprise", "vip", "bootleg",
+                                                 "mashup", "nightcore", "slowed", "reverb", "sped", "up", "official",
+                                                 "original", "club", "short", "long", "full", "verzija", "wersja",
+                                                 "versija", "versione", "versión", "remastered"}
+
+
+def is_version_only(title: str | None) -> bool:
+    """Whether `title`, brackets aside, is a version word ("REMIX", "Live",
+    "Club Mix", "Edit") with at most one other word before it ("GOTHIC
+    REMIX": a remix's name, not the song's) - no song's title."""
+    words = normalize(_BRACKETED.sub(" ", title or "")).split() or normalize(title or "").split()
+    if not words:
+        return False
+    if all(w in _VERSION_ONLY_WORDS for w in words):
+        return True
+    return len(words) == 2 and words[-1] in DUPLICATE_VERSION_WORDS
+
+
+# A tag in brackets heading a request's artist: "[REMIX] SIEKAM CEBULKĘ"
+# (Leina Radio cut "[REMIX] SIEKAM CEBULKĘ - GOTHIC REMIX" at its dash, the
+# real artist being the channel), "[OFFICIAL VIDEO] ..."
+_LEADING_TAG_RE = re.compile(r"^\s*[\[(【]([^\])】]{1,30})[\])】]\s*(\S.*)$")
+_TAG_WORDS = _VERSION_ONLY_WORDS | {"video", "audio", "lyrics", "lyric", "hd", "hq", "4k", "new", "premiere",
+                                    "nowosc", "teledysk", "clip", "music", "mv", "visualizer", "visualiser", "explicit",
+                                    "free", "download", "out", "now"}
+
+
+def leading_tag(artist: str | None) -> tuple[str, str] | None:
+    """(tag, the rest) when `artist` starts with a bracket of version or
+    upload words only ("[REMIX] SIEKAM CEBULKĘ" -> ("REMIX", "SIEKAM
+    CEBULKĘ")) - junk, never an artist's name; else None."""
+    match = _LEADING_TAG_RE.match(artist or "")
+    if match is None:
+        return None
+    words = normalize(match[1]).split()
+    return (match[1].strip(), match[2].strip()) if words and all(w in _TAG_WORDS for w in words) else None
+
+
+def known_at_channel_start(artist: str | None, matcher):
+    """The database artist a channel's name starts with, by exactly its
+    name / Latin form / synonym, followed by a channel affix or a quoted or
+    bracketed title: "Miki Matsubara Official "stay with me"" -> 松原みき
+    (Latin form "Miki Matsubara", 2026-12-02). None for anything else, a
+    known artist's whole name or a short one."""
+    words = (artist or "").split()
+    for count in range(min(len(words) - 1, SONG_REQUEST_TITLE_ARTIST_MAX_WORDS), 0, -1):
+        head, after = " ".join(words[:count]), words[count]
+        if not (after.casefold() in ("official", "music", "vevo", "topic", "-") or after[:1] in "\"'“”„«([【"):
+            continue
+        if len(name_key(head)) < SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS:
+            return None
+        known = _known_exactly(head, matcher)
+        if known is not None:
+            return known if _known_exactly(artist, matcher) is None else None
+    return None
+
+
+# "Bregovic -Byłam Różą": a dash with no space after it (or before it)
+_ATTACHED_DASH_RE = re.compile(r"^(?P<head>[^\-–—]*?\S)\s*[-–—]\s*(?P<rest>\S.*)$")
+
+
+def _co_artist_reading(artist: str | None, title: str, matcher) -> tuple | None:
+    """("<artist> & <other>", rest) for a known artist's request whose title
+    is "<other artist> -<title>" with the dash run into a word (Leina Radio
+    split only at " - ") and the other artist known by exactly its name or by
+    its surname alone ("Kayah" / "Bregovic -Byłam Różą" -> "Kayah & Goran
+    Bregović" / "Byłam Różą", 2026-12-02; the split review makes them two
+    artists). None otherwise."""
+    asked = _known_exactly(artist, matcher) if artist else None
+    match = _ATTACHED_DASH_RE.match(title or "")
+    if asked is None or match is None or _TITLE_ARTIST_SEPARATOR.search(title):
+        return None
+    head, rest = match["head"].strip(), match["rest"].strip()
+    other = _known_exactly(head, matcher) or _known_by_surname(head, matcher)
+    if other is None or other.id == asked.id or not _BRACKETED.sub("", rest).strip():
+        return None
+    return f"{asked.name} & {other.name}", rest
+
+
+def _known_by_surname(name: str, matcher):
+    """The one database artist whose name ends with `name` as a whole last
+    word, at least SONG_REQUEST_SURNAME_MIN_CHARS long ("Bregovic" -> "Goran
+    Bregović"); None for none, several, or a name of more words."""
+    session = getattr(matcher, "session", None)
+    key = normalize(name)
+    if session is None or " " in key or len(key) < SONG_REQUEST_SURNAME_MIN_CHARS:
+        return None
+    from utils.database.datatables import Artist
+    found = [a for a in session.query(Artist).all() if normalize(a.name or "").endswith(" " + key)]
+    return found[0] if len(found) == 1 else None
 
 
 def spotify_track_url(track_id: str) -> str:
@@ -821,6 +977,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
         from utils.discoveries.import_engine import LocalSongMatcher
         matcher = LocalSongMatcher(session)
     known = _request_rows(session, RejectedSongRequest), _request_rows(session, SettledSongRequest)
+    titles = TitleIndex(session)
     for key, case in cases.items():
         if case.latest.source == SOURCE_SPOTIFY:
             # Spotify's artist is a real credit, never a channel: nothing
@@ -831,9 +988,19 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
         else:
             case.suggested = suggested_artist_title(case.latest.artist, case.latest.title, matcher)
             if case.suggested:
-                swapped = _BRACKETED.sub("", case.suggested[1]).strip() == case.latest.artist
-                case.suggested_from = SUGGESTED_FROM_SWAP if swapped else SUGGESTED_FROM_TITLE
-        if _settle(session, case, known, matcher) or not fetch:
+                case.suggested_from = _suggestion_source(case, matcher)
+            elif (joined := joined_title_song(case, matcher, titles)) is not None:
+                song, sure = joined
+                if sure:
+                    case.suggested, case.suggested_from = (song.artist.name, song.title), SUGGESTED_FROM_JOINED
+                else:
+                    case.possible = song, SUGGESTED_FROM_JOINED
+        if not case.suggested and (cleaned := cleaned_reading(case)) is not None:
+            case.suggested, case.suggested_from = cleaned, SUGGESTED_FROM_CLEANED
+        if _settle(session, case, known, matcher):
+            continue
+        case.possible = case.possible or possible_song(case, matcher)
+        if not fetch:
             continue
         # Only now, the description fetch being slow
         credits = _description_credits(case)
@@ -848,7 +1015,229 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
             case.suggested, case.also_suggested = (_database_spelling(reading[0], matcher), reading[1]), []
             case.suggested_from = SUGGESTED_FROM_CHANNEL
             _settle(session, case, known, matcher)
+            continue
+        reading = tagged_channel_suggestion(case, matcher) or described_channel_suggestion(case, matcher)
+        if reading:
+            (case.suggested, case.suggested_from), case.also_suggested = reading, []
+            _settle(session, case, known, matcher)
     return list(cases.values())
+
+
+def _suggestion_source(case: SongRequestCase, matcher) -> str:
+    """Where suggested_artist_title()'s reading of the case comes from."""
+    artist, title = case.latest.artist, case.latest.title
+    if _BRACKETED.sub("", case.suggested[1]).strip() == artist:
+        return SUGGESTED_FROM_SWAP
+    if (title and case.suggested[1] == title and (known := known_at_channel_start(artist, matcher)) is not None
+            and case.suggested[0] == known.name):
+        return SUGGESTED_FROM_CHANNEL_START
+    if _co_artist_reading(artist, title or "", matcher) == case.suggested:
+        return SUGGESTED_FROM_CO_ARTIST
+    return SUGGESTED_FROM_TITLE
+
+
+class TitleIndex:
+    """Every song by its titles (latin_names.song_titles(), normalize()d),
+    read at the first lookup - for one run's requests."""
+
+    def __init__(self, session):
+        self.session = session
+        self._by_title = None
+
+    def songs(self, title: str | None) -> list[Song]:
+        if self._by_title is None:
+            self._by_title = {}
+            from utils.database.latin_names import song_titles
+            for song in self.session.query(Song).all():
+                for key in {normalize(t) for t in song_titles(song)} - {""}:
+                    self._by_title.setdefault(key, []).append(song)
+        return list(self._by_title.get(normalize(title or ""), []))
+
+
+def joined_title_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple | None:
+    """(song, sure) when the request's artist - one the database doesn't
+    know - and its title are the two halves of the one song of the database
+    titled "<artist> - <title>" (normalized): "В Питере" / "пить" is
+    Ленинград's "В Питере — пить" (Leina Radio cut the video title at its
+    dash, 2026-12-02). `sure` when that title is SONG_REQUEST_JOINED_TITLE_MIN_CHARS
+    long and 3 words or more (the review offers it otherwise). None for
+    none or several."""
+    artist, title = case.latest.artist, case.latest.title
+    if not artist or not title or is_generic_channel_artist(artist) or matcher.artist(artist) is not None:
+        return None
+    joined = f"{artist} - {title}"
+    found = titles.songs(joined)
+    if len(found) != 1:
+        return None
+    key = normalize(joined)
+    return found[0], len(key) >= SONG_REQUEST_JOINED_TITLE_MIN_CHARS and len(key.split()) >= 3
+
+
+def possible_song(case: SongRequestCase, matcher) -> tuple | None:
+    """(song, why) a request nothing settled may be, for the review to offer
+    first: its known artist's one song titled as the artist itself, the
+    request's title being about as alike to that name
+    (SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY) - "Defekt Muzgó" / "Defekt
+    mózgu" is the band's song stored as "Defekt Muzgó" (2026-12-02). None
+    otherwise."""
+    from utils.common.text_utils import similarity
+
+    artist, title = case.latest.artist, case.latest.title
+    known = _known_exactly(artist, matcher) if artist and title else None
+    if known is None:
+        return None
+    names = {normalize(n) for n in (known.name, getattr(known, "name_latin", None), *artist_synonyms(known)) if n}
+    songs = [s for s in getattr(known, "songs", None) or [] if normalize(s.title or "") in names]
+    if len(songs) != 1 or not any(similarity(normalize(title), n) >= SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY
+                                  for n in names):
+        return None
+    return songs[0], f'{known.name}\'s song titled as the artist itself - "{title}" may be its real title'
+
+
+def cleaned_reading(case: SongRequestCase) -> tuple | None:
+    """(artist, title) as the import would store the request when that
+    differs from the names as sent by more than case and spaces - only
+    upload junk cut, nothing moved to the credits, a cover or a project:
+    "Đurđevdan - (Audio 1994)" -> "Đurđevdan", "Bosanac -" -> "Bosanac"
+    (2026-12-02: the review showed the junk, which the import cuts anyway).
+    None otherwise, and for a request from Spotify."""
+    report = case.latest
+    if report.source == SOURCE_SPOTIFY or not report.artist or not report.title:
+        return None
+    entry = case.metadata()
+    if entry.feat_artists or entry.project or entry.is_cover or not entry.artist or not entry.title:
+        return None
+    def same(a, b):
+        return " ".join((a or "").split()).casefold() == " ".join((b or "").split()).casefold()
+    if same(entry.artist, report.artist) and same(entry.title, report.title):
+        return None
+    # Something cut, or only a dangling dash - not a letter fixed alone ("Твiй")
+    cut = any(piece.field in ("title", "artist") for piece in entry.removed)
+    if not cut and not (same(entry.artist, report.artist)
+                        and same(_EDGE_PUNCTUATION_RE.sub("", report.title), entry.title)):
+        return None
+    return entry.artist, entry.title
+
+
+# video id -> its yt-dlp metadata (None when it can't be had), for this run
+_video_infos: dict = {}
+
+
+def _video_channel(case: SongRequestCase) -> str | None:
+    """The channel of the case's first YouTube video whose data can be had
+    (yt-dlp, once per video per run); None without one."""
+    for video_id in case.youtube_video_ids:
+        if video_id not in _video_infos:
+            _video_infos[video_id] = fetch_video_info(video_id)
+        info = _video_infos[video_id]
+        if info and (channel := info.get("channel") or info.get("uploader")):
+            return channel
+    return None
+
+
+def _channel_artist(channel: str, matcher) -> str:
+    """A channel's name as the artist it stands for: without " - Topic" or a
+    channel affix when the database knows the rest, as the database spells
+    it."""
+    from utils.common.sanitize.text import strip_topic_channel
+    bare = strip_topic_channel(channel).strip()
+    base = channel_base_name(bare)
+    if base is not None and _known_exactly(base, matcher) is not None:
+        bare = base
+    return _database_spelling(bare, matcher)
+
+
+def _sentence_case(text: str) -> str:
+    """An all-caps name as a sentence ("SIEKAM CEBULKĘ" -> "Siekam cebulkę");
+    any other as it is."""
+    return text[:1].upper() + text[1:].lower() if text.isupper() else text
+
+
+def tagged_channel_suggestion(case: SongRequestCase, matcher) -> tuple | None:
+    """((channel, "<rest> (<title>)"), SUGGESTED_FROM_TAGGED) for a YouTube
+    request whose artist starts with a junk tag (leading_tag()) and whose
+    title names a version: "[REMIX] SIEKAM CEBULKĘ" / "GOTHIC REMIX" on
+    Kistru's channel -> "Kistru" / "Siekam cebulkę (Gothic Remix)"
+    (2026-12-02). None otherwise or without the video's channel."""
+    tagged = leading_tag(case.latest.artist)
+    title = (case.latest.title or "").strip()
+    if tagged is None or not title or not (is_version_only(title) or read_version(f"x ({title})")):
+        return None
+    channel = _video_channel(case)
+    if not channel or is_generic_channel_artist(channel):
+        return None
+    version = title.title() if title.isupper() else title
+    return (_channel_artist(channel, matcher), f"{_sentence_case(tagged[1])} ({version})"), SUGGESTED_FROM_TAGGED
+
+
+# What a request's "title" says when it only describes the song: a language's
+# or a nation's song / version ("Srpska verzija", "(Lithuanian Song)",
+# "Bosnian Patriotic Song", "Patriotic Song")
+_DESCRIBING_NOUNS = {"song", "songs", "pesma", "pjesma", "piosenka", "piesn", "daina", "dal", "lied", "chanson",
+                     "cancion", "anthem", "hymn", "hymne", "himna"}
+_VERSION_NOUNS = {"version", "verzija", "verzia", "verze", "wersja", "versija", "versione", "cover"}
+_DESCRIBING_WORDS = {"patriotic", "folk", "traditional", "national", "old", "war", "military", "partisan",
+                     "children", "childrens", "christmas", "wedding", "drinking", "rebel", "revolutionary",
+                     "narodna", "ludowa", "ludowy", "stara", "patriotska", "domoljubna", "english", "original",
+                     # The language's own adjective, which language_code() doesn't read ("Srpska verzija")
+                     *(f"{stem}{end}" for stem in ("srpsk", "hrvatsk", "bosansk", "crnogorsk", "makedonsk",
+                                                   "slovensk", "bugarsk", "polsk", "rusk", "ukrajinsk", "cesk",
+                                                   "slovack", "slovensk")
+                       for end in ("a", "i", "o"))}
+
+
+def describes_song(title: str | None) -> str | None:
+    """"version" when `title` (a bracket of its own or not) only says which
+    language's / nation's version it is ("Srpska verzija", "Polish
+    version"), "song" when it only says what kind of song ("(Lithuanian
+    Song)", "Bosnian Patriotic Song", "Patriotic Song") - else None ("Love
+    Song" is a title: the word before the noun must be a language or nation,
+    or a kind like "patriotic", "folk")."""
+    from utils.common.language_names import language_code
+
+    text = (title or "").strip()
+    if text[:1] in "([" and text[-1:] in ")]":
+        text = text[1:-1]
+    words = normalize(text).split()
+    if not 2 <= len(words) <= 4:
+        return None
+    noun = "version" if words[-1] in _VERSION_NOUNS else "song" if words[-1] in _DESCRIBING_NOUNS else None
+    if noun is None:
+        return None
+    def describing(word):
+        # A language's or nation's name - not a 3-letter code ("the", "war")
+        return word in _DESCRIBING_WORDS or (len(word) > 3 and language_code(word) is not None)
+    if not all(describing(w) for w in words[:-1]):
+        return None
+    return noun
+
+
+_QUOTED_RE = re.compile(r"[\"“”„«»]([^\"“”„«»]+)[\"“”„«»]")
+
+
+def described_channel_suggestion(case: SongRequestCase, matcher) -> tuple | None:
+    """((channel, title), SUGGESTED_FROM_DESCRIBED) for a YouTube request
+    whose title only describes the song (describes_song()), its artist part
+    being the song's title: "Oi šermukšnio" / "(Lithuanian Song)" ->
+    (channel, "Oi šermukšnio"); "\"Bosanska Artiljerija\" (Bosnian
+    Artillery)" / "Bosnian Patriotic Song" -> (channel, "Bosanska
+    Artiljerija") - the quotes and a translation in brackets go; "Barbie
+    Girl" / "Srpska verzija" -> (channel, "Barbie Girl (Srpska verzija)").
+    None otherwise or without the video's channel (2026-12-02)."""
+    artist, title = case.latest.artist, case.latest.title
+    kind = describes_song(title)
+    if not artist or kind is None:
+        return None
+    quoted = _QUOTED_RE.search(artist)
+    name = quoted[1].strip() if quoted else _BRACKETED.sub("", artist).strip()
+    if not name:
+        return None
+    channel = _video_channel(case)
+    if not channel or is_generic_channel_artist(channel):
+        return None
+    if kind == "version":
+        name = f"{name} ({_BRACKETED.sub('', title).strip() or title.strip('()[] ')})"
+    return (_channel_artist(channel, matcher), name), SUGGESTED_FROM_DESCRIBED
 
 
 class MusicBrainzLookups:
@@ -1009,6 +1398,23 @@ def _settle(session, case: SongRequestCase, known: tuple, matcher) -> bool:
         case.videos_saved = apply_video_links(session, plan.links, ADDITIONAL_VIDEO_IMPORT)
         return True
     return False
+
+
+def settle_as_song(session, case: SongRequestCase, song: Song) -> None:
+    """The owner says the request is `song`, already in the database (the
+    review's "It is #id ... already", offered for case.possible): settled as
+    _settle() settles one found by itself - settled_song_requests, its
+    videos and Spotify track saved on the song - and the answer recorded
+    as added as that song (found_in_database), so deleting the song later
+    finds the request again (deleted_song_requests()). The caller commits."""
+    case.existing = song
+    record_settled_request(session, case, song.id)
+    if case.spotify_track_ids and not song.spotify_url:
+        song.spotify_url = spotify_track_url(case.spotify_track_ids[0])
+    plan = plan_video_links(session, [(song.id, v, False) for v in case.youtube_video_ids])
+    case.videos_saved = apply_video_links(session, plan.links, ADDITIONAL_VIDEO_IMPORT)
+    _decided(case, ADD, session=session, found_in_database=True,
+             added_as={"artist": song.artist.name if song.artist else None, "title": song.title, "song_id": song.id})
 
 
 def record_settled_request(session, case: SongRequestCase, song_id: int) -> None:
@@ -1483,13 +1889,27 @@ def _stored_title_similarity(stored: str, musicbrainz: str) -> float:
     return 1.0 if a == b else round(similarity(a, b), 3)
 
 
+def same_title_other_artist(case: SongRequestCase, artist: str, title: str, matcher,
+                            titles: TitleIndex) -> list[Song]:
+    """The database's songs titled as the requested song would be stored
+    (normalized; other titles and Latin forms counted) whose main artist
+    isn't the request's own: "Виктор Цой" / "Группа Крови" next to "Кино" /
+    "Группа крови" - Цой being Кино's singer, the automatic pass added a
+    duplicate (2026-12-02)."""
+    own = matcher.artist(artist) if artist else None
+    stored = case.metadata(artist, title).title
+    found = {s.id: s for t in {title, stored} for s in titles.songs(t)}
+    return [s for s in found.values() if own is None or s.artist_id != own.id]
+
+
 def song_request_facts(case: SongRequestCase, artist: str, title: str, senders: dict, matcher,
-                       sender_may_add: bool) -> dict:
+                       sender_may_add: bool, titles: TitleIndex | None = None) -> dict:
     """What the owner's rules for adding a requested song compare
     (constants.AUTOMATION_QUESTIONS["song_request"]), for the song as it
     would be added (`artist` - `title`). Asks MusicBrainz (check_spelling(),
     cached on disk). When MusicBrainz couldn't be reached, its facts are
-    unknown (None) - musicbrainz_found too, so no rule holds on them."""
+    unknown (None) - musicbrainz_found too, so no rule holds on them.
+    `titles`: the songs by title, for same_title_other_artist (None without)."""
     from utils.common.text_utils import check_spelling, spelling_lookup_failed
 
     spelling = check_spelling(artist, title)
@@ -1510,6 +1930,8 @@ def song_request_facts(case: SongRequestCase, artist: str, title: str, senders: 
         "artist_known": known is not None,
         "closest_song_score": round(guesses[0][1], 3) if guesses else 0.0,
         "closest_song_of_artist_score": _closest_title_of(known, title),
+        "same_title_other_artist": (bool(same_title_other_artist(case, artist, title, matcher, titles))
+                                    if titles is not None else None),
         "has_youtube_video": bool(case.youtube_video_ids),
         "video_minutes": round(case.duration_s / 60, 1) if case.duration_s else None,
         "names_from": case.suggested_from if case.suggested == (artist, title) else "the request",

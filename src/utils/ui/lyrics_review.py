@@ -33,7 +33,7 @@ from utils.database.lyrics_store import (
 from utils.discoveries.discoveries_manager import discover_lyrics, load_discovery_modules
 from utils.discoveries.lyrics_pages import lyrics_from_page
 from utils.discoveries.discovery_settings import LYRICS
-from utils.ui.prompts import ask_yes_no, choose, decided, stop_requested, tick_items, unattended_now
+from utils.ui.prompts import ask_yes_no, choose, decided, stop_requested, tick_items, unattended_now, skips_recent_misses
 
 
 def _label(song) -> str:
@@ -63,7 +63,7 @@ def fill_missing_lyrics() -> None:
         return
     with lyrics_db_session() as lyrics_session:
         pending = songs_missing_lyrics(session, lyrics_session, [module_id for module_id, _, _ in modules])
-        if unattended_now():  # the automation: not the songs it left without lyrics lately
+        if skips_recent_misses():  # the automation: not the songs it left without lyrics lately
             missed = recent_misses("lyrics")
             pending = [(song, module_ids) for song, module_ids in pending if song.id not in missed]
         if not pending:

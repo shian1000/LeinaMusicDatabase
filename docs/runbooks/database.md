@@ -684,6 +684,58 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   the video's title and channel fetched (yt-dlp, once per video per run, only when nothing else
   settles it) and read by the playlist import's `build_metadata_from_item()`: suggested "Attic
   Ocean" / "Glow" (`SUGGESTED_FROM_CHANNEL`), the artist as music.db spells it.
+  **Checked on a 59-song request of 2026-12-02** (fixes of that day):
+  - *Found in the database although written otherwise.* The matcher's last step
+    (`import_engine.find_song_loosely()` → `_spaceless_or_censored()`, one artist's songs only) takes
+    the one song whose title differs only in its spaces ("Igra rokenrol cela Jugoslavija" = "Igra
+    rok en rol ...", `FILE_TITLE_SPACELESS_MIN_CHARS` without spaces, so a CJK title's "〜" for a "/"
+    too) or that a title censored with "*" stands for ("Bułgarskie centrum hu***y" = "... Hujozy",
+    `FILE_TITLE_CENSORED_MIN_LETTERS`). A channel named a known artist (name, Latin form, synonym)
+    followed by "Official" / "Music" / "VEVO" / a quoted title is that artist
+    (`known_at_channel_start()`: 'Miki Matsubara Official "stay with me"' → 松原みき). A request whose
+    unknown artist and title are the halves of the one song titled "<artist> - <title>" ("В Питере" /
+    "пить" = Ленинград's "В Питере — пить", `joined_title_song()`) is settled as it when that title
+    is `SONG_REQUEST_JOINED_TITLE_MIN_CHARS` long and 3 words or more, else only offered.
+  - *Offered first, never settled by itself:* `case.possible` (`possible_song()`): a known artist's
+    one song titled as the artist itself, the request's title about as alike to that name
+    (`SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY`: "Defekt Muzgó" / "Defekt mózgu"). The review shows
+    "May be: #id ..." and offers "It is #id ... already - nothing to add" first (mdcli `same_as:<id>`,
+    `settle_as_song()`: settled_song_requests, its videos, the answer recorded as added as that song).
+    The automatic pass leaves such a request with a note.
+  - *Same title under another artist:* `song_request_facts()` has `same_title_other_artist` (another
+    artist's song of this very title, other titles and Latin forms counted). For a requested artist
+    the database doesn't know, the automatic pass doesn't add it even when a rule of the owner's holds
+    ("Виктор Цой" / "Группа Крови" next to Кино's "Группа крови" was added with a new artist by
+    "MusicBrainz agrees") - unless that rule has a block on `same_title_other_artist` itself
+    (`automation_settings.rule_names_fact()`). An artist it knows is trusted, as for
+    `twin_of_added_song()` ("Carlos Santana" known beside "Santana"). The owner's existing rules
+    are unchanged and keep adding everything else.
+  - *Readings ("Looks like")*: never one whose title is only a version word (`is_version_only()`:
+    "Gothic" / "REMIX" out of "[REMIX] SIEKAM CEBULKĘ" / "GOTHIC REMIX", "Gothic" being a known
+    artist), one whose artist is only a bracket, or one whose title is a bracket and a year only
+    ("(Audio 1994)"); a request whose artist starts with a version / upload tag in brackets
+    (`leading_tag()`) gets no reading from its names - with a version as its title, the video's
+    channel and "<rest> (<title>)" (`tagged_channel_suggestion()`, yt-dlp: "Kistru" / "Siekam
+    cebulkę (Gothic Remix)"). A title that only describes the song (`describes_song()`: "(Lithuanian
+    Song)", "Bosnian Patriotic Song", "Srpska verzija" - a language / nation or "patriotic", "folk"...
+    and "song" / "version"; "Love Song" is a title) is read as the artist part being the title,
+    quotes and a translation bracket dropped, a version kept in brackets, the channel as the artist
+    (`described_channel_suggestion()`). A request the import would store cleaned of upload junk only
+    is offered that way (`cleaned_reading()`: "Đurđevdan - (Audio 1994)" → "Đurđevdan", "Bosanac -" →
+    "Bosanac"; nothing offered for a letter fixed alone or a credit moved out). A known artist's request
+    titled "<other artist> -<title>" with the dash run into a word, the other known by name or surname
+    alone (`SONG_REQUEST_SURNAME_MIN_CHARS`, one artist ending so), reads as a duet ("Kayah" /
+    "Bregovic -Byłam Różą" → "Kayah & Goran Bregović" / "Byłam Różą"). Not done: a trailing band name
+    in capitals after the title ("Wakacje w Rumunii (pam param ...) WSP WSCIEKLE PIESCI WEZA").
+  - *Mixes:* a title naming a mix / megamix / mixtape / "składanka" as a word of its own (not "Club
+    Mix", "Radio Mix", "Extended Mix"...) is offered as a full album first from `MIX_MIN_DURATION_S`
+    (10 min) on, not only from 20 (`full_album_offer()`: "MIX DO ROBIENIA WSTYDU NA WSI", 14 min). Words
+    made only of box-drawing / block characters ("█▬█ █ ▀█▀") are cut from titles (sanitize's
+    `block_decorations` step, "Junk in titles").
+  - *Import*: an artist the local lookup finds whose name is the requested one with words of another
+    alphabet more ("ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺" for "Zbigniew Stonoga") is asked about after the
+    batch ("Do you wish to use the artist already in the database?", rule `import_existing_artist`),
+    never taken silently; unattended it's a new artist unless a rule says so.
 - A file moves to `Inbox/processed/` once every row is settled. It stays in `review/` while a row is
   skipped, while it has a table this version doesn't know (a future request type), or while its
   `request.format` isn't 1. An unreadable file goes to `Inbox/rejected/`.

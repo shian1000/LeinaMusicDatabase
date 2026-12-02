@@ -25,6 +25,7 @@ from utils.database.inbox_song_requests import (
     full_album_offer,
     reject_deleted_song_request,
     reject_song_request,
+    settle_as_song,
     suggest_from_musicbrainz,
 )
 from utils.ui import inbox_request_review as review
@@ -357,6 +358,8 @@ def song_request_options(case) -> list[dict]:
                 {"full_album": "true = as a full album / mix"} if offer is not False else {})))
         elif value == review._REJECT_SONG:
             options.append(_option("reject", label, value))
+        elif isinstance(value, tuple) and value[0] == review._SAME_SONG:
+            options.append(_option(f"same_as:{value[1].id}", label, value))
         else:
             options.append(_option(f"add_as:{case.suggestions.index(value[1])}", label, value,
                                    artist=value[1][0], title=value[1][1]))
@@ -376,6 +379,7 @@ def song_case_json(case) -> dict:
                     "spotify_track_ids": case.spotify_track_ids, "requested_at": report.requested_at},
         "looks_like": [{"artist": a, "title": t} for a, t in case.suggestions],
         "looks_like_from": case.suggested_from,
+        "may_be": {**_song(case.possible[0]), "why": case.possible[1]} if case.possible is not None else None,
         "full_album_offer": {True: "first", None: "offered", False: "no"}[full_album_offer(case)],
         "files": _files(case), "auto_note": case.auto_note,
         "options": _options_json(song_request_options(case)),
@@ -383,7 +387,7 @@ def song_case_json(case) -> dict:
 
 
 def _song_answer(case, answer: dict):
-    """(artist, title, full_album), "reject" or SKIP."""
+    """(artist, title, full_album), "reject", SKIP or ("same", song)."""
     key = answer.get("option")
     options = {o["key"]: o for o in song_request_options(case)}
     if key not in options:
@@ -391,6 +395,8 @@ def _song_answer(case, answer: dict):
     report = case.latest
     if key in (SKIP, "reject"):
         return key
+    if key.startswith("same_as:"):
+        return "same", options[key]["value"][1]
     if key in ("add", "add_full_album"):
         return report.artist, report.title, key == "add_full_album"
     if key == "correct":
@@ -576,7 +582,10 @@ def answer(path: str, fill_missing=None) -> dict:
             outcome = {"status": "error", "error": str(exc), "code": exc.code, **exc.data}
         results.append({"case_id": cid, "kind": kind, "option": given["option"], **outcome})
 
-    with database(write=True) as session, nobody_asked(data.get("followups")) as script:
+    # The import's split of joined artist names takes what the menu ticks
+    # (a feat. / x credit, every part an artist already), as the owner would
+    # by Enter - not the automatic pass's nothing (docs/runbooks/agent-cli.md)
+    with database(write=True) as session, nobody_asked(data.get("followups"), ("split_artists",)) as script:
         requests = ir.read_review_requests()
         rejected_files = []
         for request in [r for r in requests if r.error]:
@@ -620,6 +629,10 @@ def answer(path: str, fill_missing=None) -> dict:
                     reject_song_request(session, case)
                     submit_global_database_session()
                     return {"status": "rejected"}
+                if picked[0] == "same":
+                    settle_as_song(session, case, picked[1])
+                    submit_global_database_session()
+                    return {"status": "settled", "song_id": picked[1].id}
                 approved.append((case, *picked))
                 return {"status": "approved", "artist": picked[0], "title": picked[1], "full_album": picked[2]}
             answered("song_request", case, apply_song)

@@ -538,3 +538,235 @@ def test_an_edited_value_and_an_artist_typed_by_hand(env):
     s = env["factory"]()
     assert (s.get(Song, 4601).year, s.get(Song, 4602).artist_id) == (2019, 10)
     assert _folder(env, pr.REVIEW) == [FILE]  # the artist correction is still open
+
+
+# ==================== 2026-12-02: Leina Radio's 59 songs ====================
+
+def test_the_import_split_question_takes_the_menus_ticks_in_requests_answer(env, monkeypatch):
+    # "Mezo & Tabb feat. Kasia Wilk" stayed one artist: the unattended default ticked nothing
+    split = []
+
+    def splitting_import(entries):
+        split.append(prompts.tick_items("Select the names to split (space toggles, enter confirms):",
+                                        ["Mezo & Tabb feat. Kasia Wilk", "Earth, Wind & Fire"], str,
+                                        checked=lambda name: "feat." in name, rule="split_artists"))
+        for entry in entries:
+            entry.song_id = 950
+        return ie.ImportResult([SimpleNamespace(id=950)], {})
+    monkeypatch.setattr(ie, "run_import_batch", splitting_import)
+    _request(env["inbox"], songs=[("Mezo & Tabb feat. Kasia Wilk", "Ważne")])
+
+    code, result = _answer(env, [{"case_id": "song:mezo tabb feat kasia wilk|wazne", "option": "add"}],
+                           fill_missing=False)
+
+    assert code == 0, result
+    assert split == [["Mezo & Tabb feat. Kasia Wilk"]]
+    [asked] = [f for f in result["followups"] if f["prompt"] == "tick"]
+    assert asked["source"] == "menu default" and asked["answer"] == ["Mezo & Tabb feat. Kasia Wilk"]
+
+
+def test_a_split_list_outside_requests_answer_keeps_the_unattended_default():
+    with prompts.scripted() as script:
+        assert prompts.tick_items("Split?", ["A feat. B"], str, checked=True, rule="split_artists") == []
+    assert script.log[0]["source"] == "default"
+
+
+def test_the_similar_song_question_names_its_songs_and_can_be_answered_for_one():
+    # A blanket "use the song already in the database" folded Ewa Farna's
+    # Czech "Ticho (Fraction)" into her "Cicho"
+    about = {"Ticho": "Ewa Farna - Ticho (Fraction): the song already in the database, #7 Ewa Farna - Cicho",
+             "Wiadomość": "Ewa Farna - Wiadomość!: the song already in the database, #8 Ewa Farna - Wiadomość"}
+    with prompts.scripted([{"kind": "import_existing_song", "question": "Wiadomość!", "answer": True}]) as script:
+        answers = {name: prompts.ask_yes_no("Do you wish to use the song already in the database?",
+                                            rule="import_existing_song", about=text,
+                                            facts={"title_similarity": 0.5})
+                   for name, text in about.items()}
+    assert answers == {"Ticho": False, "Wiadomość": True}
+    assert [(e["about"], e["source"]) for e in script.log] == [(about["Ticho"], "default"),
+                                                                (about["Wiadomość"], "answers")]
+    assert script.log[0]["facts"] == {"title_similarity": 0.5}
+
+
+def test_a_request_that_may_be_a_song_offers_it_first_and_settles_as_it(env):
+    s = env["factory"]()
+    band = Artist(id=40, name="Defekt Muzgó")
+    s.add_all([band, Song(id=4700, title="Defekt Muzgó", artist=band)])
+    s.commit()
+    s.close()
+    _request(env["inbox"], songs=[("Defekt Muzgó", "Defekt mózgu")])
+
+    code, listed = _run("requests", "list", "--no-lookups")
+    case = _case(listed, "song:defekt muzgo|defekt mozgu")
+    assert _keys(case)[0] == "same_as:4700" and case["options"][0]["preselected"]
+    assert case["may_be"]["id"] == 4700
+
+    code, result = _answer(env, [{"case_id": "song:defekt muzgo|defekt mozgu", "option": "same_as:4700"}])
+
+    assert code == 0, result
+    assert result["results"][0]["status"] == "settled" and result["results"][0]["song_id"] == 4700
+    assert env["imported"] == [] and _folder(env, pr.PROCESSED) == [FILE]
+
+
+def test_song_feat_adds_changes_and_removes_a_credit(env):
+    code, result = _run("song", "feat", 4601, "add", "Solo One")
+    assert code == 0, result
+    assert result["changes"]["additional_artists"]["after"] == [{"id": 11, "name": "Solo One", "role": "feat"}]
+    code, result = _run("song", "feat", 4601, "add", "--id", 11, "--role", "main")
+    assert code == 0 and result["changes"]["additional_artists"]["after"][0]["role"] == "main"
+    code, result = _run("song", "feat", 4601, "add", "Nobody Known")
+    assert code == 1 and result["code"] == "not_found"
+    code, result = _run("song", "feat", 4601, "add", "Kasia Wilk", "--new")
+    assert code == 0 and result["new_artist"]
+    code, result = _run("song", "feat", 4601, "remove", "Solo One")
+    assert code == 0, result
+    s = env["factory"]()
+    assert [a.name for a in s.get(Song, 4601).additional_artist_links and
+            [link.artist for link in s.get(Song, 4601).additional_artist_links]] == ["Kasia Wilk"]
+    code, result = _run("song", "feat", 4601, "remove", "Solo One")
+    assert code == 1 and result["code"] == "bad_value"
+
+
+def test_song_remove_video_takes_an_additional_video_off(env):
+    assert _run("song", "add-video", 4601, "extraVideo1")[0] == 0
+    code, result = _run("song", "remove-video", 4601, "https://youtu.be/extraVideo1")
+    assert code == 0, result
+    assert result["changes"]["additional_videos"] == {"before": ["extraVideo1"], "after": []}
+    s = env["factory"]()
+    s.get(Song, 4601).youtube_video_id = "ownLinkVid1"
+    s.commit()
+    code, result = _run("song", "remove-video", 4601, "ownLinkVid1")
+    assert code == 1 and result["code"] == "bad_arguments"
+    code, result = _run("song", "remove-video", 4601, "otherVideo1")
+    assert code == 1 and result["code"] == "not_found"
+
+
+def test_song_add_goes_through_the_import(env, monkeypatch):
+    entries_seen = []
+
+    def adding_import(entries):  # makes the song, as the import would
+        from utils.database.database_sessions import open_and_set_global_database_sessions
+        session = open_and_set_global_database_sessions()[0]
+        for entry in entries:
+            entries_seen.append(entry)
+            song = Song(id=900, title=entry.title, artist=session.get(Artist, 10), youtube_video_id=entry.youtube_video_id)
+            session.add(song)
+            session.flush()
+            entry.song_id = song.id
+        return ie.ImportResult([song], {})
+    monkeypatch.setattr(ie, "run_import_batch", adding_import)
+    code, result = _run("song", "add", "--artist", "Cory Wong", "--title", "Golden", "--youtube", "goldenVid01",
+                        "--kind", "full_album")
+    assert code == 0, result
+    [entry] = entries_seen
+    assert (entry.artist, entry.title, entry.youtube_video_id, entry["full_album"]) == (
+        "Cory Wong", "Golden", "goldenVid01", True)
+    assert result["song_id"] == 900 and result["new_song"] and result["followups"] == []
+    code, result = _run("song", "add", "--artist", "X", "--title", "Y", "--youtube", "goldenVid01")
+    assert code == 1 and result["code"] == "in_use" and result["song"]["id"] == 900
+
+
+def test_song_add_answers_the_imports_questions_from_a_file(env, monkeypatch):
+    def asking_import(entries):
+        prompts.ask_yes_no("Do you wish to use the song already in the database?", rule="import_existing_song",
+                           about="Elise Trouw - Chromatic (Live): the song already in the database, #4601 "
+                                 "Elise Trouw - Chromatic")
+        return ie.ImportResult([], {})
+    monkeypatch.setattr(ie, "run_import_batch", asking_import)
+    path = env["tmp"] / "followups.json"
+    path.write_text(json.dumps({"followups": [{"question": "#4601", "answer": True}]}), encoding="utf-8")
+
+    code, result = _run("song", "add", "--artist", "Elise Trouw", "--title", "Chromatic (Live)", "--followups", path)
+
+    assert code == 1 and result["code"] == "left_out"
+    assert [(f["answer"], f["source"]) for f in result["followups"]] == [(True, "answers")]
+
+
+def test_artist_split_shows_and_applies_the_proposal(env):
+    s = env["factory"]()
+    s.add_all([Artist(id=50, name="Kasia Wilk"),
+               Song(id=4800, title="Ważne", artist=Artist(id=51, name="Mezo feat. Kasia Wilk"))])
+    s.commit()
+    s.close()
+
+    code, result = _run("artist", "split", 51, 10)
+    assert code == 0, result
+    [candidate] = result["candidates"]
+    assert (candidate["main"], candidate["feat"], candidate["existing"]) == (["Mezo"], ["Kasia Wilk"], {"Kasia Wilk": 50})
+    assert result["not_proposed"] == [{"id": 10, "name": "Elise Trouw"}] and not result["applied"]
+    assert env["factory"]().get(Artist, 51) is not None
+
+    code, result = _run("artist", "split", 51, "--apply")
+    assert code == 0, result
+    assert [a["name"] for a in result["split"][0]["into"]] == ["Mezo", "Kasia Wilk"]
+    s = env["factory"]()
+    song = s.get(Song, 4800)
+    assert s.get(Artist, 51) is None and song.artist.name == "Mezo"
+    assert [(link.artist_id, link.role) for link in song.additional_artist_links] == [(50, "feat")]
+
+
+def test_share_publish_publishes_and_says_when_nothing_changed(env, monkeypatch, tmp_path):
+    from test_public_database import FakeGithub, _run_migrations
+    from utils.database import public_database as pd
+    from utils.database.github_release import GithubReleaseClient
+
+    music, tag = tmp_path / "pub" / "music.db", tmp_path / "pub" / "tag.db"
+    music.parent.mkdir()
+    _run_migrations(music, "music")
+    _run_migrations(tag, "tag")
+    fake = FakeGithub()
+    try:
+        monkeypatch.setattr(pd, "PUBLIC_DB_STATE_FILE", str(tmp_path / "state" / "public_database.json"))
+        monkeypatch.setattr(pd, "DB_FILES", {"music": music, "tag": tag})
+        monkeypatch.setattr(pd.Settings, "github_db_repo", "o/r")
+        monkeypatch.setattr(pd.Settings, "github_db_token", "token123")
+        monkeypatch.setattr(pd, "GithubReleaseClient", lambda repo, token: GithubReleaseClient(repo, token,
+                                                                                                api_url=fake.url))
+        monkeypatch.setattr("utils.database.moods.apply_global_mood_changes_quietly", lambda: [])
+
+        code, result = _run("share", "publish")
+        assert code == 0, result
+        assert result["status"] == "published" and result["url"].startswith(fake.url)
+        code, result = _run("share", "publish")
+        assert code == 0 and result["status"] == "unchanged" and "--force" in result["hint"]
+        fake.log.clear()
+        code, result = _run("share", "publish", "--force")
+        assert code == 0 and result["status"] == "published" and fake.log
+
+        monkeypatch.setattr(pd.Settings, "github_db_token", "")
+        code, result = _run("share", "publish")
+        assert code == 1 and result["code"] == "not_set_up"
+    finally:
+        fake.server.shutdown()
+        fake.server.server_close()
+
+
+def test_run_all_runs_the_steps_in_order_and_logs_each_ones_questions(env, monkeypatch):
+    md = importlib.import_module("menu.main_menu.enter_database.manage_database")
+    ran = []
+
+    def genres():
+        ran.append("genres")
+        prompts.tick_items("Save these genres:", ["Ewa Farna - Ticho: pop rock"], str, checked=True,
+                           rule="genres_artist")
+
+    def years():
+        ran.append("years")
+        raise RuntimeError("no network")
+    monkeypatch.setattr(md, "RUN_ALL_STEPS", {**md.RUN_ALL_STEPS, "genres": genres, "years": years})
+
+    code, result = _run("run-all", "--steps", "genres,years")
+    assert code == 0, result
+    assert ran == ["years", "genres"]  # the run's order, not the one given
+    years_step, genres_step = result["steps"]
+    assert (years_step["step"], years_step["status"]) == ("years", "failed") and "no network" in years_step["error"]
+    assert genres_step["status"] == "done" and genres_step["questions"][0]["answer"] == []
+    assert result["unanswered"] == 1
+
+    path = env["tmp"] / "followups.json"
+    path.write_text(json.dumps({"followups": [{"question": "Save these genres", "answer": "all"}]}), encoding="utf-8")
+    code, result = _run("run-all", "--steps", "genres", "--answers", path)
+    assert code == 0 and result["steps"][0]["questions"][0]["answer"] == ["Ewa Farna - Ticho: pop rock"]
+    assert result["unanswered"] == 0
+
+    code, result = _run("run-all", "--steps", "genres,nonsense")
+    assert code == 1 and result["code"] == "bad_arguments"

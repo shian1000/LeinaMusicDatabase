@@ -2,15 +2,15 @@
 
 `mdcli` does what an agent otherwise does by driving MusicDatabase's `questionary` menus in a
 terminal (arrow keys, guessed cursor positions, wrapped options, prompts scrolled away, garbled
-non-ASCII in a hardcopy): **Resolve new requests**, the song / artist editor and **Submit database
-for sharing**, as commands answering in JSON.
+non-ASCII in a hardcopy): **Resolve new requests**, the song / artist editor, **Split joined artist names**, **Submit
+database for sharing** and **Publish now** (GitHub), as commands answering in JSON.
 
 ```bash
 ./mdcli.sh requests list            # or: venv/bin/python mdcli.py requests list
 ```
 
 - Code: `src/agent_cli/` (`main.py` the command line, `request_review.py`, `editing.py`,
-  `context.py` - the lock, the sessions, the questions answered unattended). A sibling of
+  `run_all.py`, `context.py` - the lock, the sessions, the questions answered unattended). A sibling of
   `src/menu/` ([ADR-0001](../decisions/0001-ui-independent-business-logic.md)): every command calls
   the functions the menus call (the review's own choice lists, `apply_dead_link_decision()`,
   `apply_field_correction()`, `run_import_batch()`, `edit_db_entry()`, `set_primary_artist()`,
@@ -27,8 +27,30 @@ for sharing**, as commands answering in JSON.
   is open and never runs alongside the automatic pass; an app started meanwhile waits for it, like
   for the pass. `song show/find`, `artist show/find` and `requests status` only read and run any
   time. Every command refuses while music.db waits for a migration.
+- **The timer:** `musicdatabase-inbox.timer` runs the automatic pass every 5 minutes, so a new
+  request file is settled (songs added by the owner's rules) minutes after it arrives - before an
+  agent has checked it, and mdcli's writes get `locked` while a pass runs. To look at requests
+  first, `systemctl --user stop musicdatabase-inbox.timer` (a running pass finishes on its own),
+  `start` it when done. The same pass does the daily GitHub publish: while the timer is off,
+  nothing is published unless `share publish` is run.
 - Never run it against the real databases from tests: tests use temp copies
   (`tests/test_agent_cli.py`).
+
+## Run all (Manage database → "Run all clean-ups and lookups in order")
+
+`run-all [--steps a,b,...] [--answers <file>]` runs `RUN_ALL_STEPS` in `RUN_ALL_STEP_LABELS`' order
+(the keys there: `requests`, `clean_names`, `split_artists`, ..., `genres`, `lyrics`, `languages`,
+`latin_forms`; default: the steps on in Settings → "Run all: steps"; the given order doesn't matter)
+under the lock, every question answered from the file's `followups` or by the unattended defaults
+(the import's split list too - no menu defaults here), as `requests answer` does. Answers `steps`:
+per step `status` (`done`, or `failed` with `error` - its unsaved part undone, the next steps still
+run), `seconds`, `questions` (the followups log of that step: `prompt`, `kind`, `question`, `about`,
+`options`, `menu_default`, `answer`, `source`) and `taken_by_rules`; `unanswered` counts the
+questions the defaults answered. Use: a first pass without answers to see every list, then a second
+with followups for those to take - the lookups offer their unanswered lists again (the timer's
+14-day "looked up lately" only holds for the timer). A per-item question names its item in `about`
+("What is this album?": `album "<title>": <artist - title (year)>; ...`), and an unanswered one
+skips that item, so every album is logged.
 
 ## Requests (Manage database → "Resolve new requests")
 
@@ -46,7 +68,7 @@ for sharing**, as commands answering in JSON.
 | `dead_link` | `dead:<song id>:<dead video>` | `song`, `dead_video_id`, `videos` (Leina Radio's, our search's, those found bad before - each with `plays`, `stream`, `names_version_song_isnt`) |
 | `found_link` | `found:<song id>` | as above, for a song without a link |
 | `field_correction` | `field:<table>:<row id>:<column>` | `field`, `leina_radio_had`, `now`, `correction`, `error`, `warnings`, `earlier_values` |
-| `song_request` | `song:<artist>\|<title>` (normalized) | `request` (artist, title, sources, length, album, year, YouTube / Spotify ids), `looks_like` (the "Looks like" readings) and `looks_like_from`, `full_album_offer` |
+| `song_request` | `song:<artist>\|<title>` (normalized) | `request` (artist, title, sources, length, album, year, YouTube / Spotify ids), `looks_like` (the "Looks like" readings) and `looks_like_from`, `may_be` (a song of the database it may be although nothing settled it: `id`, `artist`, `title`, `why` - else null), `full_album_offer` |
 | `deleted_song_request` | `deleted:song:<artist>\|<title>` | `request`, `added_as` (the song deleted since) |
 
 The ids are the keys answers are saved under in `decisions.json`, so they stay the same across
@@ -58,7 +80,7 @@ runs; one case groups every report of it, from any file.
 | --- | --- |
 | links | `use:<video id>` (each video offered, ours and those found bad before included), `both_links` / `several_links` (params `videos` - default both - and `main`: one of them, or `"keep"` when the reported link may stay the main one; the rest become additional videos), `paste_link` (`url`), `na` (no YouTube video, `"N/A"`), `keep` (dead links: keep the current link), `wrong_video` (found links: Leina Radio's videos are wrong for the song), `skip` |
 | field corrections | `accept`, `edit` (`value` and optional `anyway: true` to save despite its warnings; for the song's / covered artist `artist` and, with several of that name, `artist_id` or `new: true`), `keep` (the current value), `rename_album`, `merge_artist:<id>`, `move_to_artist:<id>` / `new_artist` (credit only this song; `old_artist_role`: `main` / `feat` / `none` / `skip` when that artist is already on the song, `emptied_artist`: `keep` / `merge` / `delete` for the old artist left without songs), `old_video_wrong: true` (a link correction: remember the replaced video as wrong), `skip` |
-| song requests | `add_full_album`, `add_as:<n>` (the n-th "Looks like" reading), `add` (as asked), `correct` (`artist`, `title`, `full_album` when offered), `reject`, `skip` |
+| song requests | `same_as:<song id>` (only with `may_be`, then first: it is that song already - settled as one found in the database, its videos saved on it, the answer recorded as added as it), `add_full_album`, `add_as:<n>` (the n-th "Looks like" reading), `add` (as asked), `correct` (`artist`, `title`, `full_album` when offered), `reject`, `skip` |
 | deleted song requests | `reject`, `skip` |
 
 An option a case doesn't offer, or a parameter that doesn't fit, gives that case `"status":
@@ -107,11 +129,27 @@ gets:
 3. the unattended default, the automatic pass's: yes / ticked only where a built-in rule or one
    of the owner's rules (Settings → Automation) takes it, else no / nothing ticked / nothing
    picked / nothing typed; a question asked through `questionary` directly is cancelled (every
-   caller takes that as back / skip / keep); the old artist left without songs is kept.
+   caller takes that as back / skip / keep); the old artist left without songs is kept. One
+   exception: the import's **split of joined artist names** ("Select the names to split", kind
+   `split_artists`) takes what the menu ticks at first - a "feat." / " x " credit, or every part
+   an artist already - as the owner pressing Enter would (`prompts.scripted(menu_defaults=)`;
+   2026-12-02 "Mezo & Tabb feat. Kasia Wilk" had stayed one artist). Answer `"none"` to keep a
+   name whole. The automatic pass itself still ticks nothing without its rule.
 
 Answers: yes/no `true` / `false`; a pick - a piece of the option's text or its position; a
 checkbox - `"all"`, `"none"`, `"checked"` (as the menu ticks it at first) or a list of pieces /
 positions; text - the string.
+
+A yes/no question or a pick about one item carries `about` in the output (a pick: "What is this
+album?" - `album "<title>": <its songs>`, "Merge them?" - `#<id> <name> / #<id> <name>`) - for the import's "Do you wish to
+use the song already in the database?" `"<artist> - <title as imported>: the song already in the
+database, #<id> <artist> - <title>"`, for "... the artist already in the database?" `"<name>: the
+artist already in the database, #<id> <name>"` - and its `facts`. A `question` piece matches the
+question's text *or* its `about`, so answer one entry, not all of them: `{"kind":
+"import_existing_song", "question": "Ticho (Fraction)", "answer": false}` or `{"question": "#4601",
+"answer": true}`. A blanket `{"kind": "import_existing_song", "answer": true}` takes every similar
+song - on 2026-12-02 it folded Ewa Farna's Czech "Ticho (Fraction)" into her "Cicho"; run `requests
+list` / a first `answer` and read the `about`s before answering them all.
 
 Every question reached is in the output's `followups` (`prompt`, `kind`, `question`, `options`,
 `menu_default` - what Enter would take in the menu -, `answer`, `source`: `answers`, `case`,
@@ -120,8 +158,8 @@ default afterwards (song / artist commands below) or answer it next time.
 
 ### The answer's output
 
-`results`: per case `status` (`done`, `added` with `song_id` and `new_song`, `left_out`,
-`rejected`, `skipped`, `error`) and what changed (`youtube_video_id` before / after,
+`results`: per case `status` (`done`, `added` with `song_id` and `new_song`, `settled` with
+`song_id` - a `same_as` answer -, `left_out`, `rejected`, `skipped`, `error`) and what changed (`youtube_video_id` before / after,
 `additional_videos`, a field's `before` / `after`, the old artist). `files`:
 `moved_to_processed`, `left_in_review`, `rejected_unreadable`. `import`: the song ids added and
 found. `unknown_cases`, `followups`, `taken_by_rules`.
@@ -140,13 +178,18 @@ show`'s fields) or the artist.
 | `song kind <id> song\|full_album` | `set_song_kind()` (a full album without an album gets its title as one). |
 | `song cover <id> --artist "<name>\|<id>"` | `set_covered_artist()` (a name: that artist, a new one when none); `--none` = no cover of an artist; `--title "<original>"` (`-` = none); `--translated yes\|no`. |
 | `song add-video <id> <video>` | An additional YouTube video (`add_additional_video()`, source `manual`); refused when it is any song's video already. |
+| `song remove-video <id> <video>` | Takes an additional video off the song (`drop_additional_videos()`); the song's own link is refused (`song set <id> youtube ...` / `--clear`). There is no "make it a song of its own": remove it, then `song add ... --youtube <video>`. |
+| `song feat <id> add\|remove "<name>"` | The editor's "additional artists": `add` credits the one artist going by that name (or `--id <artist id>`, `--new` for a new one) as `--role feat` (guest, default) or `main` (co-artist) - an artist already credited gets its role changed; `remove` drops the credit (the artist stays). `add_additional_artist()` / `set_additional_artist_role()` / `remove_additional_artist()`. |
+| `song add --artist "<name>" --title "<title>"` | A song the database lacks, without a request: one entry through `run_import_batch()`, as the review adds an approved request (the artist found or made, similar songs / artists and joined names asked about) - names as typed, no cleanup. `--youtube <link or id>` (refused when another song has it), `--kind full_album`, `--followups <file>` (a JSON object whose `followups` answer the import's questions, as in the answers file; else the defaults above, the split one included). Answers with the song, `new_song` (false: the import found it there) and `followups`; `left_out` when the import left it out. |
 | `song merge <dropped id> --into <kept id>` | `merge_songs()`: the kept song's empty fields filled from the dropped one (album, year, track number among them - a merge never clears a field), links, artists, references moved. |
 | `song delete <id>` | A song used in playlists, moods, the library index or Leina Radio's requests is refused (`in_use`, with `merge_candidates` - merge it instead) unless `--anyway`; one Leina Radio asked for also needs `--requests reject` (it won't ask again) or `--requests keep` (its track stays outside the database for good). |
 | `artist show <id>` / `artist find "<name>"` | The row, its song and cover counts; `find` gives the exact (normalized, Latin form too) matches and the search's. |
 | `artist rename <id> "<name>"` | The row, for all its songs. Onto a name another artist has: refused with the candidates, `--merge-into <id>` merges into that one instead, `--anyway` renames anyway. The Latin form stays (`latin_form_kept`). |
 | `artist set <id> origin\|name_latin\|synonyms <value>` | `--clear` for the Latin form and synonyms. |
 | `artist delete <id>` | Only an artist without songs. |
+| `artist split <id>... [--apply]` | Manage database → "Split joined artist names" for these artists: the proposals `find_split_candidates()` makes for them (`main`, `feat`, the parts that are artists already, `preselected` - what the menu ticks), `not_proposed` for the rest; `--apply` splits every proposal (`apply_artist_split()`: songs onto the parts, existing artists reused, the joined artist deleted once unused). A name joined by "and" may be looked up on MusicBrainz. |
 | `share submit` | Settings → Server → "Submit database for sharing": the phones' global mood changes applied, the databases copied to the sharing folder. |
+| `share publish [--force]` | Settings → Server → "Public database on GitHub" → "Publish now": the global mood changes applied, then `public_database.publish()`. Answers `status` (`published`, `unchanged` - nothing uploaded, `--force` publishes anyway, the menu's "Publish it anyway?"), `message`, `url` (the release); `not_set_up` (exit 1, `missing`) without `GITHUB_DB_REPO` / `GITHUB_DB_TOKEN`, `publish_failed` when the export's check or GitHub failed. |
 
 **Clearing an album:** `song set <id> album --clear`, or `-` typed for the album in the song editor
 (Manual management → Edit song → album): the album text, its row link and the track / disc number

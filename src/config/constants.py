@@ -268,6 +268,10 @@ AUTOMATION_QUESTIONS = {
         "closest_song_score": ("how alike the closest song of the database is" + _SIMILARITY, FACT_NUMBER),
         "closest_song_of_artist_score": ("how alike the closest song of its own artist is" + _SIMILARITY,
                                          FACT_NUMBER),
+        # The automatic pass leaves such a request for review unless the rule
+        # taking it names this fact (inbox_auto._add_requested_songs())
+        "same_title_other_artist": ("another artist of the database has a song of this very title (\"Кино - "
+                                    "Группа крови\" for \"Виктор Цой - Группа Крови\")", FACT_YES_NO),
         "has_youtube_video": ("Leina Radio named its YouTube video", FACT_YES_NO),
         "video_minutes": ("how long its video is, in minutes (a mix or a full album: 20 and more)", FACT_NUMBER),
         "names_from": ("where the names come from (the request, or read from a video's title...)", FACT_TEXT),
@@ -594,6 +598,12 @@ FILE_BROWSER_EXIT_OPTION = "Exit file manager"
 # Similarity thresholds
 FILE_SIMILARITY_THRESHOLD = 90  # Percentage (0-100): rapidfuzz, file_management.fuzzy_match()
 SPELLING_CHECK_THRESHOLD = 0.7  # Decimal (0-1)
+# Spell check of the stored data (Manage database -> "Spell check"): a
+# correction changing the letters of a name (not only adding accents or
+# punctuation) is proposed only when the names, normalized, are at least this
+# alike and have as many words - "Voras" -> "Horas" (0.8) was proposed, as
+# were 40 other wrong ones of one run (2026-12-02; text_utils.spelling_change_worth_asking())
+SPELL_CHECK_PROPOSAL_MIN_SIMILARITY = 0.85
 # Two artist rows offered for merging as one spelt differently ("Man I Trust" /
 # "Men I Trust" 0.91) - stricter than the lookup threshold, since a merge
 # moves every song: "Persona 5 OST" / "Persona 5 Strikers OST" is 0.74
@@ -677,6 +687,11 @@ VERSIONS_NEEDING_OWN_RELEASE = frozenset({VERSION_LIVE, VERSION_REMIX, VERSION_E
 # takes only videos this long. A file or video this long may match a song too
 # (mixes, live sets); a shorter one never matches a full album.
 FULL_ALBUM_MIN_DURATION_S = 20 * 60
+# A song request titled a mix / megamix / mixtape / "składanka" / "MIX DO
+# ..." (a word of its own, not "remix" nor a "Club Mix" / "Radio Mix" kind of
+# version) is offered as a full album / mix from this length on ("MIX DO
+# ROBIENIA WSTYDU NA WSI", 14 min, 2026-12-02)
+MIX_MIN_DURATION_S = 10 * 60
 # Words in a title saying the recording is a whole album ("Migration (Full
 # Album)", "Legenda - cały album"). Compared after normalize(), as whole
 # words. Such a title makes a new song a full album at import, and is how
@@ -1272,6 +1287,15 @@ FILE_TITLE_SIMILARITY_THRESHOLD = 0.85
 # Officiel official Soundtrack World Cup 98" -> "Tubthumping"), when that
 # title (its core) is at least this long - "Ja" mustn't claim every "Ja ...".
 FILE_TITLE_PREFIX_MIN_LENGTH = 4
+# Two titles of one artist that differ only in their spaces ("Igra rokenrol
+# cela Jugoslavija" / "Igra rok en rol cela Jugoslavija", a Leina Radio
+# request, 2026-12-02) are one song when the title, without spaces, is at
+# least this long (import_engine.find_song_loosely(), the same artist only)
+FILE_TITLE_SPACELESS_MIN_CHARS = 10
+# ... and a title censored with "*" inside a word ("Bułgarskie centrum
+# hu***y" for "... Hujozy") is a title of that artist matching it with each
+# run of stars as letters, when at least this many letters aren't stars
+FILE_TITLE_CENSORED_MIN_LETTERS = 8
 
 # A file with no artist whose title several songs have ("Toccata and Fugue in
 # D Minor": Bach, Vanessa-Mae) is offered them to pick from, up to this many;
@@ -1297,6 +1321,21 @@ SONG_REQUEST_COLON_ARTIST_MAX_WORDS = 4
 # (name_key()), since a short name ("Yes", "Air") starts many titles.
 SONG_REQUEST_TITLE_ARTIST_MAX_WORDS = 5
 SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS = 4
+# "Kayah" / "Bregovic -Byłam Różą": a title's head is a known artist by
+# surname alone ("Goran Bregović") only when it is at least this long and
+# one artist's name ends with it
+SONG_REQUEST_SURNAME_MIN_CHARS = 5
+# A request whose artist and title are the two halves of one title the
+# database has ("В Питере" / "пить" = Ленинград's "В Питере — пить", Leina
+# Radio having cut the video title at its dash): settled as that song when
+# the joined title (normalized) is at least this long and 3 words or more,
+# and only one song has it; shorter, it's only offered
+SONG_REQUEST_JOINED_TITLE_MIN_CHARS = 12
+# A request whose title is about as alike as this to its own (known)
+# artist's name, that artist having one song titled its own name ("Defekt
+# Muzgó" / "Defekt mózgu", the stored song titled like the band): offered
+# as "already in the database" first, never settled by itself
+SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY = 0.75
 
 # When the database knows neither the request's artist nor its title as an
 # artist, the review asks MusicBrainz (check_spelling(), cached) whether the

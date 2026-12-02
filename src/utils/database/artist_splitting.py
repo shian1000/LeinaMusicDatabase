@@ -60,11 +60,17 @@ class SplitCandidate:
     existing: dict[str, Artist]  # proposal name -> artist already in the DB
     song_count: int
     on_musicbrainz: bool = False  # every part an artist MusicBrainz knows, the whole name not
+    # Parts found as an artist of a longer name ("Jala" -> "Jala Brat"), each
+    # name -> whether that artist shares a song with another part already
+    by_longer_name: dict = None
 
     @property
     def preselected(self) -> bool:
-        # Every part already being its own artist is as strong as "feat."/" x "
-        return self.proposal.confident or self.on_musicbrainz or len(self.existing) == len(self.proposal.names)
+        # Every part already being its own artist is as strong as "feat."/" x " -
+        # one found by a longer name only when it shares a song with another part
+        if self.proposal.confident or self.on_musicbrainz:
+            return True
+        return len(self.existing) == len(self.proposal.names) and all((self.by_longer_name or {}).values())
 
 
 def _joined_parts(name: str) -> list[str] | None:
@@ -184,8 +190,41 @@ def find_split_candidates(session, artists: list[Artist] | None = None) -> list[
             for n in proposal.names
             if normalize(n) in by_name and by_name[normalize(n)].id != artist.id
         }
-        candidates.append(SplitCandidate(artist, proposal, existing, song_count, on_musicbrainz))
+        longer = {}
+        for name in proposal.names:
+            if name not in existing:
+                found = _artist_by_longer_name(name, by_name, artist, [a for a in existing.values()])
+                if found is not None:
+                    existing[name], longer[name] = found
+        candidates.append(SplitCandidate(artist, proposal, existing, song_count, on_musicbrainz, longer))
     return candidates
+
+
+def _shares_a_song(a: Artist, b: Artist) -> bool:
+    """Whether some song credits both artists (main or additional)."""
+    from utils.database.song_artists import song_all_artists
+    songs = [*a.songs, *(link.song for link in a.additional_song_links)]
+    return any(any(other.id == b.id for other in song_all_artists(song)) for song in songs)
+
+
+def _artist_by_longer_name(name: str, by_name: dict, joined: Artist, others: list) -> tuple | None:
+    """(artist, shares a song with another part) for a split part no artist
+    is named exactly: the one artist whose Latin form is it, or whose name
+    starts with it as whole words ("Jala" -> "Jala Brat" of "Buba Corelli &
+    Jala", 2026-12-02: a new "Jala" was made) - of several, the one sharing a
+    song with another part (`others`). None otherwise or for a short part."""
+    key = normalize(name)
+    if len(key) < 3:
+        return None
+    artists = {a.id: a for a in by_name.values() if a.id != joined.id}.values()
+    found = [a for a in artists if normalize(getattr(a, "name_latin", None) or "") == key]
+    if not found:
+        # Not another joined name: "Bass Astral" isn't "Bass Astral x Mrozu"
+        found = [a for a in artists if normalize(a.name).startswith(key + " ") and propose_artist_split(a.name) is None]
+    sharing = [a for a in found if any(_shares_a_song(a, other) for other in others)]
+    if len(found) == 1:
+        return found[0], bool(sharing)
+    return (sharing[0], True) if len(sharing) == 1 else None
 
 
 def _add_quietly(song: Song, artist: Artist, role: str) -> None:

@@ -365,6 +365,50 @@ def remove_brackets(text):
     return re.sub(r"\s*" + BRACKETED, '', text).strip()
 
 
+_BRACKET_OPENERS = "([{（［【"
+
+
+def _non_ascii_letters(text: str) -> int:
+    return sum(1 for ch in text if ch.isalpha() and not ch.isascii())
+
+
+def _punctuation(text: str) -> list[str]:
+    return [ch for ch in text if not ch.isalnum() and not ch.isspace()]
+
+
+def spelling_change_worth_asking(old: str, new: str) -> bool:
+    """Whether spell check proposes MusicBrainz's `new` for a stored `old`
+    (2026-12-02: a run proposed ~40 changes, none right). Not: a change of
+    case only ("Piła tango" -> "Piła Tango"); one losing a letter with
+    diacritics or another alphabet's ("Đurđevdan" -> "Durdevdan",
+    "Multikultūra" -> "Multikultura") or a punctuation mark ("Hyc o
+    podłogę!", "Девочка-пай" -> "ДЕВОЧКА ПАЙ"); one adding a bracket ("...
+    (Nancy Sinatra)", "Кино (Группа крови)"); one dropping or adding a word
+    ("I Found U" -> "Found U", "VILLAIN" -> "Villain Da"); a different word
+    below SPELL_CHECK_PROPOSAL_MIN_SIMILARITY ("Voras" -> "Horas"). Yes:
+    accents or punctuation added to the same normalized name ("Eslabon
+    Armado" -> "Eslabón Armado", "Alex C" -> "Alex C.", "Bavarija" ->
+    "B'avarija"), and a close misspelling ("Stingg" -> "Sting")."""
+    from collections import Counter
+    from config.constants import SPELL_CHECK_PROPOSAL_MIN_SIMILARITY
+
+    old, new = old or "", new or ""
+    if not new.strip() or old == new or old.casefold() == new.casefold():
+        return False
+    if _non_ascii_letters(new) < _non_ascii_letters(old):
+        return False
+    if Counter(_punctuation(old)) - Counter(_punctuation(new)):
+        return False
+    if sum(new.count(c) for c in _BRACKET_OPENERS) > sum(old.count(c) for c in _BRACKET_OPENERS):
+        return False
+    a, b = normalize(old), normalize(new)
+    if a == b:
+        return True
+    if len(a.split()) != len(b.split()):
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= SPELL_CHECK_PROPOSAL_MIN_SIMILARITY
+
+
 def similarity(a: str, b: str) -> float:
     slog(a, priority=1)
     slog(b, priority=1)

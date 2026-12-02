@@ -3,7 +3,7 @@ from utils.common.version_names import lookup_fits_version, version_needing_own_
 from utils.database.database_getter import get_songs_with_empty_category
 from utils.database.database_management import edit_db_entry
 from utils.common.automation_settings import recent_misses, remember_misses
-from utils.ui.prompts import ask_typed, ask_yes_no, stop_requested, unattended_now
+from utils.ui.prompts import ask_typed, ask_yes_no, stop_requested, unattended_now, skips_recent_misses
 from menu.song_actions import edit_songs_menu
 from utils.database.artist_identity import may_be_swapped
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
@@ -86,7 +86,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
         songs_objects = [song for song in songs if not song.album]
     # A project's recording isn't on the studio song's album the fetchers would find
     songs_objects = [song for song in songs_objects if not song_project_name(song)]
-    if unattended_now():  # the automation: not the songs it found nothing for lately
+    if skips_recent_misses():  # the automation: not the songs it found nothing for lately
         missed = recent_misses("albums")
         songs_objects = [song for song in songs_objects if song.id not in missed]
 

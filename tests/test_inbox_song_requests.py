@@ -81,6 +81,7 @@ def env(tmp_path, monkeypatch):
     videos = {}
     monkeypatch.setattr(sr, "fetch_video_info", lambda video_id: videos.get(video_id))
     monkeypatch.setattr(sr, "_channel_readings", {})
+    monkeypatch.setattr(sr, "_video_infos", {})
     return {"inbox": inbox, "session": session, "matcher": matcher, "descriptions": descriptions,
             "videos": videos}
 
@@ -1553,3 +1554,301 @@ def test_related_artist_names():
 def test_a_label_part_needs_its_year():
     assert sr.without_label_parts("Jimmy Eat World - Broken Records") == "Jimmy Eat World - Broken Records"
     assert sr.without_label_parts("Song - Fueled By Ramen Records (2008)") == "Song"
+
+
+# ==================== Leina Radio's 59 songs, 2026-12-02 ====================
+
+def _real_cases(env, rows, fetch=False, name="shianman_2026-12-02_10-00-00_001.db"):
+    _request(env["inbox"], name, rows)
+    session = env["session"]
+    return sr.collect_song_request_cases(session, pr.read_new_requests(), matcher=RealLocalSongMatcher(session),
+                                         fetch=fetch)
+
+
+def _add(session, artist, *titles, **kw):
+    row = Artist(name=artist, **kw)
+    songs = [Song(title=t, artist=row) for t in titles]
+    session.add_all([row, *songs])
+    session.commit()
+    return songs[0] if songs else row
+
+
+@pytest.mark.parametrize("artist, title, settled", [
+    # Only the spaces differ ("rokenrol" / "rok en rol")
+    ("Električni orgazam", "Igra rokenrol cela Jugoslavija", True),
+    # A word censored with stars
+    ("Pidżama Porno", "Bułgarskie centrum hu***y", True),
+    # Not across artists, nor for a short title
+    ("Riblja Čorba", "Igra rokenrol cela Jugoslavija", False),
+    ("Električni orgazam", "Rokenrol", False),
+    ("Pidżama Porno", "Hu***y", False),
+])
+def test_a_title_differing_in_spaces_or_censored_is_the_artists_song(env, artist, title, settled):
+    session = env["session"]
+    orgazam = _add(session, "Električni orgazam", "Igra rok en rol cela Jugoslavija", "Rok en rol")
+    porno = _add(session, "Pidżama Porno", "Bułgarskie Centrum Hujozy", "Hujozy")
+    _add(session, "Riblja Čorba", "Lutka sa naslovne strane")
+
+    [case] = _real_cases(env, [{"title": title, "artist": artist}])
+
+    assert (case.status == sr.ALREADY_IN_DATABASE) == settled
+    if settled:
+        assert case.existing.id in (orgazam.id, porno.id)
+        assert case.existing.artist.name == artist
+
+
+def test_a_channel_starting_with_a_known_artists_latin_form_settles_the_request(env):
+    session = env["session"]
+    song = _add(session, "松原みき", "真夜中のドア/Stay With Me", name_latin="Miki Matsubara")
+
+    [case] = _real_cases(env, [{"title": "真夜中のドア〜stay with me", "artist": 'Miki Matsubara Official "stay with me"',
+                                "youtube_video_id": "mayonaka01"}])
+
+    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.suggested == ("松原みき", "真夜中のドア〜stay with me")
+    assert case.suggested_from == sr.SUGGESTED_FROM_CHANNEL_START
+
+
+def test_known_at_channel_start_needs_an_affix_or_a_quoted_title(env):
+    session = env["session"]
+    _add(session, "松原みき", "真夜中のドア/Stay With Me", name_latin="Miki Matsubara")
+    matcher = RealLocalSongMatcher(session)
+    assert sr.known_at_channel_start('Miki Matsubara Official "stay with me"', matcher).name == "松原みき"
+    assert sr.known_at_channel_start("Miki Matsubara (cover)", matcher).name == "松原みき"
+    assert sr.known_at_channel_start("Miki Matsubara Fans", matcher) is None
+    assert sr.known_at_channel_start("Miki Matsubara", matcher) is None
+
+
+def test_an_artist_and_title_halves_of_one_title_settle_as_that_song(env):
+    session = env["session"]
+    song = _add(session, "Ленинград", "В Питере — пить")
+
+    [case] = _real_cases(env, [{"title": "пить", "artist": "В Питере", "youtube_video_id": "qUnF9oPMFSU"}])
+
+    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.suggested_from == sr.SUGGESTED_FROM_JOINED
+
+
+@pytest.mark.parametrize("artist, title, titles", [
+    ("Love", "Me", ["Love - Me"]),                         # too short: only offered
+    ("Hold", "On tight", ["Hold - On tight", "Hold On Tight"]),  # two songs have it
+])
+def test_halves_of_a_short_or_shared_title_arent_settled(env, artist, title, titles):
+    session = env["session"]
+    for i, joined in enumerate(titles):
+        _add(session, f"Band {i}", joined)
+
+    [case] = _real_cases(env, [{"title": title, "artist": artist}])
+
+    assert case.pending
+    assert (case.possible is not None) == (len(titles) == 1)
+
+
+def test_a_title_resembling_its_artist_offers_the_self_titled_song_first(env):
+    session = env["session"]
+    song = _add(session, "Defekt Muzgó", "Defekt Muzgó", "Inny")
+
+    [case] = _real_cases(env, [{"title": "Defekt mózgu", "artist": "Defekt Muzgó", "youtube_video_id": "KoMQIcKIR7U"}])
+
+    assert case.pending and case.possible[0].id == song.id
+    from utils.ui import inbox_request_review as review
+    first = review._song_request_choices(case)[0]
+    assert first.value == (review._SAME_SONG, song)
+
+    sr.settle_as_song(session, case, song)
+    session.commit()
+    assert song.youtube_video_id == "KoMQIcKIR7U"
+    assert session.query(SettledSongRequest).filter_by(song_id=song.id).count() == 1
+    assert pr.load_decisions()[case.key]["added_as"]["song_id"] == song.id
+
+
+@pytest.mark.parametrize("title", ["Zupełnie inna piosenka", "Defekt"])
+def test_a_title_unlike_its_artist_offers_no_song(env, title):
+    _add(env["session"], "Defekt Muzgó", "Defekt Muzgó")
+    [case] = _real_cases(env, [{"title": title, "artist": "Defekt Muzgó"}])
+    assert case.pending and case.possible is None
+
+
+def test_the_automatic_pass_leaves_a_request_that_may_be_a_song(env, monkeypatch):
+    from utils.common import automation_settings
+    session = env["session"]
+    song = _add(session, "Defekt Muzgó", "Defekt Muzgó")
+    import utils.discoveries.import_engine as ie
+    monkeypatch.setattr(ie, "LocalSongMatcher", RealLocalSongMatcher)
+    imported = _rule_adds_everything(monkeypatch, env)
+    monkeypatch.setattr(RealLocalSongMatcher, "best_guesses", lambda self, entry, limit, min_score: [])
+    _request(env["inbox"], "2026-12-02_10-00-00_001.db", [{"title": "Defekt mózgu", "artist": "Defekt Muzgó"}])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert imported == []
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=RealLocalSongMatcher(session),
+                                           fetch=False)
+    pr.load_case_checks([case], 24)
+    assert f"#{song.id}" in case.auto_note
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def _musicbrainz_agrees_rule(extra=()):
+    from utils.common import automation_settings
+    automation_settings.save_user_rules([{
+        "name": "MusicBrainz agrees", "question": "song_request", "on": True,
+        "conditions": [{"fact": "musicbrainz_title_similarity", "op": ">=", "value": 0.99},
+                       {"fact": "musicbrainz_artist_similarity", "op": ">=", "value": 0.99},
+                       {"fact": "closest_song_of_artist_score", "op": "<=", "value": 0.84}, *extra]}])
+
+
+@pytest.mark.parametrize("extra, added", [
+    # The owner's rule as it is: Кино's "Группа крови" holds the first, the other is added
+    ((), [("Виктор Цой", "Звезда по имени Солнце")]),
+    # A rule naming the fact decides it itself
+    (({"fact": "same_title_other_artist", "op": "is", "value": True},), [("Виктор Цой", "Группа Крови")]),
+])
+def test_the_same_title_under_another_artist_isnt_added_unasked(env, monkeypatch, extra, added):
+    from utils.common import automation_settings
+    session = env["session"]
+    kino = _add(session, "Кино", "Группа крови")
+    imported = _rule_adds_everything(monkeypatch, env)
+    _musicbrainz_agrees_rule(extra)
+    _request(env["inbox"], "2026-12-02_10-00-00_001.db", [
+        {"title": "Группа Крови", "artist": "Виктор Цой", "youtube_video_id": "krovi01"},
+        {"title": "Звезда по имени Солнце", "artist": "Виктор Цой"}])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert [(e.artist, e.title) for e in imported] == added
+    if not extra:
+        cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"],
+                                              fetch=False)
+        # (the fake import's song ids aren't songs, so the added one isn't settled here)
+        [case] = [c for c in cases if c.latest.title == "Группа Крови"]
+        pr.load_case_checks([case], 24)
+        assert f'"Кино - Группа крови" (#{kino.id})' in case.auto_note
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def test_same_title_other_artist_leaves_the_requests_own_artist_out(env):
+    session = env["session"]
+    _add(session, "Кино", "Группа крови")
+    _request(env["inbox"], "2026-12-02_10-00-00_001.db", [{"title": "Группа крови", "artist": "Кино (fan)"}])
+    [case] = sr.collect_song_request_cases(session, pr.read_new_requests(), matcher=env["matcher"], fetch=False)
+    titles = sr.TitleIndex(session)
+    env["matcher"].artists.append(session.query(Artist).filter_by(name="Кино").one())
+    assert sr.same_title_other_artist(case, "Кино", "Группа крови", env["matcher"], titles) == []
+    assert [s.title for s in sr.same_title_other_artist(case, "Виктор Цой", "Группа Крови", env["matcher"], titles)] \
+        == ["Группа крови"]
+
+
+def test_a_reading_whose_title_is_a_version_word_isnt_offered(env):
+    session = env["session"]
+    _add(session, "Gothic", "Main Theme")
+    row = {"title": "GOTHIC REMIX", "artist": "[REMIX] SIEKAM CEBULKĘ", "youtube_video_id": "cebulka01"}
+
+    [case] = _real_cases(env, [row])
+    assert case.suggested is None
+
+    env["videos"]["cebulka01"] = {"title": "[REMIX] SIEKAM CEBULKĘ - GOTHIC REMIX", "channel": "Kistru"}
+    [case] = _real_cases(env, [row], fetch=True, name="shianman_2026-12-02_10-00-00_002.db")
+    assert case.suggested == ("Kistru", "Siekam cebulkę (Gothic Remix)")
+    assert case.suggested_from == sr.SUGGESTED_FROM_TAGGED
+
+
+@pytest.mark.parametrize("title, only", [
+    ("REMIX", True), ("GOTHIC REMIX", True), ("Live", True), ("Club Mix", True), ("Edit", True),
+    ("Remix (Official Video)", True),
+    ("Siekam cebulkę", False), ("Live Forever", False), ("Mix Tape Blues Forever", False), ("Cover Me Up", False),
+])
+def test_is_version_only(title, only):
+    assert sr.is_version_only(title) == only
+
+
+@pytest.mark.parametrize("artist, tag", [
+    ("[REMIX] SIEKAM CEBULKĘ", ("REMIX", "SIEKAM CEBULKĘ")),
+    ("(Official Video) Kult", ("Official Video", "Kult")),
+    ("[Kult] Arahja", None),       # a bracket naming something else
+    ("Kult", None),
+])
+def test_leading_tag(artist, tag):
+    assert sr.leading_tag(artist) == tag
+
+
+@pytest.mark.parametrize("artist, title, expected", [
+    ("Oi šermukšnio", "(Lithuanian Song)", ("Folk Uploads", "Oi šermukšnio")),
+    ('"Bosanska Artiljerija" (Bosnian Artillery)', "Bosnian Patriotic Song", ("Folk Uploads", "Bosanska Artiljerija")),
+    ("Barbie Girl", "Srpska verzija", ("Folk Uploads", "Barbie Girl (Srpska verzija)")),
+    # A title, not a description
+    ("Sara Bareilles", "Love Song", None),
+    ("Somebody", "The Song", None),
+])
+def test_a_title_only_describing_the_song_suggests_it_swapped_under_the_channel(env, artist, title, expected):
+    env["videos"]["folk01"] = {"title": f"{artist} - {title}", "channel": "Folk Uploads"}
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "folk01"}], fetch=True)
+    assert case.suggested == expected
+    if expected:
+        assert case.suggested_from == sr.SUGGESTED_FROM_DESCRIBED
+
+
+@pytest.mark.parametrize("title, kind", [
+    ("Srpska verzija", "version"), ("(Lithuanian Song)", "song"), ("Bosnian Patriotic Song", "song"),
+    ("Patriotic Song", "song"), ("Polish version", "version"),
+    ("Love Song", None), ("The Song", None), ("Song", None), ("Barbie Girl", None),
+])
+def test_describes_song(title, kind):
+    assert sr.describes_song(title) == kind
+
+
+@pytest.mark.parametrize("artist, title, expected", [
+    ("Goran Bregović", "Đurđevdan - (Audio 1994)", ("Goran Bregović", "Đurđevdan")),
+    ("Ceca", "Kalashnjikov - (audio) - 1995", ("Ceca", "Kalashnjikov")),
+    ("Dino Merlin", "Bosanac -", ("Dino Merlin", "Bosanac")),
+    ("Bijelo Dugme", "Verujem ne verujem -", ("Bijelo Dugme", "Verujem ne verujem")),
+    # Nothing to clean: no reading
+    ("Bijelo Dugme", "Lipe cvatu", None),
+])
+def test_junk_in_a_requests_title_is_offered_cleaned(env, artist, title, expected):
+    [case] = _real_cases(env, [{"title": title, "artist": artist}])
+    assert case.suggested == expected
+    if expected:
+        assert case.suggested_from == sr.SUGGESTED_FROM_CLEANED
+
+
+def test_a_title_heading_another_known_artist_by_surname_is_read_as_a_duet(env):
+    session = env["session"]
+    _add(session, "Kayah", "Testosteron")
+    _add(session, "Goran Bregović", "Đurđevdan")
+
+    [case] = _real_cases(env, [{"title": "Bregovic -Byłam Różą", "artist": "Kayah"}])
+
+    assert case.suggested == ("Kayah & Goran Bregović", "Byłam Różą")
+    assert case.suggested_from == sr.SUGGESTED_FROM_CO_ARTIST
+
+
+def test_a_surname_several_artists_end_with_is_no_duet(env):
+    session = env["session"]
+    _add(session, "Kayah", "Testosteron")
+    _add(session, "Goran Bregović", "Đurđevdan")
+    _add(session, "Ivan Bregović", "Nešto")
+    [case] = _real_cases(env, [{"title": "Bregovic -Byłam Różą", "artist": "Kayah"}])
+    assert case.suggested is None
+
+
+@pytest.mark.parametrize("title, duration_s, offer", [
+    ("█▬█ █ ▀█▀ MIX DO ROBIENIA WSTYDU NA WSI", 861, True),
+    ("Składanka disco polo 2024", 900, True),
+    ("Megamix", 700, True),
+    ("MIX DO ROBIENIA WSTYDU NA WSI", 300, False),    # too short for a mix
+    ("Imagine - Paul Miller Remix", 900, False),       # a remix, no mix
+    ("Blue Monday (Club Mix)", 720, False),            # a version's mix
+    ("Blue Monday (Club Mix)", 360, False),
+    ("Megamix", None, None),                           # no length: offered, not first
+])
+def test_a_long_mix_is_offered_as_a_full_album(env, title, duration_s, offer):
+    row = {"title": title, "artist": "JACU97_Skibidi", **({"duration_s": duration_s} if duration_s else {})}
+    [case] = _real_cases(env, [row])
+    assert sr.full_album_offer(case) is offer
+
+
+def test_block_letters_are_cut_from_a_requests_title(env):
+    [case] = _real_cases(env, [{"title": "█▬█ █ ▀█▀ MIX DO ROBIENIA WSTYDU NA WSI", "artist": "JACU97_Skibidi",
+                                "duration_s": 861}])
+    assert case.metadata(full_album=True).title == "MIX DO ROBIENIA WSTYDU NA WSI"

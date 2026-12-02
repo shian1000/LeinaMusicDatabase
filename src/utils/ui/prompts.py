@@ -58,11 +58,14 @@ class Script:
     holds "question", whichever of the two are given; the first match wins),
     or a dict {kind or piece of the question: answer}."""
 
-    def __init__(self, answers=None):
+    def __init__(self, answers=None, menu_defaults=()):
         if isinstance(answers, dict):
             answers = [{"match": key, "answer": value} for key, value in answers.items()]
         self.answers = [a for a in answers or [] if isinstance(a, dict) and "answer" in a]
         self.log = []
+        # Rules whose checkbox lists, unanswered, take what the menu ticks
+        # at first rather than the unattended default (scripted())
+        self.menu_defaults = frozenset(menu_defaults or ())
 
     def given(self, kinds: tuple, question: str):
         """The answer given for a question of one of `kinds` worded
@@ -87,11 +90,15 @@ class Script:
 
 
 @contextmanager
-def scripted(answers=None):
+def scripted(answers=None, menu_defaults=()):
     """unattended(), each question first looking for an answer in `answers`
     (Script). Yields the Script: its `log` lists every question asked and
-    its `taken` what the unattended defaults took."""
-    script = Script(answers)
+    its `taken` what the unattended defaults took. `menu_defaults`: rules
+    (tick_items()' `rule=`) whose lists, when no answer is given, take what
+    the menu ticks at first - mdcli's `requests answer` stands in for the
+    owner at the menu there (the import's "split_artists": "Mezo & Tabb
+    feat. Kasia Wilk" stayed one artist, 2026-12-02)."""
+    script = Script(answers, menu_defaults)
     token = _script.set(script)
     try:
         with unattended() as taken:
@@ -101,13 +108,15 @@ def scripted(answers=None):
         _script.reset(token)
 
 
-def _given(prompt: str, question: str, rule: str | None):
-    """(Script, kind, answer given or NOT_GIVEN); Script None outside scripted()."""
+def _given(prompt: str, question: str, rule: str | None, about: str | None = None):
+    """(Script, kind, answer given or NOT_GIVEN); Script None outside
+    scripted(). A followup's "question" piece may also match `about` (what
+    the question is about: the entry and the song or artist it names)."""
     script = _script.get()
     if script is None:
         return None, None, NOT_GIVEN
     kind = caller_kind()
-    return script, kind, script.given((kind, *([rule] if rule else [])), question)
+    return script, kind, script.given((kind, *([rule] if rule else [])), f"{question}\n{about}" if about else question)
 
 
 def _pick_labels(answer, labels: list, checked: list) -> list[int] | None:
@@ -156,6 +165,21 @@ def unattended():
 
 def unattended_now() -> bool:
     return _unattended.get() is not None
+
+
+def scripted_now() -> bool:
+    """Inside scripted() - mdcli standing in for the owner, answers given
+    ahead - rather than the automation timer."""
+    return _script.get() is not None
+
+
+def skips_recent_misses() -> bool:
+    """Whether a lookup leaves out the songs the automation left without a
+    value lately (automation_settings.recent_misses()): only the timer, never
+    the owner's runs nor mdcli's (scripted()) - 2026-12-02, a run's second
+    pass with answers got no genre / language list again, the first pass's
+    unanswered proposals remembered as looked up."""
+    return unattended_now() and not scripted_now()
 
 
 @contextmanager
@@ -213,16 +237,20 @@ def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
     `about` (what it changes; else the question)."""
     taken = _unattended.get()
     if taken is not None:
-        script, kind, given = _given("yes_no", message, rule)
+        script, kind, given = _given("yes_no", message, rule, about)
+        # Which entry / song the question is about, so an answers file can
+        # answer it for one of them (mdcli: Ewa Farna's "Ticho (Fraction)"
+        # went into "Cicho" by a blanket answer, 2026-12-02)
+        extra = {**({"about": about} if about else {}), **({"facts": facts} if facts else {})}
         if given is not NOT_GIVEN:
-            script.record("yes_no", kind, message, bool(given), "answers", rule=rule, menu_default=True)
+            script.record("yes_no", kind, message, bool(given), "answers", rule=rule, menu_default=True, **extra)
             return bool(given)
         by = _taken_by(rule, facts, True)
         if by is not None:
             taken.append(_report(about or message, by))
         if script is not None:
             script.record("yes_no", kind, message, by is not None,
-                          "default" if by is None else f"rule {by or rule}", rule=rule, menu_default=True)
+                          "default" if by is None else f"rule {by or rule}", rule=rule, menu_default=True, **extra)
         return by is not None
     answer = questionary.confirm(message, default=True).ask()
     if answer is not None:
@@ -252,6 +280,12 @@ def tick_items(question: str, items: list, label, checked=False, rule: str | Non
                 script.record("tick", kind, question, [labels[i] for i in positions], "answers", rule=rule,
                               options=labels, menu_default=[l for l, on in zip(labels, ticked) if on])
                 return [items[i] for i in positions]
+        if script is not None and rule in script.menu_defaults:
+            picked = [item for item, on in zip(items, ticked) if on]
+            script.record("tick", kind, question, [labels[i] for i, on in enumerate(ticked) if on],
+                          "menu default", rule=rule, options=labels,
+                          menu_default=[l for l, on in zip(labels, ticked) if on])
+            return picked
         picked = []
         for item in items:
             by = _taken_by(rule, facts(item) if facts else None, is_checked(item))
@@ -325,23 +359,28 @@ def ask_typed(label: str, question: str, shown: str | None = None) -> str | None
     return value or None
 
 
-def choose(question: str, choices: list, back: str = "Back"):
+def choose(question: str, choices: list, back: str = "Back", about: str | None = None, default=None):
     """questionary.select with `back` as the last entry; the picked value, or
-    None for `back` and Esc / Ctrl+C. `choices`: texts or questionary.Choice."""
+    None for `back` and Esc / Ctrl+C. `choices`: texts or questionary.Choice.
+    `about`: which item the question is about (a per-item question - logged
+    and matched by a followup's "question" piece, as for ask_yes_no());
+    `default`: where the menu's cursor starts (a choice's text or value)."""
     if _unattended.get() is not None:
-        script, kind, given = _given("choose", question, None)
+        script, kind, given = _given("choose", question, None, about)
         if script is None:
             return None
         titles = [c if isinstance(c, str) else decision_log.plain(c.title) for c in choices]
         position = pick_choice(given, titles) if given is not NOT_GIVEN else None
         script.record("choose", kind, question, titles[position] if position is not None else back,
                       "answers" if given is not NOT_GIVEN else "default", options=[*titles, back],
-                      menu_default=titles[0] if titles else back)
+                      menu_default=(default if isinstance(default, str) else titles[0] if titles else back),
+                      **({"about": about} if about else {}))
         if position is None:
             return None
         picked = choices[position]
         return picked if isinstance(picked, str) else picked.value
     # The same kind of entry as the rest: a text among texts, else a Choice
     back_entry = back if all(isinstance(c, str) for c in choices) else questionary.Choice(title=back, value=back)
-    picked = questionary.select(question, choices=[*choices, back_entry]).ask()
+    picked = questionary.select(question, choices=[*choices, back_entry],
+                                **({"default": default} if default is not None else {})).ask()
     return None if picked in (None, back) else picked

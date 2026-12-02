@@ -77,10 +77,12 @@ GPLv2-only or proprietary).
 ## Agent command line (mdcli)
 
 `mdcli.py` / `mdcli.sh` at the root, code in `src/agent_cli/` (a sibling of `src/menu/`, ADR-0001):
+`run-all [--steps a,b] [--answers file]` (Manage database → "Run all clean-ups and lookups in order",
+each step's questions logged),
 Resolve new requests (`requests status|auto|list|answer <answers.json>`), the song / artist
-editor (`song show|find|set|artist|kind|cover|add-video|merge|delete`, `artist
-show|find|rename|set|delete`) and `share submit`, answering in JSON on stdout (messages on
-stderr). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
+editor (`song show|find|set|artist|kind|cover|add-video|remove-video|feat|add|merge|delete`, `artist
+show|find|rename|set|delete|split`), `share submit` and `share publish` (GitHub), answering in JSON
+on stdout (messages on stderr). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
 file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
 - Every command calls what the menu calls: the review's own choice lists
   (`inbox_request_review._choices()` / `_found_choices()` / `_correction_choices()` /
@@ -89,9 +91,15 @@ file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
 - Writing commands hold `app_lock.try_exclusive_lock()` (refused, exit 3, while the app is open).
 - Questions the menus ask on the way run inside `prompts.scripted(answers)`: unattended mode with
   the answers file's `followups` looked up first (by rule / `"<module>.<function>"` / a piece of
-  the text); `questionary` / `input()` called directly are answered from it or cancelled
+  the text, or of the `about` a yes/no question names its entry and song / artist by); `questionary` /
+  `input()` called directly are answered from it or cancelled
   (`agent_cli/context.answered_prompts()`). Every question reached is in the output. A new prompt
-  helper in `prompts.py` must consult `_given()` too.
+  helper in `prompts.py` must consult `_given()` too, and a per-item question names its item
+  (`about=` of `ask_yes_no()` / `choose()`: "What is this album?" with the album and its songs);
+  unanswered in a loop of items, it skips that item and asks the next rather than stopping the list
+  (`review_multi_artist_albums()`). `requests answer` and `song add` answer the
+  import's artist-split list as the menu ticks it (`scripted(menu_defaults=("split_artists",))`),
+  not with the automatic pass's nothing.
 - An album is cleared with `song set <id> album --clear` or `-` in the song editor
   (`albums.clear_song_albums()`: text, row link, track / disc number); `merge_songs()` fills empty
   fields from the dropped song, so a merge never clears one.
@@ -217,7 +225,10 @@ non-trivial work in that area.
   `run_import_batch()`; a "ft. X" / "(feat. X)" in the title becomes the metadata's `feat_artists`, which
   `create_song_entry()` credits as feat - as for the mp3 / YouTube imports, see `sanitize`'s
   `feat_to_credits`, "ft. A and B" as two guests when they're known artists, `split_joined_feat_names()`;
-  a request as long as a mix is offered "as a full album / mix", `full_album_offer()` → the entry's
+  a request that may be a song nothing settled is offered as it first, `possible_song()` / `settle_as_song()`;
+  the pass never adds an unknown artist's title another artist has unless the taking rule names
+  `same_title_other_artist`; runbook → "Checked on a 59-song request of 2026-12-02";
+  a request as long as a mix (or titled a mix and 10 min+) is offered "as a full album / mix", `full_album_offer()` → the entry's
   `full_album` → `songs.kind`; an artist "A feat. B" is looked up as A's song crediting B before any artist
   is made, `import_engine.find_song_of_main_artist()` - sanitize never splits an artist field,
   the split review does), skips or rejects them; a rejected one goes to music.db's
@@ -957,7 +968,9 @@ non-trivial work in that area.
   the rest is asked at the next Run all. A lookup run unattended leaves out the songs it left
   without a value within `AUTOMATION_LOOKUP_RETRY_DAYS` (`automation_settings.recent_misses()` /
   `remember_misses()`, `data/automation_misses.json`), so it doesn't ask the same sites every few
-  minutes; the menu's own runs still try them. So such a step never calls `questionary` or `input()`
+  minutes - a proposal of a list no rule took counts so too, for the timer; the menu's own runs and
+  mdcli's (`prompts.skips_recent_misses()`: unattended but not `scripted()`) still try them, so a
+  second `run-all` pass with answers is offered the first pass's unanswered lists again (2026-12-02). So such a step never calls `questionary` or `input()`
   outside a guard, and a new list in it passes a `rule=` (with a label saying which items it
   ticks) and `facts=` (the question and its facts in `AUTOMATION_QUESTIONS`, each of a kind of
   `FACT_OPERATORS` - a test checks) or nothing is ever taken unattended. The facts also go into the decision

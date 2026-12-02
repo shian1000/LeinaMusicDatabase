@@ -12,12 +12,16 @@ from utils.database.artist_splitting import (
 )
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Artist
+from utils.common.normalizer import normalize
 from utils.common.output import escape, review_header, show
 
 
 def _describe(candidate: SplitCandidate) -> str:
     def part(name: str) -> str:
-        return f"{name} [{'existing' if name in candidate.existing else 'new'}]"
+        known = candidate.existing.get(name)
+        if known is not None and normalize(known.name) != normalize(name):
+            return f"{name} [existing: {known.name}]"  # "Jala" is "Jala Brat"
+        return f"{name} [{'existing' if known is not None else 'new'}]"
 
     proposal = candidate.proposal
     text = " + ".join(part(n) for n in proposal.main)

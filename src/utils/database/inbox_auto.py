@@ -45,7 +45,7 @@ from pathlib import Path
 
 from config.constants import AUTOMATION_RULE_LABELS
 from settings import Settings
-from utils.common.automation_settings import has_user_rules, rule_on, user_rule_taking
+from utils.common.automation_settings import has_user_rules, rule_names_fact, rule_on, user_rule_taking
 from utils.common.debug import flog, mlog
 from utils.common.normalizer import normalize
 from utils.common.text_utils import similarity
@@ -89,9 +89,11 @@ from utils.database.inbox_requests import (
     save_case_checks,
 )
 from utils.database.inbox_song_requests import (
+    TitleIndex,
     artist_as_musicbrainz_spells,
     collect_song_request_cases,
     mark_song_added,
+    same_title_other_artist,
     song_request_facts,
     title_as_musicbrainz_spells,
     twin_of_added_song,
@@ -476,11 +478,16 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
     from utils.ui.prompts import unattended
 
     matcher = LocalSongMatcher(session)
+    titles = TitleIndex(session)
     taken = []
     for case in cases:
         artist, title = case.suggested or (case.latest.artist, case.latest.title)
         if not (artist and title):
             case.auto_note = "it has no artist or no title to be added as"
+            continue
+        if case.possible is not None:
+            song, why = case.possible
+            case.auto_note = f'it may be #{song.id} "{_song_label(song, case.latest)}" already ({why})'
             continue
         # Which of them it is, only the owner tells (2026-12-01: "Rondo" went to "Рондо") - no rule overrides it
         if len(several := same_name_artists(artist, session)) > 1:
@@ -489,23 +496,37 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
             continue
         sender = _sender_of(case, senders)
         case.auto_facts = song_request_facts(case, artist, title, senders, matcher,
-                                             may(sender, PERMISSION_ADD_SONGS))
+                                             may(sender, PERMISSION_ADD_SONGS), titles)
         rule = user_rule_taking("song_request", case.auto_facts)
         if rule is None:
             case.auto_note = "no rule of yours (Settings -> Automation -> My rules) takes it"
             if case.auto_facts["musicbrainz_found"] is None:
                 case.auto_note += " - MusicBrainz couldn't be reached, so its facts are unknown"
             continue
+        # The same title under another artist, for an artist the database
+        # doesn't know - "Виктор Цой - Группа Крови" next to Кино's "Группа
+        # крови" (2026-12-02); one it knows is trusted, as in
+        # twin_of_added_song(). Only a rule naming the fact adds it
+        held = (case.auto_facts["same_title_other_artist"] and not case.auto_facts["artist_known"]
+                and not rule_names_fact("song_request", rule, "same_title_other_artist"))
+        if held:
+            others = same_title_other_artist(case, artist, title, matcher, titles)
+            held = ("the database has " + ", ".join(f'"{_song_label(s, case.latest)}" (#{s.id})' for s in others[:3])
+                    + " - the same song under another artist? (a rule of yours with a block on "
+                      "\"same_title_other_artist\" decides that itself)")
         # The artist spelt as the database or MusicBrainz spells it, as the title
         taken.append((case, artist_as_musicbrainz_spells(artist, title, matcher),
-                      title_as_musicbrainz_spells(artist, title), rule))
+                      title_as_musicbrainz_spells(artist, title), rule, held))
     # Two requests of one run for the same song under a band's two names
     # ("Bajaga i Instruktori" / "Bajaga - Moji drugovi", 2026-11-26), or one
     # an artist of a related name has already: not added unasked
-    twins = twin_of_added_song(session, [(case, artist, title) for case, artist, title, _ in taken], matcher)
+    twins = twin_of_added_song(session, [(case, artist, title) for case, artist, title, *_ in taken], matcher)
     for i, note in twins.items():
         taken[i][0].auto_note = note
-    taken = [item for i, item in enumerate(taken) if i not in twins]
+    for i, (case, *_, held) in enumerate(taken):
+        if held and i not in twins:
+            case.auto_note = held
+    taken = [item[:4] for i, item in enumerate(taken) if i not in twins and not item[4]]
     if not taken:
         return
     # The import works in the menu's sessions: this one must hold no

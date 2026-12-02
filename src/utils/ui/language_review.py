@@ -36,7 +36,7 @@ from utils.database.languages import (apply_spelling_fix, artist_languages, arti
                                       original_language, songs_missing_language, spelling_fixes, words_basis)
 from utils.discoveries.discoveries_manager import discover_language, load_discovery_modules
 from utils.discoveries.discovery_settings import LANGUAGES
-from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now
+from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now, skips_recent_misses
 
 
 _ROWS = {"language": ("song", "songs"), "origin": ("artist", "artists")}
@@ -184,7 +184,7 @@ def fill_missing_languages() -> int:
         show("No language modules are on (Settings -> Discovery modules -> Languages).")
         return 0
     pending = songs_missing_language(session)
-    if unattended_now():  # the automation: not the songs it left without one lately
+    if skips_recent_misses():  # the automation: not the songs it left without one lately
         missed = recent_misses("languages")
         pending = [song for song in pending if song.id not in missed]
     if not pending:

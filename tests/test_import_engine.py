@@ -737,3 +737,40 @@ def test_a_band_musicbrainz_knows_whole_isnt_split_by_its_parts(env, monkeypatch
     [song] = ie.run_import_batch([_feat_entry("Bridge", ["Simon and Garfunkel"])])
 
     assert [link.artist.name for link in song.additional_artist_links] == ["Simon and Garfunkel"]
+
+
+# ==================== Leina Radio's requests, 2026-12-02 ====================
+
+@pytest.mark.parametrize("answer, credited", [(False, "Zbigniew Stonoga"), (True, "ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺")])
+def test_an_artist_whose_name_only_has_words_more_is_asked_about(env, answer, credited):
+    # "Zbigniew Stonoga" went to the junk-named artist without a question
+    # (similarity 0.89)
+    _artist(env["session"], "ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺", "Inne nagranie")
+    env["answers"].append(answer)
+
+    [song] = ie.run_import_batch([_entry("Zbigniew Stonoga", "Przemówienie")])
+
+    assert env["questions"] == ["Do you wish to use the artist already in the database?"]
+    assert song.artist.name == credited
+
+
+@pytest.mark.parametrize("a, b, extends", [
+    ("Zbigniew Stonoga", "ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺", True), ("Kult", "Kult Band", True), ("The Kult", "Kult", False),
+    ("Liquid Tension Experimant", "Liquid Tension Experiment", False), ("Kult", "Kult", False),
+])
+def test_extends_by_words(a, b, extends):
+    assert ie.extends_by_words(a, b) == extends
+
+
+@pytest.mark.parametrize("title, songs, found", [
+    ("Igra rokenrol cela Jugoslavija", ["Igra rok en rol cela Jugoslavija"], 0),
+    ("Bułgarskie centrum hu***y", ["Bułgarskie Centrum Hujozy"], 0),
+    ("真夜中のドア〜stay with me", ["真夜中のドア/Stay With Me"], 0),
+    ("Rokenrol", ["Rok en rol"], None),                        # too short
+    ("Bułgarskie centrum hu***y", ["Bułgarskie Centrum Hujozy", "Bułgarskie Centrum Huligany"], None),  # two fit
+    ("Bułgarskie centrum hu***y", ["Bułgarskie Centrum"], None),
+])
+def test_find_song_loosely_spaces_and_stars(env, title, songs, found):
+    artist = _artist(env["session"], "Someone", *songs)
+    result = ie.find_song_loosely(title, list(artist.songs))
+    assert (result.title if result else None) == (songs[found] if found is not None else None)

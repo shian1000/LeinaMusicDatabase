@@ -581,3 +581,42 @@ def test_review_merges_three_spellings_of_one_artist(session, monkeypatch):
     review.review_multi_artist_albums()
     assert session.query(Artist).count() == 1
     assert al.find_unresolved_album_groups(session) == []
+
+
+def test_scripted_review_names_each_album_and_skips_the_unanswered_ones(session, monkeypatch):
+    # 2026-12-02: "What is this album?" had no about, and the first
+    # unanswered album stopped the list - the other 7 were never asked
+    from utils.ui import album_resolution_review as review
+    from utils.ui import prompts
+
+    a, b = _artists(session, "A", "B")
+    for title in ("Hits", "OST", "Zzz"):
+        _song(session, f"{title} one", a, title)
+        _song(session, f"{title} two", b, title)
+    session.commit()
+    monkeypatch.setattr(review, "open_and_set_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(review, "submit_global_database_session", session.commit)
+
+    with prompts.scripted([{"question": 'album "OST"', "answer": "soundtrack"}]) as script:
+        assert review.review_multi_artist_albums() == 1
+
+    asked = [(e["about"].split(":")[0], e["answer"], e["source"]) for e in script.log]
+    assert asked == [('album "Hits"', review._STOP, "default"), ('album "OST"', review._SOUNDTRACK, "answers"),
+                     ('album "Zzz"', review._STOP, "default")]
+    assert "A - Hits one" in script.log[0]["about"] and script.log[0]["menu_default"] == review._SKIP
+    assert sorted(g.title for g in al.find_unresolved_album_groups(session)) == ["Hits", "Zzz"]
+
+
+def test_the_menu_still_stops_on_esc(session, monkeypatch):
+    from utils.ui import album_resolution_review as review
+    a, b = _artists(session, "A", "B")
+    for title in ("Hits", "OST"):
+        _song(session, f"{title} one", a, title)
+        _song(session, f"{title} two", b, title)
+    session.commit()
+    asked = []
+    monkeypatch.setattr(review, "open_and_set_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(review, "submit_global_database_session", session.commit)
+    monkeypatch.setattr(review.questionary, "select", lambda *args, **kwargs: asked.append(1) or _Answer(None))
+    assert review.review_multi_artist_albums() == 0
+    assert asked == [1]

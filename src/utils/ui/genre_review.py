@@ -15,7 +15,7 @@ module still asks every song once."""
 import questionary
 from utils.common.automation_settings import recent_misses, remember_misses
 from utils.common.json_file import read_json, write_json
-from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now
+from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now, skips_recent_misses
 
 from config.constants import (GENRE_ARTIST_MIN_SONGS, GENRE_ARTIST_SONGS_MISSES, GENRE_ARTIST_TICK_SHARE,
                               GENRE_LEVEL_ARTIST, GENRE_LOOKUP_MISSES_FILE, GENRE_MODULE_MAX_FAILURES)
@@ -79,7 +79,7 @@ def fill_missing_genres() -> None:
                 and failures.get(module[0], 0) < GENRE_MODULE_MAX_FAILURES]
 
     # The automation also leaves out the songs it left without a genre lately
-    left_lately = recent_misses("genres") if unattended_now() else set()
+    left_lately = recent_misses("genres") if skips_recent_misses() else set()
     skipped = [s for s in songs if not modules_for(s)]
     songs = [s for s in songs if modules_for(s) and s.id not in left_lately]
     show(f"{len(songs) + len(skipped)} song(s) without a genre.")

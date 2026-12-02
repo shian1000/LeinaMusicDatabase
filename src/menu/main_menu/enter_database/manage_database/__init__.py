@@ -11,7 +11,7 @@ from menu.main_menu.enter_database.manage_database.resolve_duplicates import (
     remove_duplicate_artists, remove_duplicate_songs, resolve_duplicated_artists)
 from menu.main_menu.enter_database.manage_database.merge_divide_menu import merge_artists_menu, divide_artists_menu
 from menu.main_menu.enter_database.manage_database.clean_names import clean_names
-from utils.common.text_utils import check_spelling, similarity, spelling_lookup_failed
+from utils.common.text_utils import check_spelling, similarity, spelling_change_worth_asking, spelling_lookup_failed
 from utils.database.database_getter import get_songs_from_db_session
 from utils.ui.artist_split_review import review_artist_splits
 from utils.ui.swapped_song_review import review_swapped_songs
@@ -158,6 +158,10 @@ def check_spelling_menu():
             if should_auto_confirm(song.artist.name, new_artist) and not has_artist_twin(song.artist, new_artist):
                 print("Auto-confirmed")
                 song.artist.name = new_artist
+            # Onto another artist's name it's a merge question, whatever the change
+            elif not spelling_change_worth_asking(song.artist.name, new_artist) and not has_artist_twin(
+                    song.artist, new_artist):
+                print("Not proposed (case only, letters or words lost, a bracket added, or another name)")
             elif song.artist.id not in pending_artist_corrections:
                 pending_artist_corrections[song.artist.id] = {
                     "song": song,
@@ -172,6 +176,8 @@ def check_spelling_menu():
             if should_auto_confirm(song.title, new_title):
                 print("Auto-confirmed")
                 song.title = new_title
+            elif not spelling_change_worth_asking(song.title, new_title):
+                print("Not proposed (case only, letters or words lost, a bracket added, or another title)")
             else:
                 pending_title_corrections.append({
                     "song": song,

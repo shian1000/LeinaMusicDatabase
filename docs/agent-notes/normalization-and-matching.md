@@ -466,6 +466,25 @@ core with "The" first, so "The Man (Official Video)" stays "The Man" when "Man"
 is beside it. The spelling check in `find_similar_song()` keeps it
 (`drop_the=False`): the import's own check must not get looser.
 
+## Spaces and censored words - the matcher's last step
+
+`find_song_loosely()` ends with `_spaceless_or_censored()` (2026-12-02, a Leina Radio
+request): among *one artist's* songs only, the one song whose cored title equals the
+entry's with every space removed ("Igra rokenrol cela Jugoslavija" / "Igra rok en rol
+cela Jugoslavija"; at least `FILE_TITLE_SPACELESS_MIN_CHARS` letters, so "Rokenrol" never
+meets "Rok en rol"), else - the entry's title having stars inside a word - the one song a
+regex of it matches, each run of stars as `\w+` ("Bułgarskie centrum hu***y" / "...
+Hujozy"; at least `FILE_TITLE_CENSORED_MIN_LETTERS` other letters). Two fitting songs = none.
+Never across artists: two artists' titles differing in spaces are two songs as likely as one.
+
+The artist side has the opposite guard: `extends_by_words()` - one name the other with whole
+words more (a leading "the" aside). `_match_artist_locally()`'s similarity step never takes
+such a name, and `resolve_artist()` asks about a found artist whose name only adds words of
+another alphabet (`_junk_extension()`, "Zbigniew Stonoga" / "ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺":
+normalize() reads full-width letters as plain ones, similarity() doesn't) and about the
+search's such candidates (`extended_artists()`) - the import's similar-artist question, after
+the batch, never a silent pick.
+
 ## Closest songs by score - the last resort
 
 When no rule above finds anything, the folder playlist offers the top 3 of

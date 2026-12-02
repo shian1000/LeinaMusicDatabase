@@ -198,8 +198,11 @@ aliases       other spellings, comma-separated
   `reassign_additional_artist_links()` after reassigning `songs.artist_id`. Older collabs are still
   stored as one joined `Artist` row ("Sw@da x Maxim x Niczos") until split via Manage database →
   "Split joined artist names" (`utils/database/artist_splitting.py`): the first main name becomes
-  `songs.artist_id`, an existing artist is reused per part (exact `normalize()`d name or synonym),
-  missing parts are created with the joined row's origin, and the joined row is deleted.
+  `songs.artist_id`, an existing artist is reused per part (exact `normalize()`d name or synonym;
+  else the one artist whose Latin form is the part or whose name starts with it as whole words -
+  "Jala" of "Buba Corelli & Jala" is "Jala Brat", never another joined name -, of several the one
+  sharing a song with another part; such a part ticks the proposal only when it shares a song,
+  2026-12-02), missing parts are created with the joined row's origin, and the joined row is deleted.
   Splitting is always a user decision in one batch review — "&"/"," can't tell "Sw@da & Maxim"
   from "Simon & Garfunkel". The " x " separator is lowercase only, because an uppercase X is
   usually part of a name ("Final Fantasy X OST"). An uppercase " X " splits only when every part

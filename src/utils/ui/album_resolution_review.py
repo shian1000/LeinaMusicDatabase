@@ -8,7 +8,7 @@ such a case (run_import_batch())."""
 from collections import defaultdict
 
 import questionary
-from utils.ui.prompts import ask_yes_no
+from utils.ui.prompts import ask_yes_no, choose, unattended_now
 
 from config.constants import ALBUM_TYPE_COMPILATION, ALBUM_TYPE_SOUNDTRACK
 from utils.database.albums import (
@@ -109,11 +109,9 @@ def _merge_same_artists(session, pairs, declined: set) -> bool:
         show(f"[yellow]{escape(a.name)}[/yellow] ({len(a.songs)} song(s)) and "
               f"[yellow]{escape(b.name)}[/yellow] ({len(b.songs)} song(s)) look like one artist.")
         keep_a, keep_b, different = f"Keep \"{a.name}\"", f"Keep \"{b.name}\"", "Different artists"
-        choice = questionary.select(
-            "Merge them? The other name is kept as a synonym.",
-            choices=[keep_a, keep_b, different],
-        ).ask()
-        if choice is None or choice == different:
+        choice = choose("Merge them? The other name is kept as a synonym.", [keep_a, keep_b], back=different,
+                        about=f"#{a_id} {a.name} / #{b_id} {b.name}")
+        if choice is None:
             declined.add(frozenset((a.id, b.id)))
             continue
         keep, drop = (a, b) if choice == keep_a else (b, a)
@@ -191,15 +189,21 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
             show(f"  [cyan]Same artist?[/cyan] {escape(a.name)} / {escape(b.name)}")
         for song, artist in swaps:
             show(f"  [cyan]Swapped?[/cyan] {escape(song.artist.name)} - {escape(song.title)}")
-        choice = questionary.select(
+        choice = choose(
             "What is this album?",
-            choices=([_MERGE] if pairs else []) + ([_SWAP] if swaps else [])
-                    + [_COMPILATION, _SOUNDTRACK, _PER_ARTIST, _BY_HAND, _DELETE, _SKIP, _STOP],
+            ([_MERGE] if pairs else []) + ([_SWAP] if swaps else [])
+            + [_COMPILATION, _SOUNDTRACK, _PER_ARTIST, _BY_HAND, _DELETE, _SKIP], back=_STOP,
+            # Which album: a followup's "question" piece may name it (mdcli, 2026-12-02)
+            about=f'album "{group.title}": ' + "; ".join(_song_label(s) for s in group.songs),
             # The cursor on a suggestion, else on Skip: it started on "a compilation", wrong for
             # "IV" of Black Mountain (2016) and Sülfür Ensemble (2026) - an Enter merged such titles
             default=_MERGE if pairs else _SWAP if swaps else _SKIP,
-        ).ask()
-        if choice is None or choice == _STOP:
+        )
+        if choice is None and unattended_now():
+            # Nobody answered this one: skip it and ask the next (the first
+            # unanswered album stopped the whole list, 2026-12-02)
+            choice = _SKIP
+        if choice is None:
             break
         if choice in (_MERGE, _SWAP):
             changed = (_merge_same_artists(music_session, pairs, declined) if choice == _MERGE

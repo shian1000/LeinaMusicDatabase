@@ -332,6 +332,16 @@ artist name?` / `...song title?` inline, per song. It now queues those instead
 of asking, and reviews them in one batch after every song has been checked -
 same reasoning and same shape as the import path above.
 
+Only a change worth asking is queued (`text_utils.spelling_change_worth_asking()`, 2026-12-02: one
+run proposed ~40 changes, none right): never case only, never one losing a letter with diacritics
+or of another alphabet ("Đurđevdan" -> "Durdevdan", "Кино" -> "Kino") or a punctuation mark ("Hyc o
+podłogę!"), never one adding a bracket ("... (Nancy Sinatra)") or dropping / adding a word ("I
+Found U" -> "Found U", "VILLAIN" -> "Villain Da"), and a different word only from
+`SPELL_CHECK_PROPOSAL_MIN_SIMILARITY` of the normalized names ("Voras" -> "Horas" isn't). Accents or
+punctuation added to the same normalized name stay proposals ("Eslabon Armado" -> "Eslabón Armado",
+"Alex C" -> "Alex C.", "Bavarija" -> "B'avarija"; also "Kastytis" -> "Kąstytis", for the owner to
+turn down). An artist rename onto another artist's name is always asked (a merge), case only too.
+
 Two queues, not one, because of a data-model difference from the import path:
 `pending_title_corrections` is a plain list (`{"song", "old_title",
 "new_title"}`, one entry per song - titles are never shared), but

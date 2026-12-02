@@ -25,6 +25,7 @@ from utils.common.sanitize.text import (
     split_event_pipes,
     strip_artist_from_title,
     strip_band_word,
+    strip_block_decorations,
     strip_hashtags,
     strip_junk_brackets_anywhere,
     strip_junk_suffix,
@@ -284,6 +285,8 @@ STEPS = {step.name: step for step in (
     _step("producer_credit", "junk_in_titles", _FIELD, {TITLE, ALBUM}, lambda v, ctx: strip_producer_credit(v),
           MODE_REVIEW),
     _step("hashtags", "junk_in_titles", _BOTH, {TITLE}, _hashtags),
+    # "█▬█ █ ▀█▀ MIX DO ..." -> "MIX DO ...": block letters are decoration
+    _step("block_decorations", "junk_in_titles", _FIELD, {TITLE}, lambda v, ctx: strip_block_decorations(v)),
     _step("junk_marker_brackets", "junk_in_titles", _FIELD, {TITLE}, lambda v, ctx: strip_junk_suffix(v)),
     # A title that is nothing but junk is kept (it *is* the title: "HD")
     _step("junk_phrases_any_bracket", "junk_in_titles", _FIELD, {TITLE}, lambda v, ctx: strip_trailing_junk(v) or v),
@@ -305,7 +308,7 @@ FIELD_ORDER = (
     "invisible_chars", "whitespace", "lookalike_letters",
     PROJECT_NAME, COVER_CREDIT, FEAT_TO_CREDITS, "title_year", "artist_in_title",
     "site_names", "topic_channel", "band_word", "pipe_suffix", "junk_brackets_anywhere", "producer_credit",
-    "hashtags", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year", "junk_marker_brackets",
+    "hashtags", "block_decorations", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year", "junk_marker_brackets",
     "quote_marks",
     "whitespace", "edge_separators",
 )
@@ -405,6 +408,7 @@ def _run(value, source, stage, field, artist, review, feat_artists=None, project
 # "(Official Video)" say something about the song
 CUTTING_STEPS = frozenset({
     "site_names", "topic_channel", "band_word", "pipe_suffix", "junk_brackets_anywhere", "producer_credit", "hashtags",
+    "block_decorations",
     "media_extension",
     "artist_in_title", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year", FEAT_TO_CREDITS, PROJECT_NAME, COVER_CREDIT,
 })

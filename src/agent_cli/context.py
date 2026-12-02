@@ -147,10 +147,10 @@ def answered_prompts(script: prompts.Script):
 
 
 @contextmanager
-def nobody_asked(answers=None):
-    """prompts.scripted(answers) with answered_prompts(): yields the Script,
-    whose `log` is every question reached and what it got."""
-    with prompts.scripted(answers) as script, answered_prompts(script):
+def nobody_asked(answers=None, menu_defaults=()):
+    """prompts.scripted(answers, menu_defaults) with answered_prompts():
+    yields the Script, whose `log` is every question reached and what it got."""
+    with prompts.scripted(answers, menu_defaults) as script, answered_prompts(script):
         yield script
 
 

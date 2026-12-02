@@ -652,3 +652,55 @@ def test_songs_loaded_before_a_merge_follow_it(session, monkeypatch):
     assert song.artist_id == keep_id and keep.origin == "Iceland"
     assert song.year == 1995
     assert session.get(Artist, drop_id) is None
+
+
+# ==================== spell check proposals, 2026-12-02 ====================
+
+@pytest.mark.parametrize("old, new, asked", [
+    # Case only
+    ("Piła tango", "Piła Tango", False), ("Pif-Paf", "Pif-paf", False),
+    # Letters with diacritics / another alphabet, or punctuation lost
+    ("Đurđevdan", "Durdevdan", False), ("Multikultūra", "Multikultura", False), ("Mesečina", "Mesecina", False),
+    ("Sustok, traukinį", "Sustok traukiny", False), ("Hyc o podłogę!", "Hyc o podłogę", False),
+    ("Девочка-пай", "ДЕВОЧКА ПАЙ", False), ("Кино", "Kino", False),
+    # Words dropped or added, a bracket appended
+    ("I Found U", "Found U", False), ("The Logical Song", "Logical Song", False),
+    ("(I Just) Died In Your Arms", "I Died in Your Arms", False), ("VILLAIN", "Villain Da", False),
+    ("Bang Bang (My Baby Shot Me Down)", "Bang Bang (My Baby Shot Me Down) (Nancy Sinatra)", False),
+    ("Кино", "Кино (Группа крови)", False), ("Halo", "Halo (oxygenetiX remix)", False),
+    # Another title
+    ("Voras", "Horas", False), ("Kalėdų naktį tylią", "Ateisiu Naktį Tylią", False),
+    # Right: accents / punctuation added to the same name, a close misspelling
+    ("Alex C", "Alex C.", True), ("Eslabon Armado", "Eslabón Armado", True), ("Bavarija", "B'avarija", True),
+    ("Stingg", "Sting", True), ("Feilds of Gold", "Fields of Gold", True),
+])
+def test_spelling_change_worth_asking(old, new, asked):
+    from utils.common.text_utils import spelling_change_worth_asking
+    assert spelling_change_worth_asking(old, new) is asked
+
+
+def test_spell_check_doesnt_propose_a_case_only_change(session, monkeypatch):
+    import menu.main_menu  # noqa: F401
+    import importlib
+    from utils.ui import prompts
+    md = importlib.import_module("menu.main_menu.enter_database.manage_database")
+    song = _song(session, "Pif-Paf", _artist(session, "Đurđevdan Band"))
+    tagged = []
+    monkeypatch.setattr(md, "get_songs_from_db_session", lambda *a: [song])
+    monkeypatch.setattr(md, "song_ids_with_tag", lambda tag: set())
+    monkeypatch.setattr(md, "add_tag_to_song", lambda s, tag: tagged.append(s))
+    monkeypatch.setattr(md, "_find_local_spellcheck_match", lambda s: None)
+    monkeypatch.setattr(md, "is_full_album", lambda s: False)
+    monkeypatch.setattr(md, "submit_global_database_session", session.flush)
+    monkeypatch.setattr(md, "check_spelling", lambda a, t: {"corrected_artist": "Durdevdan Band",
+                                                            "corrected_title": "Pif-paf"})
+    monkeypatch.setattr(md, "_MENU_SPELLCHECK_CACHE", {})
+    from utils.database import database_sessions
+    monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", (session, None))
+
+    with prompts.scripted() as script:
+        md.check_spelling_menu()
+
+    assert script.log == []  # nothing asked
+    assert (song.title, song.artist.name) == ("Pif-Paf", "Đurđevdan Band")
+    assert tagged == [song]  # checked: nothing left to ask

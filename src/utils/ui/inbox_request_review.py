@@ -58,6 +58,7 @@ from utils.database.inbox_song_requests import (
     reject_deleted_song_request,
     reopen_rejected_requests,
     reject_song_request,
+    settle_as_song,
     suggest_from_musicbrainz,
     videos_saved_text,
 )
@@ -628,6 +629,7 @@ _ADD_SUGGESTED = "add suggested"
 _ADD_FULL_ALBUM = "add full album"
 _CORRECT = "correct"
 _REJECT_SONG = "reject"
+_SAME_SONG = "same song"
 
 
 def _song_label(artist, title) -> str:
@@ -660,6 +662,10 @@ def _show_song_request(case, position: str) -> None:
     for i, suggestion in enumerate(case.suggestions):
         label = "Looks like:" if i == 0 else "or:"
         show(f"    {label:<14}{_colored_song_label(*suggestion)}  [dim]({escape(case.suggested_from or '')})[/dim]")
+    if case.possible is not None:
+        song, why = case.possible
+        show(f"    {'May be:':<14}#{song.id} {_colored_song_label(song_artist_label(song), song.title)}"
+             f"  [dim]({escape(why)})[/dim]")
     for video_id in case.youtube_video_ids:
         show(f"    YouTube:      {_url(video_id)}")
     for track_id in case.spotify_track_ids:
@@ -679,7 +685,14 @@ def _song_request_choices(case) -> list:
     as_full_album = ([questionary.Choice([("", "Add it as a full album / mix ("),
                                           *song_tokens(report.artist, report.title), ("", ")")], _ADD_FULL_ALBUM)]
                      if offer is not False and report.artist and not is_generic_channel_artist(report.artist) else [])
+    # A song of the database it may be, though nothing settled it, first
+    # ("Defekt Muzgó" / "Defekt mózgu", 2026-12-02)
+    same = ([questionary.Choice([("", f"It is #{case.possible[0].id} "),
+                                 *song_tokens(song_artist_label(case.possible[0]), case.possible[0].title),
+                                 ("", " already - nothing to add")], (_SAME_SONG, case.possible[0]))]
+            if case.possible is not None else [])
     return [
+        *same,
         *(as_full_album if offer else []),
         *[questionary.Choice([("", "Add it as "), *song_tokens(*suggestion)], (_ADD_SUGGESTED, suggestion))
           for suggestion in case.suggestions],
@@ -696,7 +709,7 @@ def _song_request_choices(case) -> list:
 
 
 def _ask_song_request(case):
-    """(_ADD, artist, title, full_album), _REJECT_SONG, _SKIP or _STOP."""
+    """(_ADD, artist, title, full_album), (_SAME_SONG, song), _REJECT_SONG, _SKIP or _STOP."""
     report = case.latest
     suggested = case.suggested
     offer = full_album_offer(case)
@@ -707,6 +720,8 @@ def _ask_song_request(case):
             return _STOP
         if isinstance(answer, tuple) and answer[0] == _ADD_SUGGESTED:
             return _ADD, *answer[1], False
+        if isinstance(answer, tuple) and answer[0] == _SAME_SONG:
+            return answer
         if answer in (_ADD, _ADD_FULL_ALBUM):
             return _ADD, report.artist, report.title, answer == _ADD_FULL_ALBUM
         if answer != _CORRECT:
@@ -783,6 +798,10 @@ def _review_song_requests(session, requests, after_import=None) -> tuple[list, b
             continue
         if answer == _REJECT_SONG:
             reject_song_request(session, case)
+            submit_global_database_session()
+            continue
+        if answer[0] == _SAME_SONG:
+            settle_as_song(session, case, answer[1])
             submit_global_database_session()
             continue
         _, artist, title, full_album = answer

@@ -7,7 +7,7 @@ from datetime import date
 from utils.common.output import RESET, YELLOW, review_header
 from utils.common.automation_settings import recent_misses, remember_misses
 from utils.common.debug import flog
-from utils.ui.prompts import ask_typed, ask_yes_no, decided, stop_requested, tick_items, unattended_now
+from utils.ui.prompts import ask_typed, ask_yes_no, decided, stop_requested, tick_items, unattended_now, skips_recent_misses
 from utils.database.database_getter import get_known_album_year, get_songs_missing_year
 from utils.database.database_management import edit_db_entry
 from utils.database.datatables import Artist, Song
@@ -70,7 +70,7 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
     # up a slot meant for a network lookup.
     touched_songs = _fill_years_known_in_database(songs_objects)
     songs_objects = [song for song in songs_objects if song.year is None]
-    if unattended_now():  # the automation: not the songs it found nothing for lately
+    if skips_recent_misses():  # the automation: not the songs it found nothing for lately
         missed = recent_misses("years")
         songs_objects = [song for song in songs_objects if song.id not in missed]
     if not songs_objects:
@@ -424,7 +424,7 @@ def _check_stored_years(room: int, skip: set) -> list:
         return []
     session, _ = require_global_database_sessions()
     checked = song_ids_with_tag(YEAR_CHECKED_TAG) | skip
-    if unattended_now():  # the automation: not the changes no rule took lately
+    if skips_recent_misses():  # the automation: not the changes no rule took lately
         checked |= recent_misses(_STORED_YEARS)
     groups = defaultdict(list)
     for song in (session.query(Song).join(Song.artist).filter(Song.year.isnot(None))

@@ -394,3 +394,76 @@ def test_migration_adds_the_column(tmp_path):
     conn.execute("CREATE TABLE songs (id INTEGER PRIMARY KEY, title VARCHAR)")
     conn.executescript(sql)
     assert "genre" in [row[1] for row in conn.execute("PRAGMA table_info(songs)")]
+
+
+# ==================== 2026-12-02: a run's second pass, answers given ====================
+
+def _genre_step(monkeypatch, song):
+    from utils.ui import genre_review as gr
+    monkeypatch.setattr(gr, "load_discovery_modules", lambda kind: [("mod", "Mod", object())])
+    monkeypatch.setattr(gr, "songs_missing_genre", lambda session: [song] if not song.genre else [])
+    monkeypatch.setattr(gr, "open_and_set_global_database_sessions", lambda: (None, None))
+    monkeypatch.setattr(gr, "submit_global_database_session", lambda: None)
+    monkeypatch.setattr(gr, "load_misses", lambda: {})
+    monkeypatch.setattr(gr, "save_misses", lambda misses: None)
+    monkeypatch.setattr(gr, "known_genre_spellings", lambda session: {})
+    monkeypatch.setattr(gr, "artist_genres", lambda session: {})
+    monkeypatch.setattr(gr.MBStats, "reset", lambda: None)
+    monkeypatch.setattr(gr.MBStats, "format_summary", lambda: "")
+    looked_up = []
+
+    def discover(found, modules):
+        looked_up.append(found.id)
+        match = SimpleNamespace(sure=False, genres="pop rock", module_id="mod",
+                                result=SimpleNamespace(never_sure=False, level=GENRE_LEVEL_ARTIST))
+        return SimpleNamespace(missed=[], failed=[], match=match)
+    monkeypatch.setattr(gr, "discover_genre", discover)
+
+    def save(session, found, genres, known):
+        found.genre = genres
+    monkeypatch.setattr(gr, "set_song_genre", save)
+    return gr, looked_up
+
+
+def test_an_unanswered_proposal_is_offered_again_to_the_next_scripted_pass(monkeypatch):
+    # "Ewa Farna - Ticho: pop rock" offered in pass 1, nobody answering; pass
+    # 2's answers found no list - the song was remembered as looked up
+    from utils.ui import prompts
+    song = SimpleNamespace(id=7001, genre=None, title="Ticho", artist_id=1, artist=SimpleNamespace(name="Ewa Farna"))
+    gr, looked_up = _genre_step(monkeypatch, song)
+
+    with prompts.scripted() as first:
+        gr.fill_missing_genres()
+    assert song.genre is None and looked_up == [7001]
+    with prompts.scripted([{"question": "Save these genres", "answer": "all"}]) as second:
+        gr.fill_missing_genres()
+
+    assert looked_up == [7001, 7001] and song.genre == "pop rock"
+    assert [e["source"] for e in second.log if e["prompt"] == "tick"] == ["answers"]
+
+
+def test_the_timer_still_leaves_a_song_it_had_nothing_taken_for_alone(monkeypatch):
+    from utils.common import automation_settings
+    from utils.ui import prompts
+    song = SimpleNamespace(id=7002, genre=None, title="Ticho", artist_id=1, artist=SimpleNamespace(name="Ewa Farna"))
+    gr, looked_up = _genre_step(monkeypatch, song)
+    try:
+        with prompts.unattended():
+            gr.fill_missing_genres()
+            gr.fill_missing_genres()
+        assert looked_up == [7002]  # not every 15 minutes
+        import questionary
+        monkeypatch.setattr(questionary, "checkbox", lambda *a, **k: SimpleNamespace(ask=lambda: []))
+        gr.fill_missing_genres()    # the owner's own run asks again
+        assert looked_up == [7002, 7002]
+    finally:
+        automation_settings.MISSES_PATH.unlink(missing_ok=True)
+
+
+def test_skips_recent_misses_only_for_the_timer():
+    from utils.ui import prompts
+    assert not prompts.skips_recent_misses()
+    with prompts.unattended():
+        assert prompts.skips_recent_misses()
+    with prompts.scripted():
+        assert not prompts.skips_recent_misses()

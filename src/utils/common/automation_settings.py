@@ -112,6 +112,16 @@ def user_rule_taking(question: str, facts: dict) -> str | None:
     return None
 
 
+def rule_names_fact(question: str, name: str | None, fact: str) -> bool:
+    """Whether the owner's rule `name` for `question` (as user_rule_taking()
+    returned it) has a block on `fact` - such a rule decides that fact
+    itself, where a built-in hold would otherwise stop what it takes."""
+    for rule in user_rules():
+        if rule.get("question") == question and (rule.get("name") or question) == name:
+            return any(isinstance(c, dict) and c.get("fact") == fact for c in rule.get("conditions") or [])
+    return False
+
+
 def due(key: str, last_at: str | None = None, now: datetime | None = None) -> bool:
     """Whether the task's interval is up since `last_at` (an ISO time with its
     offset; by default when the timer last ran it, mark_run()). Never run =

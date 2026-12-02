@@ -457,6 +457,19 @@ def strip_hashtags(title: str) -> str:
     return re.sub(r"\s+", " ", title).strip()
 
 
+# Box-drawing, block and bar characters used as letters of a word
+# ("█▬█ █ ▀█▀" spelling HIT ahead of "MIX DO ROBIENIA WSTYDU NA WSI", a
+# Leina Radio request, 2026-12-02): a word made only of them is decoration
+_BLOCK_WORD_RE = re.compile(r"(?<!\S)[\u2500-\u259F\u25AC-\u25AE]+(?!\S)")
+
+
+def strip_block_decorations(text: str) -> str:
+    """`text` without the words made only of box-drawing / block
+    characters ("▬" too, not "▶", a separator); `text` itself when nothing else would be left."""
+    cut = re.sub(r"\s+", " ", _BLOCK_WORD_RE.sub(" ", text or "")).strip()
+    return cut if cut and cut != re.sub(r"\s+", " ", (text or "")).strip() else text
+
+
 # A title that is really an uploaded file name (real case: "Justyna
 # Steczkowska - pejzaz_bez_ciebie.mpg"): a trailing media extension is
 # dropped, and an underscore-joined name is turned back into words.
