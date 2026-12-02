@@ -21,6 +21,7 @@ origin  "Country - Region - City" title_latin    (migration 0011)
                                  other_titles   (migration 0023) "Hymn of the Cherubim; Cherubic Hymn"
 synonyms                        album
 name_latin    (migration 0011)  year
+showcase_hidden (0028) 0/1      
                                  language       ISO 639-3 codes: "eng / jpn", "und" (unknown), "zxx" (no words)
                                  artist_id      FK -> Artist.id, NOT NULL
                                  youtube_video_id
@@ -153,6 +154,17 @@ aliases       other spellings, comma-separated
   Synonyms repeating one of these, the name, the Latin form or an earlier synonym are found by
   `duplicate_synonyms()`: exact repeats removed unasked, ones equal only after `normalize()`
   ticked by the owner ("ROSALÍA" may be the artist's own spelling).
+- `artists.showcase_hidden` (migration 0028, `INTEGER NOT NULL DEFAULT 0`; 1 = keep off): Leina
+  Radio leaves the songs of such an artist (main or featured) out of the places it fills by itself
+  - Home's "Nowe w bazie" and Odkrywaj; everything else keeps them. Always the owner's decision,
+  per artist (`utils/database/showcase.py`): Manage database → "Find artists to keep off Leina
+  Radio's showcase" (also a Run all step, with no automation rule) offers every artist of a song
+  whose `title` / `title_latin` holds a word of `src/config/showcase_words.txt`, none ticked; the
+  unticked are remembered with those songs in `data/showcase_ignore.json` (artist id, song id), so
+  only a new song asks again. "Artists kept off Leina Radio's showcase" unmarks them or marks one
+  by hand. Merges keep it when either artist had it (`merge_artist_synonyms()`); dividing or
+  splitting one gives the parts the flag and asks about each (`inherit_showcase_flag()`). Public.
+  The app's hand-off: MusicDatabaseApp `docs/handoffs/musicdatabase-showcase-artists.md`.
 - Latin forms (migration 0011): `songs.title_latin`, `artists.name_latin`, `albums.title_latin` —
   the owner's Latin spelling of a name in another alphabet ("Кино" → "Kino"), free text, NULL =
   none. Leina Radio shows them as "Кино (Kino)" (album via `songs.album_id`; `songs.album` has no

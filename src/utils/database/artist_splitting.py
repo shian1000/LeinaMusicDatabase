@@ -25,6 +25,7 @@ from utils.common.normalizer import normalize
 from utils.database.albums import link_songs, reassign_artist_albums
 from utils.database.datatables import Artist, Song
 from utils.database.latin_names import artist_synonyms
+from utils.database.showcase import inherit_showcase_flag
 from utils.database.song_artists import add_additional_artist
 from utils.common.json_file import read_json, write_json
 
@@ -63,6 +64,9 @@ class SplitCandidate:
     # Parts found as an artist of a longer name ("Jala" -> "Jala Brat"), each
     # name -> whether that artist shares a song with another part already
     by_longer_name: dict = None
+    # The parts that took the joined artist's place off Leina Radio's showcase
+    # (apply_artist_split()), for the owner to be asked about
+    showcase_inherited: list = None
 
     @property
     def preselected(self) -> bool:
@@ -240,7 +244,8 @@ def apply_artist_split(session, candidate: SplitCandidate, created: dict[str, Ar
     reuse an existing artist when there is one (see find_split_candidates),
     otherwise get created with the joined artist's origin. The joined artist
     row is deleted once nothing references it. Returns the artists the songs
-    now point to. Caller commits.
+    now point to; those not kept off Leina Radio's showcase take the joined
+    artist's flag (`candidate.showcase_inherited`). Caller commits.
 
     Pass the same `created` dict (normalized name -> Artist) to every call
     of one batch: two joined names sharing a new part ("Bass Astral x A",
@@ -280,6 +285,7 @@ def apply_artist_split(session, candidate: SplitCandidate, created: dict[str, Ar
         for a in feats:
             _add_quietly(song, a, ADDITIONAL_ARTIST_ROLE_FEAT)
 
+    candidate.showcase_inherited = inherit_showcase_flag(joined, [primary, *co_mains, *feats])
     session.flush()
     if not joined.songs and not joined.additional_song_links:
         # Album rows it still owns go to the first part, like every artist

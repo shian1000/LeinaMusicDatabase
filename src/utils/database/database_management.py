@@ -12,6 +12,7 @@ from utils.database.database_sessions import (
 )
 from utils.database.song_artists import count_artist_songs, merge_artist_synonyms, reassign_additional_artist_links
 from utils.database.albums import reassign_artist_albums
+from utils.database.showcase import inherit_showcase_flag
 
 
 # What edit_db_entry() can change: category -> attribute. The rest of
@@ -180,20 +181,25 @@ def artist_primary_songs(artist: Artist) -> list[Song]:
 def divide_artist(db_object):
     """Split an artist so each song (except the first) becomes assigned to a newly created
     artist record with the same name, in the global music session. Asks nothing (the menu
-    shows the songs and asks first); the caller commits.
+    shows the songs and asks first); the caller commits. Returns the new artists that
+    took the artist's place off Leina Radio's showcase, for the owner to be asked about
+    (showcase.inherit_showcase_flag()).
     """
     music_session, _ = require_global_database_sessions()
     songs = artist_primary_songs(db_object)
 
     original_name = db_object.name
+    new_artists = []
     for s in songs[1:]:
         new_artist = Artist(name=original_name)
         music_session.add(new_artist)
         music_session.flush()
         s.artist_id = new_artist.id
+        new_artists.append(new_artist)
         print(f"Reassigned song [{s.id}] '{s.title}' to new artist id {new_artist.id}.")
 
     print(f"Division complete: created {len(songs)-1} new artist(s) and reassigned {len(songs)-1} song(s).")
+    return inherit_showcase_flag(db_object, new_artists)
 
     
 

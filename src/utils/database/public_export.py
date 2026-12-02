@@ -47,7 +47,7 @@ MUSIC_SPEC = DatabaseSpec("music.db", {
                         "spotify_url", "music_video_youtube_id", "genre", "kind", "artist_id", "album_id",
                         "track_number", "disc_number", "project_id", "covered_artist_id", "covered_title",
                         "version_kind", "version_label", "version_of", "other_titles")),
-    "artists": TableSpec(("id", "name", "origin", "synonyms", "name_latin")),
+    "artists": TableSpec(("id", "name", "origin", "synonyms", "name_latin", "showcase_hidden")),
     "projects": TableSpec(("id", "name", "aliases", "channels")),
     "soundtrack_works": TableSpec(("id", "name", "aliases")),
     "additional_song_artists": TableSpec(("song_id", "artist_id", "role")),

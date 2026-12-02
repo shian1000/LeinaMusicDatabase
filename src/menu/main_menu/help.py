@@ -266,8 +266,9 @@ Server -> "Index music library" to link the files.
 All in Enter database -> Manage database:
   - Run all clean-ups and lookups in order: the steps below that need no folder or pick, one after
     another - requests, clean names, split and merge artists, swapped artist and title, spell
-    check, songs' duplicates, full albums, projects, covers, artists without songs, albums, their
-    names, years, genres, lyrics, languages, Latin forms. A list first lets
+    check, songs' duplicates, full albums, projects, covers, artists without songs, artists to keep
+    off Leina Radio's showcase, albums, their names, years, genres, lyrics, languages, Latin
+    forms. A list first lets
     you leave some out this time; which ones are ticked there is set in Settings -> "Run all:
     steps". Ctrl+C stops the step running and asks whether to go on.
   - Resolve duplicates -> "Resolve duplicated artists": merges artists (and their songs) whose names
@@ -288,6 +289,11 @@ All in Enter database -> Manage database:
     artist, in one list to tick; one spelt like an artist with songs is merged into it, or deleted
     as a misspelling. Artists only covered by a song stay.
   - Find full albums: songs that are a whole album in one recording.
+  - Find artists to keep off Leina Radio's showcase: artists of songs with a swear word in the
+    title (the list is src/config/showcase_words.txt, yours to edit), none ticked. A ticked artist's
+    songs stay out of Home's 'Nowe w bazie' and Odkrywaj - search, playlists and moods keep
+    them. An unticked one is asked again only for a new such song. The automation never answers
+    it. "Artists kept off Leina Radio's showcase" lists them to show again, or marks one by hand.
   - Projects: the series recordings were made for (Tiny Desk, Like a Version): a song keeps its
     real artist and is shown "Project: Artist - Title". The dictionary, and stored songs to mark.
   - Find covers: songs whose titles say they're covers, marked with the artist covered and shown

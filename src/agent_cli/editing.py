@@ -45,7 +45,8 @@ def artist_json(session, artist: Artist, songs: bool = True) -> dict:
     from utils.database.song_artists import count_artist_songs
 
     result = {"id": artist.id, "name": artist.name, "name_latin": artist.name_latin, "origin": artist.origin,
-              "synonyms": artist.synonyms, "songs": count_artist_songs(session, artist.id),
+              "synonyms": artist.synonyms, "showcase_hidden": bool(artist.showcase_hidden),
+              "songs": count_artist_songs(session, artist.id),
               "covered_by": session.query(Song).filter(Song.covered_artist_id == artist.id).count()}
     if songs:
         result["own_songs"] = [{"id": s.id, "title": s.title} for s in
@@ -424,7 +425,8 @@ def artist_rename(artist_id, new_name: str, anyway: bool = False, merge_into=Non
                 **({"latin_form_kept": artist.name_latin} if artist.name_latin else {})}
 
 
-ARTIST_FIELDS = ("origin", "name_latin", "synonyms")
+# showcase_hidden: 1 / 0 - kept off Leina Radio's showcase (the owner's decision, utils/database/showcase.py)
+ARTIST_FIELDS = ("origin", "name_latin", "synonyms", "showcase_hidden")
 
 
 def artist_set(artist_id, field: str, value=None, clear: bool = False) -> dict:
@@ -432,6 +434,7 @@ def artist_set(artist_id, field: str, value=None, clear: bool = False) -> dict:
     from utils.database.database_management import edit_db_entry
     from utils.database.database_sessions import submit_global_database_session
     from utils.database.latin_names import set_latin_form
+    from utils.database.showcase import set_showcase_hidden
     from utils.database.song_artists import set_artist_synonyms
 
     if field not in ARTIST_FIELDS:
@@ -449,6 +452,10 @@ def artist_set(artist_id, field: str, value=None, clear: bool = False) -> dict:
                 raise CliError("not stored (see the message above)", code="bad_value")
         elif field == "name_latin":
             set_latin_form(artist, None if clear else value)
+        elif field == "showcase_hidden":
+            if clear or value not in ("0", "1"):
+                raise CliError("showcase_hidden is 1 (kept off) or 0", code="bad_arguments")
+            set_showcase_hidden([artist], value == "1")
         else:
             set_artist_synonyms(artist, [] if clear else split_synonyms(value))
         submit_global_database_session()
@@ -541,7 +548,10 @@ def artist_split(artist_ids: list, apply: bool = False) -> dict:
         for candidate in candidates:
             joined = _artist_brief(candidate.artist)
             parts = apply_artist_split(session, candidate, created)
-            split.append({"artist": joined, "into": [_artist_brief(a) for a in parts]})
+            split.append({"artist": joined, "into": [_artist_brief(a) for a in parts],
+                          # kept off Leina Radio's showcase like the joined artist (Manage database -> "Artists
+                          # kept off Leina Radio's showcase" shows them again)
+                          "showcase_hidden": [_artist_brief(a) for a in candidate.showcase_inherited or []]})
         submit_global_database_session()
         result["split"] = split
         return result

@@ -31,6 +31,8 @@ class Artist(Base):
     origin = Column(String)
     synonyms = Column(String)
     name_latin = Column(String)  # Latin form of a non-Latin name (migration 0011), see latin_names.py
+    # 1 = Leina Radio keeps the artist's songs off its showcase (migration 0028), see showcase.py
+    showcase_hidden = Column(Integer, nullable=False, default=0, server_default="0")
 
     songs = relationship("Song", back_populates="artist")
     covered_songs = relationship("Song", primaryjoin="foreign(Song.covered_artist_id) == Artist.id",

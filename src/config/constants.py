@@ -77,6 +77,7 @@ RUN_ALL_STEP_LABELS = {
     "covers": "Find covers",
     "versions": "Find versions",
     "songless_artists": "Remove artists without songs",
+    "showcase_artists": "Find artists to keep off Leina Radio's showcase",
     "albums": "Fill missing albums",
     "soundtracks": "Resolve soundtrack album names",
     "shared_albums": "Resolve albums with several artists",
@@ -724,6 +725,12 @@ SWAPPED_SONG_IGNORE_FILE = PROJECT_ROOT / "data/swapped_song_ignore.json"
 # Artists without songs the owner chose to keep in Manage database ->
 # "Remove artists without songs"
 SONGLESS_ARTIST_IGNORE_FILE = PROJECT_ROOT / "data/songless_artist_ignore.json"
+# Manage database -> "Find artists to keep off Leina Radio's showcase": the
+# (artist id, song id) pairs the owner left unticked, so only a new matching
+# song of the artist asks again (utils/database/showcase.py)
+SHOWCASE_IGNORE_FILE = PROJECT_ROOT / "data/showcase_ignore.json"
+# ... and its swear words, the owner's list (src/config/), sections inside
+SHOWCASE_WORDS_FILE = "showcase_words.txt"
 
 # album_covers (migration 0008)
 ALBUM_COVER_SOURCE_FILE = "file"  # embedded in the user's mp3s (APIC)

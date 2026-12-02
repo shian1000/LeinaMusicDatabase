@@ -39,7 +39,7 @@ database for sharing** and **Publish now** (GitHub), as commands answering in JS
 ## Run all (Manage database → "Run all clean-ups and lookups in order")
 
 `run-all [--steps a,b,...] [--answers <file>]` runs `RUN_ALL_STEPS` in `RUN_ALL_STEP_LABELS`' order
-(the keys there: `requests`, `clean_names`, `split_artists`, ..., `genres`, `lyrics`, `languages`,
+(the keys there: `requests`, `clean_names`, `split_artists`, ..., `showcase_artists`, ..., `genres`, `lyrics`, `languages`,
 `latin_forms`; default: the steps on in Settings → "Run all: steps"; the given order doesn't matter)
 under the lock, every question answered from the file's `followups` or by the unattended defaults
 (the import's split list too - no menu defaults here), as `requests answer` does. Answers `steps`:
@@ -185,7 +185,7 @@ show`'s fields) or the artist.
 | `song delete <id>` | A song used in playlists, moods, the library index or Leina Radio's requests is refused (`in_use`, with `merge_candidates` - merge it instead) unless `--anyway`; one Leina Radio asked for also needs `--requests reject` (it won't ask again) or `--requests keep` (its track stays outside the database for good). |
 | `artist show <id>` / `artist find "<name>"` | The row, its song and cover counts; `find` gives the exact (normalized, Latin form too) matches and the search's. |
 | `artist rename <id> "<name>"` | The row, for all its songs. Onto a name another artist has: refused with the candidates, `--merge-into <id>` merges into that one instead, `--anyway` renames anyway. The Latin form stays (`latin_form_kept`). |
-| `artist set <id> origin\|name_latin\|synonyms <value>` | `--clear` for the Latin form and synonyms. |
+| `artist set <id> origin\|name_latin\|synonyms\|showcase_hidden <value>` | `--clear` for the Latin form and synonyms; `showcase_hidden` 1 / 0 (kept off Leina Radio's showcase - the owner's decision only). |
 | `artist delete <id>` | Only an artist without songs. |
 | `artist split <id>... [--apply]` | Manage database → "Split joined artist names" for these artists: the proposals `find_split_candidates()` makes for them (`main`, `feat`, the parts that are artists already, `preselected` - what the menu ticks), `not_proposed` for the rest; `--apply` splits every proposal (`apply_artist_split()`: songs onto the parts, existing artists reused, the joined artist deleted once unused). A name joined by "and" may be looked up on MusicBrainz. |
 | `share submit` | Settings → Server → "Submit database for sharing": the phones' global mood changes applied, the databases copied to the sharing folder. |

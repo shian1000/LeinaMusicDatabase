@@ -34,6 +34,7 @@ from utils.ui.file_fix_review import fix_file_names_and_tags
 from utils.ui.song_duplicate_review import resolve_duplicated_songs
 from utils.database.song_kinds import is_full_album
 from utils.ui.full_album_review import review_full_albums
+from utils.ui.showcase_review import manage_showcase_artists, review_showcase_artists
 from utils.database.inbox_requests import count_new_requests
 from utils.ui.prompts import (app_is_waiting, ask_yes_no, stop_requested, tick_items, time_limit, unattended,
                               unattended_now)
@@ -257,7 +258,9 @@ def _duplicates_after_spell_check():
 # - what a song is (a full album, a project's recording, a cover) before the
 #   album lookup: it skips projects' recordings, and a full album is filed
 #   under its own title; then the artists every step so far left without a
-#   song removed (covers and projects are the last to move songs);
+#   song removed (covers and projects are the last to move songs); then the
+#   artists to keep off Leina Radio's showcase, once every song has its
+#   artists and its title is clean;
 # - albums found, then their names settled (soundtracks, titles shared by
 #   several artists - which also gives those songs their album rows);
 # - years after albums (Years looks a song up by its album and shares a
@@ -282,6 +285,7 @@ RUN_ALL_STEPS = {
     "covers": review_covers,
     "versions": review_versions,
     "songless_artists": review_songless_artists,
+    "showcase_artists": review_showcase_artists,
     "albums": fill_missing_albums,
     "soundtracks": review_soundtrack_names,
     "shared_albums": review_multi_artist_albums,
@@ -337,9 +341,11 @@ def run_all_steps():
 # right before) and "Resolve albums with several artists" (a pick per album).
 # Languages waits for the owner's review of its rules first (2026-11-19). The
 # Latin forms went in once the owner had looked at a sample (2026-11-25).
+# The showcase artists have no rule (the owner approves each), so the timer
+# marks nothing there and remembers no "no" - its list waits for the owner.
 CLEAN_UP_STEPS = ("clean_names", "split_artists", "duplicated_artists", "swapped_songs", "duplicated_songs",
-                  "full_albums", "projects", "covers", "versions", "songless_artists", "soundtracks",
-                  "latin_forms")
+                  "full_albums", "projects", "covers", "versions", "songless_artists", "showcase_artists",
+                  "soundtracks", "latin_forms")
 LOOKUP_STEPS = ("spell_check", "albums", "years", "genres", "lyrics")
 
 
@@ -388,6 +394,8 @@ def _manage_database_actions() -> dict:
         "Split joined artist names": review_artist_splits,
         "Find songs with artist and title swapped": review_swapped_songs,
         "Remove artists without songs": review_songless_artists,
+        "Find artists to keep off Leina Radio's showcase": review_showcase_artists,
+        "Artists kept off Leina Radio's showcase": manage_showcase_artists,
         "Find full albums": review_full_albums,
         "Projects": manage_projects,
         "Find covers": review_covers,

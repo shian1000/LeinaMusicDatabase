@@ -123,8 +123,11 @@ def merge_artist_synonyms(merge_to: Artist, merge_from: Artist) -> None:
     Bumboks" this way). Duplicates are dropped after normalize(). The Latin
     form (name_latin) is `merge_to`'s, else `merge_from`'s; a different one
     of `merge_from`'s becomes a synonym. So do the owner's transliterations
-    (transliterations.keep_transliterations_on_merge()). Caller commits."""
+    (transliterations.keep_transliterations_on_merge()). Kept off Leina
+    Radio's showcase when either was (showcase.py). Caller commits."""
     keep_transliterations_on_merge(object_session(merge_to), merge_to, merge_from)
+    if getattr(merge_from, "showcase_hidden", 0):
+        merge_to.showcase_hidden = 1
     def split(value):
         return [s.strip() for s in (value or "").split(",") if s.strip()]
 

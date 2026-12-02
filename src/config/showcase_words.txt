@@ -1,0 +1,67 @@
+# Swear words for Manage database -> "Find artists to keep off Leina Radio's
+# showcase" (utils/database/showcase.py): a song whose title or Latin form holds
+# one makes its artists candidates - the owner decides per artist. Compared
+# after normalize(): lowercase, no accents, "ł" as "l" (so "gowno", not "gówno").
+# A word masked with asterisks ("f*ck", "Pe****** D***") counts anyway.
+# One entry per line, under the section saying how it's matched. Left out on
+# purpose: "sex", "dick" ("Sex on Fire", "Moby Dick"); "shit" only starts a
+# word - inside one it's romanised Japanese ("kakushite").
+
+[anywhere in a word]
+kurw
+pierdol
+pierdal
+jeb
+chuj
+pizd
+fuck
+bitch
+motherf
+asshole
+arsehole
+wank
+bullshit
+dipshit
+horseshit
+
+[start of a word]
+shit
+cunt
+piss
+whore
+slut
+nigg
+faggot
+bollock
+twat
+pussy
+cocksuck
+dickhead
+sukinsyn
+kutas
+fiut
+dziwk
+gowno
+gowna
+gowni
+sperm
+cwel
+ruchac
+ruchan
+ruchal
+
+[whole word]
+ass
+cock
+tits
+dupa
+dupy
+dupe
+dupie
+dupka
+dupsko
+cipa
+cipka
+cipki
+srac
+suka

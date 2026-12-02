@@ -14,6 +14,7 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 from utils.database.datatables import Artist
 from utils.common.normalizer import normalize
 from utils.common.output import escape, review_header, show
+from utils.ui.showcase_review import confirm_inherited_flags
 
 
 def _describe(candidate: SplitCandidate) -> str:
@@ -56,6 +57,7 @@ def review_artist_splits(artists: list[Artist] | None = None) -> int:
     for candidate in selected:
         parts = apply_artist_split(music_session, candidate, created)
         show(f"Split [green]{escape(candidate.proposal.original)}[/green] into {escape(', '.join(a.name for a in parts))}")
+        confirm_inherited_flags(candidate.showcase_inherited, candidate.proposal.original)
     submit_global_database_session()
 
     skipped = [c.proposal.original for c in candidates if c not in selected]

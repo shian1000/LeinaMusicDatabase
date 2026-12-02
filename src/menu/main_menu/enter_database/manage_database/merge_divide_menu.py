@@ -5,6 +5,7 @@ from utils.database.datatables import song_categories
 from questionary import Style
 from utils.ui.menu_utils import pick_from_db_objects, ask_for_entries_list
 from utils.database.database_getter import get_songs_from_db_session
+from utils.ui.showcase_review import confirm_inherited_flags
 
 
 def merge_artists_menu(artist_objects = None):
@@ -88,7 +89,7 @@ def divide_artists_menu():
 
     confirmation = ask_yes_no("Proceed with dividing this artist so each song gets its own new artist record?")
     if confirmation:
-        divide_artist(obj)
+        confirm_inherited_flags(divide_artist(obj), obj.name)
         submit_global_database_session()
     else:
         print("Aborted by user.")

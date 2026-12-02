@@ -487,6 +487,17 @@ non-trivial work in that area.
   new song-deleting path must too).
   The groups left unticked can be remembered on a yes (`data/song_duplicate_ignore.json`, sets of
   song ids); a group is left out while all its songs were in one remembered group.
+  `showcase.py` — `artists.showcase_hidden` (migration 0028, 1 = Leina Radio keeps the artist's
+  songs off Home's "Nowe w bazie" and Odkrywaj; public): only ever the owner's decision, per artist.
+  Manage database → "Find artists to keep off Leina Radio's showcase" (`utils/ui/showcase_review.py`,
+  the Run all step `showcase_artists`, a clean-up with **no** automation rule: unattended it marks
+  nothing and remembers no "no") lists the artists of songs whose title / Latin form holds a word
+  of the owner's `src/config/showcase_words.txt` (stems / word starts / whole words, masked
+  "f*ck" too), none ticked; the unticked are remembered as (artist id, song id) pairs in
+  `data/showcase_ignore.json`. Merges keep the flag (`merge_artist_synonyms()`); `divide_artist()`
+  and `apply_artist_split()` hand it to the parts (`inherit_showcase_flag()`), which the menus ask
+  about (`confirm_inherited_flags()`). [Handoff](docs/handoffs/showcase-hidden-for-musicdatabaseapp.md), the app's: MusicDatabaseApp
+  `docs/handoffs/musicdatabase-showcase-artists.md`.
   `artist_reassignment.py` — crediting a song to another artist row (`set_primary_artist()`)
   instead of renaming the shared row, removing an artist left without songs (album rows go to its
   heir, so album ids stay stable), and the swapped "Title - Artist" fixes; see Coding conventions.
@@ -509,7 +520,7 @@ non-trivial work in that area.
   `song_artists.py` — the only way to read/query a song's artists (primary `songs.artist_id` +
   `additional_song_artists`, role `main`/`feat`): labels, search filters, YouTube credits, and
   `reassign_additional_artist_links()` plus `merge_artist_synonyms()`, which every artist merge must
-  call (the latter keeps the deleted row's synonyms and name, otherwise lost with it). Any other
+  call (the latter keeps the deleted row's synonyms and name, otherwise lost with it, and its `showcase_hidden`). Any other
   write of `artists.synonyms` goes through `set_artist_synonyms(artist, names)` (trims, drops
   empties, repeats after `normalize()` and the artist's own name / Latin form; none = NULL) - the
   artist editor's "synonyms" entry and Artist actions → "Add synonym" / "Remove synonym" use it.
@@ -947,7 +958,7 @@ non-trivial work in that area.
 - Manage database → "Run all clean-ups and lookups in order" (`run_all_steps()` in
   `manage_database/__init__.py`) runs `RUN_ALL_STEPS`, the whole-catalog steps of that menu, in an
   order explained in the comment above it (requests → names → duplicates → swapped songs → spell
-  check → what a song is → artists without songs → albums → years / genres → lyrics → languages → Latin forms). Their order and labels are
+  check → what a song is → artists without songs → showcase artists → albums → years / genres → lyrics → languages → Latin forms). Their order and labels are
   `constants.RUN_ALL_STEP_LABELS` (same keys); Settings → "Run all: steps"
   (`menu/main_menu/settings/run_all_steps.py`) turns them off, saved by key in `run_all_config.json`
   (`utils/common/run_all_settings.py`, only the ones off, so a new step starts on). A new
