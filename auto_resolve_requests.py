@@ -5,11 +5,12 @@ due (utils/common/automation_settings.py), in this order:
 1. the automatic pass over new requests (utils/database/inbox_auto.py), by
    the built-in rules turned on there and the owner's own ("My rules") -
    which may also add a song Leina Radio asked for;
-2. Manage database -> "Run all"'s steps, nobody asked (run_unattended_steps())
-   - each list takes what its rule allows, the rest waits for the owner: the
-   clean-ups, which need no internet, only when the databases or the settings
-   changed since their last run; the lookups (spell check, albums, years,
-   genres, lyrics) on their own interval, only while MusicBrainz answers;
+2. Manage database -> "Run all"'s steps turned on in Settings -> "Automation"
+   -> "Steps", nobody asked (run_unattended_steps()) - each list takes what
+   its rule allows, the rest waits for the owner: the clean-ups, which need
+   no internet, only when the databases or the settings changed since their
+   last run; the lookups (spell check, albums, incomplete albums, years,
+   genres, lyrics, languages) on their own interval, only while MusicBrainz answers;
 3. the copy for Leina Radio, when a database changed;
 4. the public database on GitHub (public_database.publish_if_due()).
 What 1 and 2 changed is shown at the app's next start (Inbox/auto_report.json).
@@ -20,7 +21,11 @@ applied. An app starting during a run makes the steps stop after the song
 they're on (app_lock.app_waiting()) and the run end without the GitHub
 publish; each lookup step stops after Settings -> "Automation"'s minutes
 anyway, keeping what it found.
-Output goes to the journal: journalctl --user -u musicdatabase-inbox"""
+Output goes to the journal: journalctl --user -u musicdatabase-inbox - or,
+with Settings -> "Automation" -> "Show each run in a terminal window" on, a
+run with something to do opens a terminal window on the desktop and runs
+there (utils/common/automation_window.py; hidden as before without a desktop
+session)."""
 
 import os
 import socket
@@ -29,7 +34,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
 from config.constants import AUTOMATION_CONFIG_FILE, RUN_ALL_CONFIG_FILE, SANITIZE_CONFIG_FILE
-from utils.common.automation_settings import due, files_changed, mark_run
+from utils.common import automation_window
+from utils.common.automation_settings import due, files_changed, mark_run, visible_terminal
 from utils.database.app_lock import app_waiting, try_exclusive_lock
 from utils.database.backup import DB_FILES
 from utils.database.inbox_requests import new_request_paths
@@ -94,6 +100,16 @@ def _run_steps(clean_ups: bool, lookups: bool) -> None:
 
 
 def main() -> int:
+    if automation_window.in_window():
+        automation_window.mark_started()
+        try:
+            return _main()
+        finally:
+            automation_window.linger()
+    return _main()
+
+
+def _main() -> int:
     from utils.database.public_database import publish_due
 
     requests = due("requests") and bool(new_request_paths())
@@ -102,6 +118,14 @@ def main() -> int:
     github = publish_due()
     if not (requests or clean_ups or lookups or github):
         return 0
+    if visible_terminal() and not automation_window.in_window():
+        lock = try_exclusive_lock()
+        if lock is None:
+            print("MusicDatabase is open - the automation waits until it's closed; skipped.")
+            return 0
+        lock.close()  # the window's run takes it
+        if automation_window.run_in_window(os.path.abspath(__file__)):
+            return 0
     lock = try_exclusive_lock()
     if lock is None:
         print("MusicDatabase is open - the automation waits until it's closed; skipped.")

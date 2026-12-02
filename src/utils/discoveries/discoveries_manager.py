@@ -11,8 +11,9 @@ from utils.common.text_utils import (
     remove_brackets,
 )
 from utils.discoveries.discovery_result import (AlbumTrack, DiscoveryResult, GenreDiscoveryResult,
-                                                LanguageDiscoveryResult, LyricsDiscoveryResult, YearDiscoveryResult)
-from utils.discoveries.discovery_settings import (ALBUMS, GENRES, KINDS, LANGUAGES, LYRICS, YEARS,
+                                                LanguageDiscoveryResult, LyricsDiscoveryResult,
+                                                TracklistDiscoveryResult, YearDiscoveryResult)
+from utils.discoveries.discovery_settings import (ALBUMS, GENRES, KINDS, LANGUAGES, LYRICS, TRACKLISTS, YEARS,
                                                   reconcile_discovery_config)
 from utils.discoveries.discovery_stats import record_invocation, record_success
 from config.constants import (
@@ -335,7 +336,7 @@ _REMASTER_RE = re.compile(
 )
 
 
-def _track_key(title: str) -> str:
+def track_key(title: str) -> str:
     """Key matching a stored title with an album's track: the duplicate-song
     key (feat. credits and junk brackets dropped, a remix or live bracket
     kept) without remaster annotations. Equal keys only - a similar title
@@ -353,7 +354,7 @@ class AlbumTrackCache:
     A tracklist is loaded (a module's load_tracks(), one more request) only
     while another song of the same artist still waits. Only the artist's own
     tracks are taken - a soundtrack's tracks by other artists are left out -
-    and only on an exactly equal title key (_track_key()). Lives only as long
+    and only on an exactly equal title key (track_key()). Lives only as long
     as the run; nothing is saved."""
 
     def __init__(self, songs):
@@ -366,7 +367,7 @@ class AlbumTrackCache:
         """The song's album from a tracklist already loaded. Also marks the
         song as no longer waiting."""
         self._waiting[song.artist_id].discard(song.id)
-        return self._tracks.get(song.artist_id, {}).get(_track_key(song.title))
+        return self._tracks.get(song.artist_id, {}).get(track_key(song.title))
 
     def remember(self, song, match: AlbumMatch) -> None:
         if not match.load_tracks or not self._waiting.get(song.artist_id):
@@ -384,7 +385,7 @@ class AlbumTrackCache:
                 continue
             if track.artist and not any(_matched_artist_resembles(name, track.artist) for name in names):
                 continue
-            key = _track_key(track.title)
+            key = track_key(track.title)
             if key and key not in known:
                 known[key] = AlbumMatch(match.album, _positive_int(track.track_number),
                                         _positive_int(track.disc_number), year=match.year,
@@ -1139,4 +1140,85 @@ def discover_genre(song, modules) -> GenreSearch:
             return search
     if search.match is None:
         flog(f"No module found a genre for '{song.artist.name} - {song.title}'")
+    return search
+
+
+# ==================== an album's whole tracklist ====================
+
+@dataclass
+class TracklistMatch:
+    """A checked tracklist (discover_album_tracks()): the tracks with
+    believable numbers, the year / type / ids the module gave with it, and
+    which module it came from."""
+    album: str
+    tracks: list[AlbumTrack]
+    year: int | None = None
+    album_type: str | None = None
+    album_ids: dict = field(default_factory=dict)
+    source: str | None = None
+
+    @property
+    def total_tracks(self) -> int:
+        return len(self.tracks)
+
+
+@dataclass
+class TracklistSearch:
+    match: TracklistMatch | None = None
+    failed: list = field(default_factory=list)  # modules that couldn't be asked: no miss to remember
+
+
+def _tracklist_match(result, artist: str, album: str, module_id: str, module_name: str) -> TracklistMatch | None:
+    if result is None:
+        return None
+    if not isinstance(result, TracklistDiscoveryResult):
+        flog(f"[{module_name}] returned unexpected type {type(result).__name__} for a tracklist, discarding")
+        return None
+    matched_album = result.matched_album if isinstance(result.matched_album, str) else ""
+    if not (normalize(matched_album) == normalize(album) or title_resembles(album, matched_album)
+            or normalize(remove_brackets(matched_album)) == normalize(album)):
+        flog(f"[{module_name}] tracklist of '{matched_album}' isn't '{album}', discarding")
+        return None
+    if not (isinstance(result.matched_artist, str) and _matched_artist_resembles(artist, result.matched_artist)):
+        flog(f"[{module_name}] tracklist by '{result.matched_artist}' isn't by '{artist}', discarding")
+        return None
+    tracks = [AlbumTrack(track.title.strip(), _positive_int(track.track_number), _positive_int(track.disc_number),
+                         track.artist if isinstance(track.artist, str) else None)
+              for track in result.tracks or []
+              if isinstance(track, AlbumTrack) and isinstance(track.title, str) and track.title.strip()]
+    if not tracks:
+        flog(f"[{module_name}] returned an empty tracklist for '{artist} - {album}'")
+        return None
+    year = result.year
+    if not (isinstance(year, int) and MIN_PLAUSIBLE_RELEASE_YEAR <= year <= datetime.now().year + 1):
+        year = None
+    ids = result.album_ids if isinstance(result.album_ids, dict) else {}
+    return TracklistMatch(matched_album.strip(), tracks, year,
+                          result.album_type if result.album_type in DISCOVERY_ALBUM_TYPES else None,
+                          {column: value for column, value in ids.items()
+                           if column in ALBUM_EXTERNAL_ID_COLUMNS and _is_external_id(value)},
+                          module_id)
+
+
+def discover_album_tracks(artist: str, album: str, modules, ids: dict | None = None) -> TracklistSearch:
+    """The album's whole tracklist from the first get_album_tracks() module
+    whose answer is by that artist and titled like it. `ids`: the album's
+    stored external ids (constants.ALBUM_EXTERNAL_ID_COLUMNS), so a module
+    that knows the release needn't search. A module raising (no network) is
+    in `failed`: the album is asked again next time."""
+    search = TracklistSearch()
+    for module_id, module_name, module in modules:
+        record_invocation(module_id, TRACKLISTS)
+        try:
+            result = module.get_album_tracks(composed(artist), composed(album), ids=dict(ids or {}))
+        except Exception as e:
+            flog(f"[{module_name}] failed while looking up the tracklist of '{artist} - {album}': {e}")
+            search.failed.append(module_id)
+            continue
+        match = _tracklist_match(result, artist, album, module_id, module_name)
+        if match is not None:
+            record_success(module_id, TRACKLISTS)
+            search.match = match
+            return search
+    flog(f"No module found the tracklist of '{artist} - {album}'")
     return search

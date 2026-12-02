@@ -1,7 +1,9 @@
 """Settings -> "Automation": how often each automatic task runs
-(constants.AUTOMATION_INTERVALS, in minutes) and which of the automation's
+(constants.AUTOMATION_INTERVALS, in minutes), which of the automation's
 rules (constants.AUTOMATION_RULE_LABELS) are on - a rule never switched keeps
-its default (AUTOMATION_RULES_ON_BY_DEFAULT). When each task last ran, and the
+its default (AUTOMATION_RULES_ON_BY_DEFAULT) -, which Run all steps the timer
+runs (step_on()) and whether each run is shown in a terminal window
+(visible_terminal()). When each task last ran, and the
 files it last saw, are kept apart in AUTOMATION_STATE_FILE, written by the
 timer (auto_resolve_requests.py)."""
 from datetime import datetime, timedelta
@@ -10,7 +12,7 @@ from upath import UPath
 
 from config.constants import (AUTOMATION_CONFIG_FILE, AUTOMATION_INTERVALS, AUTOMATION_LOOKUP_RETRY_DAYS,
                               AUTOMATION_MISSES_FILE, AUTOMATION_RULE_LABELS, AUTOMATION_RULES_ON_BY_DEFAULT,
-                              AUTOMATION_SLACK_SECONDS, AUTOMATION_STATE_FILE)
+                              AUTOMATION_SLACK_SECONDS, AUTOMATION_STATE_FILE, AUTOMATION_STEPS_OFF_BY_DEFAULT)
 from musicdatabase_core.file_tools import now_iso
 from utils.common.json_file import read_json, write_json
 from utils.common.normalizer import normalize
@@ -58,6 +60,34 @@ def save_rules_on(keys) -> None:
     """Every rule's switch as now: on for `keys`, off for the rest."""
     config = _config()
     config["rules"] = {key: key in set(keys) for key in AUTOMATION_RULE_LABELS}
+    _save_config(config)
+
+
+def step_on(key: str, run_all_off=()) -> bool:
+    """Whether the timer runs the Run all step `key`. Never switched here: off
+    for AUTOMATION_STEPS_OFF_BY_DEFAULT, else as Settings -> "Run all: steps"
+    has it (`run_all_off`: the keys turned off there) - what the timer did
+    before this switch existed."""
+    saved = (_config().get("steps") or {}).get(key)
+    if isinstance(saved, bool):
+        return saved
+    return key not in AUTOMATION_STEPS_OFF_BY_DEFAULT and key not in set(run_all_off)
+
+
+def save_steps_on(keys, offered) -> None:
+    """The switch of every step in `offered` as now: on for `keys`."""
+    config = _config()
+    config["steps"] = {**(config.get("steps") or {}), **{key: key in set(keys) for key in offered}}
+    _save_config(config)
+
+
+def visible_terminal() -> bool:
+    return _config().get("visible_terminal") is True
+
+
+def save_visible_terminal(on: bool) -> None:
+    config = _config()
+    config["visible_terminal"] = bool(on)
     _save_config(config)
 
 

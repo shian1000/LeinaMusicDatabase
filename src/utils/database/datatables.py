@@ -177,6 +177,7 @@ class Album(Base):
             "type IN ('album', 'ep', 'single', 'compilation', 'soundtrack')",
             name="ck_albums_type",
         ),
+        CheckConstraint("total_tracks > 0", name="ck_albums_total_tracks"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -190,6 +191,8 @@ class Album(Base):
     itunes_collection_id = Column(Integer)
     deezer_album_id = Column(Integer)
     spotify_album_id = Column(String)
+    # Tracks in all, every disc counted (migration 0029, utils/database/album_tracks.py); NULL = not known
+    total_tracks = Column(Integer)
 
     artist = relationship("Artist", back_populates="albums")
     songs = relationship("Song", back_populates="album_entry")
@@ -273,6 +276,21 @@ class RejectedSongRequest(Base):
     title = Column(String, nullable=False)
     youtube_video_id = Column(String)
     spotify_track_id = Column(String)
+    rejected_at = Column(String, nullable=False, server_default=text("(datetime('now'))"))
+
+
+# --------------------
+# Whole albums Leina Radio asked to have added that the owner turned down
+# (migration 0029), read by the phone client too - see
+# utils/database/inbox_album_requests.py
+# --------------------
+class RejectedAlbumRequest(Base):
+    __tablename__ = "rejected_album_requests"
+
+    id = Column(Integer, primary_key=True)
+    artist = Column(String, nullable=False)  # as requested
+    album = Column(String, nullable=False)
+    spotify_album_id = Column(String)
     rejected_at = Column(String, nullable=False, server_default=text("(datetime('now'))"))
 
 

@@ -368,7 +368,13 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   `<database_dir>/.musicdatabase.lock` shared for its whole run, the pass needs it exclusive and
   skips the run otherwise; an app started during a run waits for it). It also skips while the data drive isn't
   mounted or music.db has a pending migration (`migrations.has_pending_migrations()`), and copies
-  the databases for the phones after any change. Log: `journalctl --user -u musicdatabase-inbox`.
+  the databases for the phones after any change. Log: `journalctl --user -u musicdatabase-inbox`,
+  or - Settings → "Automation" → "Show each run in a terminal window" on (off by default) - a
+  terminal window per run with something to do (`utils/common/automation_window.py`: the timer
+  starts the script again in `gnome-terminal --wait` / konsole / xfce4-terminal / xterm, using the
+  `DISPLAY` / `WAYLAND_DISPLAY` the desktop session gave the systemd user manager; with none, or a
+  window that didn't start the run, it runs hidden). Which Run all steps it runs: Settings →
+  "Automation" → "Steps the automation runs" (Languages and Fill incomplete albums off at first).
 - Manage database → "Resolve new requests (N)" (`utils/ui/inbox_request_review.py`, logic in
   `utils/database/inbox_requests.py`; `main.py` prints a line at startup when some are waiting; N
   counts `new/` + `review/`). It shows how many files are new (unchecked) and how many wait for
@@ -528,6 +534,19 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   Checked on "Dla Ani 2" (2026-11-21): the review shows the video's length (`duration_s`, sent by
   Leina Radio since that day) and flags 20 minutes and more (`FULL_ALBUM_MIN_DURATION_S`) as a
   likely mix or full album, whose names may be the video's; the rules get it as `video_minutes`.
+- **Whole albums to fetch** (`album_requests`, 2026-12-02; `inbox_album_requests.py`, app hand-off
+  `musicdatabase-album-requests.md`, answer
+  [`docs/handoffs/album-requests-for-musicdatabaseapp.md`](../handoffs/album-requests-for-musicdatabaseapp.md)):
+  a song list in a file on the phone named "Artist - Album [album]" and music.db had neither that full
+  album nor its songs. Never decided automatically. Settled without asking when rejected before or
+  whole already (a full-album recording of that name, or the album row with as many songs as its
+  `total_tracks`). In the review, before the songs to add: "Fetch the album" (Manage database →
+  "Fetch albums"' lookup, `utils/ui/album_tracks_review.fetch_album()`; recorded as fetched only
+  once the database has songs of it - no tracklist found or nothing ticked leaves it open),
+  correct the artist / album first, reject (a row of `rejected_album_requests`, migration 0029),
+  skip or stop. The tracks Leina Radio added from Spotify / YouTube for the same album come as
+  ordinary song requests too (the owner accepted the duplicates); asked after the albums, most
+  are then "already in the database".
   `closest_song_of_artist_score` compares only the artist's own songs (`closest_song_score`
   is mostly the title: another artist's "Wena" scored 1.0) - the owner's "MusicBrainz agrees"
   rule requires it `<= 0.84`, so "czas pomyka" next to Voo Voo's "Czas pomyka II" (0.88) waits

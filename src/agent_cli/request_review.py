@@ -2,9 +2,11 @@
 menu. The cases, their checks and the answers offered come from the review
 itself (utils/ui/inbox_request_review.py - its choice lists, mapped to
 stable keys), the answers go through the same functions it calls, in its
-order: dead links, found links, field corrections, songs to add (the
-approved ones through one import, then the missing albums / years for
-them), the request files moved, last the requested songs deleted since."""
+order: dead links, found links, field corrections, whole albums to fetch
+(each looked up and its tracks offered in a list the followups answer - rule
+"album_tracks"), songs to add (the approved ones through one import, then
+the missing albums / years for them), the request files moved,
+last the requested songs deleted since."""
 
 import json
 from pathlib import Path
@@ -16,6 +18,7 @@ from config.constants import INBOX_CHECK_MAX_AGE_HOURS
 from utils.common.decision_log import plain
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as ir
+from utils.database.inbox_album_requests import collect_album_request_cases, reject_album_request
 from utils.database.inbox_found_links import REJECTED as WRONG_VIDEO
 from utils.database.inbox_found_links import apply_found_link_decision, collect_found_link_cases
 from utils.database.inbox_song_requests import (
@@ -408,6 +411,52 @@ def _song_answer(case, answer: dict):
     return artist, title, False
 
 
+# ==================== whole albums to fetch ====================
+
+def album_request_options(case) -> list[dict]:
+    keys = {review._FETCH_ALBUM: "fetch", review._CORRECT_ALBUM: "correct", review._REJECT_ALBUM: "reject",
+            review._SKIP: SKIP}
+    options = []
+    for choice in review._album_request_choices(case):
+        if choice.value == review._STOP:
+            continue
+        params = {"artist": "artist", "album": "album"} if choice.value == review._CORRECT_ALBUM else {}
+        options.append(_option(keys[choice.value], plain(choice.title), choice.value, **params))
+    return options
+
+
+def album_case_json(case) -> dict:
+    report = case.latest
+    return {"case_id": case.key, "kind": "album_request",
+            "request": {"artist": report.artist, "album": report.album, "year": case.year,
+                        "spotify_album_id": case.spotify_album_id, "youtube_playlist_id": case.youtube_playlist_id,
+                        "sources": case.sources, "requested_at": report.requested_at},
+            "files": _files(case), "options": _options_json(album_request_options(case))}
+
+
+def _apply_album(session, case, given: dict) -> dict:
+    from utils.database.database_sessions import submit_global_database_session
+    options = {o["key"] for o in album_request_options(case)}
+    key = given.get("option")
+    if key not in options:
+        raise CliError(f"no option {key!r} for this case (offered: {', '.join(options)})", code="unknown_option")
+    if key == SKIP:
+        return {"status": "skipped"}
+    if key == "reject":
+        reject_album_request(session, case)
+        submit_global_database_session()
+        return {"status": "rejected"}
+    artist, album = case.latest.artist, case.latest.album
+    if key == "correct":
+        artist, album = str(given.get("artist") or "").strip(), str(given.get("album") or "").strip()
+        if not (artist and album):
+            raise CliError("correct: both the artist and the album are needed", code="bad_answer")
+    if not review.fetch_requested_album(session, case, artist, album):
+        return {"status": "left_open", "why": "no tracklist found, or nothing of it taken"}
+    decision = ir.load_decisions().get(case.key) or {}
+    return {"status": "fetched", **decision.get("fetched_as", {})}
+
+
 def deleted_options() -> list[dict]:
     return [_option("reject", "Reject - Leina Radio won't ask for it again", "reject"),
             _option(SKIP, review._SKIP, SKIP)]
@@ -524,6 +573,10 @@ def list_cases(lookups: bool = True) -> dict:
             if lookups:
                 suggest_from_musicbrainz(case, matcher, mb)
             result["cases"].append(song_case_json(case))
+        albums = collect_album_request_cases(session, readable)
+        result["settled"] += [{"case_id": c.key, "kind": "album_request", "status": c.note}
+                              for c in albums if not c.pending]
+        result["cases"] += [album_case_json(c) for c in albums if c.pending]
         result["cases"] += [deleted_case_json(item) for item in deleted_song_requests(session)]
         session.rollback()
         return result
@@ -610,6 +663,12 @@ def answer(path: str, fill_missing=None) -> dict:
         _check_corrections(open_fields, True)
         for case in open_fields:
             answered("field_correction", case, lambda given, case=case: _apply_correction(session, case, given, script))
+
+        # Albums before songs, as in the review
+        albums = collect_album_request_cases(session, requests)
+        all_cases += albums
+        for case in [c for c in albums if c.pending and c.key in wanted]:
+            answered("album_request", case, lambda given, case=case: _apply_album(session, case, given))
 
         matcher = LocalSongMatcher(session)
         songs = collect_song_request_cases(session, requests, matcher)

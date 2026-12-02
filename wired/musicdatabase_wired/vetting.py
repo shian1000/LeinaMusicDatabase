@@ -32,6 +32,7 @@ MAX_TEXT = 1000
 MAX_VALUE_TEXT = 4000
 READ_SECONDS = 5
 SONG_REQUEST_SOURCES = {"youtube", "spotify", "phone_file"}
+ALBUM_REQUEST_SOURCES = {"song_list_file"}
 PLATFORM_TABLES = {"android_metadata"}
 REFUSED_LOG = "refused.jsonl"
 REFUSED_LOG_MAX_BYTES = 1024 * 1024
@@ -110,6 +111,16 @@ class SongRequest(_Row):
     requested_at: Stamp
 
 
+class AlbumRequest(_Row):
+    artist: Text
+    album: Text
+    year: Annotated[StrictInt, Field(ge=0, le=9999)] | None = None
+    spotify_album_id: SpotifyId | None = None
+    youtube_playlist_id: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{10,64}$")] | None = None
+    source: Text
+    requested_at: Stamp
+
+
 # The app's schemas (outbox.dart): MDHS reads these tables by name
 _REQUEST_SCHEMA = """CREATE TABLE request (format INTEGER NOT NULL, created_at TEXT NOT NULL, user_name TEXT,
     app TEXT NOT NULL)"""
@@ -127,6 +138,9 @@ REPORT_TABLES = {
         found_at TEXT NOT NULL, PRIMARY KEY (song_id, video_id))"""),
     "song_requests": (SongRequest, """CREATE TABLE song_requests (title TEXT NOT NULL, artist TEXT, album TEXT,
         year INTEGER, duration_s INTEGER, youtube_video_id TEXT, spotify_track_id TEXT, source TEXT NOT NULL,
+        requested_at TEXT NOT NULL)"""),
+    "album_requests": (AlbumRequest, """CREATE TABLE album_requests (artist TEXT NOT NULL, album TEXT NOT NULL,
+        year INTEGER, spotify_album_id TEXT, youtube_playlist_id TEXT, source TEXT NOT NULL,
         requested_at TEXT NOT NULL)"""),
 }
 _ALLOWED_PRAGMAS = {"table_xinfo", "quick_check", "trusted_schema"}
@@ -215,6 +229,8 @@ def _check_kinds(table: str, rows: list[_Row]) -> None:
     for row in rows:
         if table == "song_requests" and row.source not in SONG_REQUEST_SOURCES:
             raise _Hold("a song request source this version doesn't know")
+        if table == "album_requests" and row.source not in ALBUM_REQUEST_SOURCES:
+            raise _Hold("an album request source this version doesn't know")
         if table == "field_corrections" and (row.table_name, row.column_name) not in CORRECTABLE_FIELDS:
             raise _Hold("a corrected field this version doesn't know")
 
@@ -247,6 +263,24 @@ def _not_rejected(rows: list[SongRequest], catalog_db: Path) -> list[SongRequest
     return [row for row in rows
             if ((row.artist or "").casefold(), row.title.casefold()) not in names
             and row.youtube_video_id not in videos and row.spotify_track_id not in tracks]
+
+
+def _not_rejected_albums(rows: list[AlbumRequest], catalog_db: Path) -> list[AlbumRequest]:
+    """Albums the owner turned down (rejected_album_requests) aren't handed on."""
+    rejected = set()
+    try:
+        conn = sqlite3.connect(f"{catalog_db.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return rows
+    try:
+        rejected = {(artist.casefold(), album.casefold())
+                    for artist, album in conn.execute("SELECT artist, album FROM rejected_album_requests")
+                    if artist and album}
+    except sqlite3.Error:
+        pass  # a catalog from before that table
+    finally:
+        conn.close()
+    return [row for row in rows if (row.artist.casefold(), row.album.casefold()) not in rejected]
 
 
 def _rewrite(path: Path, request: RequestRow, sender: str | None, reports: dict[str, list[_Row]]) -> bytes:
@@ -308,6 +342,8 @@ def vet_request(data: bytes, sender: str | None, catalog_db: Path, work_dir: Pat
                 conn.close()
         if "song_requests" in reports:
             reports["song_requests"] = _not_rejected(reports["song_requests"], catalog_db)
+        if "album_requests" in reports:
+            reports["album_requests"] = _not_rejected_albums(reports["album_requests"], catalog_db)
         reports = {table: rows for table, rows in reports.items() if rows}
         if not reports:
             return Vetted(EMPTY)

@@ -60,6 +60,22 @@ class DiscoveryResult:
 
 
 @dataclass
+class TracklistDiscoveryResult:
+    """What a module's get_album_tracks() found: one release's whole
+    tracklist, every disc (AlbumTrack.disc_number None on a one-disc
+    release). matched_album / matched_artist are the release's own title and
+    credit - never an echo of the query - so the manager can check them
+    (discoveries_manager.discover_album_tracks()). year, album_type and
+    album_ids as DiscoveryResult's."""
+    tracks: list[AlbumTrack]
+    matched_album: Optional[str] = None
+    matched_artist: Optional[str] = None
+    year: Optional[int] = None
+    album_type: Optional[str] = None
+    album_ids: dict = field(default_factory=dict)
+
+
+@dataclass
 class YearDiscoveryResult:
     """Same contract as DiscoveryResult, for a module's get_release_year().
 

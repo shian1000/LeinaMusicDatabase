@@ -81,7 +81,7 @@ class _Fetcher:
     ("Lain: The Wired World (REMASTERED)", "lain the wired world"),
 ])
 def test_track_key(title, key):
-    assert dm._track_key(title) == key
+    assert dm.track_key(title) == key
 
 
 def test_the_other_songs_of_the_artist_come_from_the_tracklist_with_their_numbers():

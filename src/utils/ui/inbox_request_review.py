@@ -10,7 +10,9 @@ pass's check while it's fresh) and the questions come after, in one go: dead
 links first, then links found for songs without one (inbox_found_links.py),
 then field corrections (inbox_field_corrections.py), then songs Leina Radio
 asked to have added (inbox_song_requests.py; the approved ones go through the
-import together at the end of that part), last the songs Leina Radio asked
+import together at the end of that part) - after the whole albums Leina Radio
+asked for (inbox_album_requests.py; fetched one by one, utils/ui/album_tracks_review.py),
+so a song also asked for alone is in the database by then -, last the songs Leina Radio asked
 for that were added and deleted since (inbox_song_requests.deleted_song_requests(),
 only rejecting or skipping them - Leina Radio never asks for a song twice).
 Anything skipped stays in review/ for next time. The screen also lists what
@@ -47,6 +49,11 @@ from utils.database.inbox_field_corrections import (
     song_album_to_rename,
 )
 from utils.database.inbox_found_links import REJECTED, apply_found_link_decision, collect_found_link_cases
+from utils.database.inbox_album_requests import (
+    collect_album_request_cases,
+    mark_album_fetched,
+    reject_album_request,
+)
 from utils.database.inbox_song_requests import (
     MusicBrainzLookups,
     collect_song_request_cases,
@@ -811,6 +818,82 @@ def _review_song_requests(session, requests, after_import=None) -> tuple[list, b
     return cases, stopped
 
 
+_FETCH_ALBUM = "fetch album"
+_CORRECT_ALBUM = "correct album"
+_REJECT_ALBUM = "reject album"
+
+
+def _album_request_choices(case) -> list:
+    """The answers offered for an album request, the first one pre-selected."""
+    report = case.latest
+    return [
+        questionary.Choice(f"Fetch the album ({report.artist} - {report.album})", _FETCH_ALBUM),
+        questionary.Choice("Correct the artist / album, then fetch it", _CORRECT_ALBUM),
+        questionary.Choice("Reject - Leina Radio won't ask for it again", _REJECT_ALBUM),
+        questionary.Choice(_SKIP, _SKIP),
+        questionary.Choice(_STOP, _STOP),
+    ]
+
+
+def _show_album_request(case, position: str) -> None:
+    report = case.latest
+    show(f"\n{position} [bold]{escape(report.artist)} - {escape(report.album)}[/bold]"
+         + (f" ({case.year})" if case.year else ""))
+    show(f"    From {', '.join(case.sources)}; {describe_files(r.file_name for r in case.reports)}")
+    if case.spotify_album_id:
+        show(f"    Leina Radio found it on Spotify: https://open.spotify.com/album/{case.spotify_album_id}")
+    if case.youtube_playlist_id:
+        show(f"    ... and on YouTube: https://www.youtube.com/playlist?list={case.youtube_playlist_id}")
+
+
+def fetch_requested_album(session, case, artist: str, album: str) -> bool:
+    """Fetch the album (album_tracks_review.fetch_album()); recorded as fetched
+    once the database has songs of it - else (no tracklist found, nothing
+    ticked) the case stays open. Commits."""
+    from utils.ui.album_tracks_review import fetch_album
+    ids = {"spotify_album_id": case.spotify_album_id} if case.spotify_album_id else {}
+    song_ids = fetch_album(artist, album, ids)
+    if not song_ids:
+        show("[yellow]Left for later.[/yellow]")
+        return False
+    mark_album_fetched(session, case, artist, album, song_ids)
+    submit_global_database_session()
+    return True
+
+
+def _review_album_requests(session, requests) -> tuple[list, bool]:
+    """Returns (cases, stopped)."""
+    cases = collect_album_request_cases(session, requests)
+    settled = [c for c in cases if not c.pending]
+    open_cases = [c for c in cases if c.pending]
+    if settled:
+        show(f"\n{len(settled)} album(s) Leina Radio asked for need no answer:")
+        for case in settled:
+            show(f"    {escape(case.latest.artist)} - {escape(case.latest.album)}: {case.note}")
+    if open_cases:
+        show(f"\n{len(open_cases)} whole album(s) Leina Radio asked for:")
+    for i, case in enumerate(open_cases, 1):
+        _show_album_request(case, f"[{i}/{len(open_cases)}]")
+        answer = questionary.select("What should the database do?", choices=_album_request_choices(case)).ask()
+        if answer in (None, _STOP):
+            return cases, True
+        if answer == _SKIP:
+            continue
+        if answer == _REJECT_ALBUM:
+            reject_album_request(session, case)
+            submit_global_database_session()
+            continue
+        artist, album = case.latest.artist, case.latest.album
+        if answer == _CORRECT_ALBUM:
+            artist = (questionary.text("Artist:", default=artist).ask() or "").strip()
+            album = (questionary.text("Album:", default=album).ask() or "").strip()
+            if not (artist and album):
+                show("[red]Both the artist and the album are needed - skipped.[/red]")
+                continue
+        fetch_requested_album(session, case, artist, album)
+    return cases, False
+
+
 def _review_deleted_requests(session) -> bool:
     """The songs Leina Radio asked for that were added and deleted since:
     reject each (Leina Radio then shows it as rejected) or skip it. Whether
@@ -999,11 +1082,17 @@ def _review_request_files(session, requests: list, after_import=None) -> bool:
         field_cases, stopped = _review_field_corrections(session, requests)
     else:
         field_cases = collect_field_correction_cases(session, requests)
+    # Albums before songs: the songs Leina Radio also asked for one by one
+    # from a fetched album are then in the database already
+    if not stopped:
+        album_cases, stopped = _review_album_requests(session, requests)
+    else:
+        album_cases = collect_album_request_cases(session, requests)
     if not stopped:
         song_cases, stopped = _review_song_requests(session, requests, after_import)
     else:
         song_cases = collect_song_request_cases(session, requests)
-    cases = cases + found_cases + field_cases + song_cases
+    cases = cases + found_cases + field_cases + song_cases + album_cases
     submit_global_database_session()  # the videos of requested songs found in the database
 
     moved, left = finish_request_files(requests, cases)

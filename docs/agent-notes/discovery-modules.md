@@ -694,8 +694,8 @@ language none of an artist's (3+) known songs has is still asked about, unticked
 (`_foreign()`), as are unsure readings and YouTube's answers (ticked when the artist sings it in
 half its songs; the list's `module` fact says which module) and,
 for a song every module was asked about, the language nearly all its artist's songs have
-(`LANGUAGE_ARTIST_MIN_SONGS` / `_SHARE`, ticked). It isn't in `LOOKUP_STEPS` yet: the owner reviews
-the rules first. A first unattended run on 2026-11-19 (it had been put there unfinished) saved
+(`LANGUAGE_ARTIST_MIN_SONGS` / `_SHARE`, ticked). The timer doesn't run it until the owner switches it
+on (Settings → "Automation" → "Steps", off by default): the owner reviews the rules first. A first unattended run on 2026-11-19 (it had been put there unfinished) saved
 2,658 songs' languages; the review of them with the owner gave the rules above, about 80 were
 corrected by hand, and a random sample of 60 of the 1,495 nobody had a value to compare with
 all looked right on reading. The lyrics turned out to hold a few English translations (LRCLIB, Genius) -

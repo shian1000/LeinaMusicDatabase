@@ -42,8 +42,8 @@ One request file is one SQLite file with a one-row `request` table and one
 table per request type (app ADR 0005; format described in the app's
 docs/handoffs/musicdatabase-outbox.md). Known types: dead_youtube_links,
 field_corrections (handled in inbox_field_corrections.py),
-found_youtube_links (inbox_found_links.py) and song_requests
-(inbox_song_requests.py). A file with a
+found_youtube_links (inbox_found_links.py), song_requests
+(inbox_song_requests.py) and album_requests (inbox_album_requests.py). A file with a
 table this version doesn't know stays in new/, so a later version can still
 handle that part.
 
@@ -117,7 +117,9 @@ DEAD_LINKS_TABLE = "dead_youtube_links"
 FIELD_CORRECTIONS_TABLE = "field_corrections"
 FOUND_LINKS_TABLE = "found_youtube_links"
 SONG_REQUESTS_TABLE = "song_requests"
-KNOWN_TABLES = {"request", DEAD_LINKS_TABLE, FIELD_CORRECTIONS_TABLE, FOUND_LINKS_TABLE, SONG_REQUESTS_TABLE}
+ALBUM_REQUESTS_TABLE = "album_requests"
+KNOWN_TABLES = {"request", DEAD_LINKS_TABLE, FIELD_CORRECTIONS_TABLE, FOUND_LINKS_TABLE, SONG_REQUESTS_TABLE,
+                ALBUM_REQUESTS_TABLE}
 # Android's SQLiteDatabase adds this to every file it creates (just the locale) -
 # not a request, so it never keeps a file in the inbox
 PLATFORM_TABLES = {"android_metadata"}
@@ -198,6 +200,22 @@ class SongRequestReport:
 
 
 @dataclass
+class AlbumRequestReport:
+    """A whole album a song list on the phone named that music.db has neither
+    as a full album nor by its songs (app hand-off
+    musicdatabase-album-requests.md). The ids are only hints from the phone's
+    quick lookup - maybe a deluxe edition, maybe another album."""
+    file_name: str
+    artist: str
+    album: str
+    year: int | None
+    spotify_album_id: str | None
+    youtube_playlist_id: str | None
+    source: str  # "song_list_file"
+    requested_at: str
+
+
+@dataclass
 class RequestFile:
     path: Path
     format: int | None = None
@@ -208,6 +226,7 @@ class RequestFile:
     field_corrections: list[FieldCorrection] = field(default_factory=list)
     found_links: list[FoundLinkReport] = field(default_factory=list)
     song_requests: list[SongRequestReport] = field(default_factory=list)
+    album_requests: list[AlbumRequestReport] = field(default_factory=list)
     unknown_tables: list[str] = field(default_factory=list)
     error: str | None = None  # not a readable request file
     package: dict | None = None  # packages.json's entry: imported from a request package
@@ -464,6 +483,17 @@ def read_request_file(path: Path) -> RequestFile:
             select = ", ".join(c if c in have else "NULL" for c in wanted)
             for row in conn.execute(f"SELECT {select} FROM {SONG_REQUESTS_TABLE}"):
                 request.song_requests.append(SongRequestReport(path.name, *row))
+        if ALBUM_REQUESTS_TABLE in tables:
+            wanted = ["artist", "album", "year", "spotify_album_id", "youtube_playlist_id", "source",
+                      "requested_at"]
+            have = _columns(conn, ALBUM_REQUESTS_TABLE)
+            missing = [c for c in ("artist", "album", "source", "requested_at") if c not in have]
+            if missing:
+                request.error = f"{ALBUM_REQUESTS_TABLE} lacks {', '.join(missing)}"
+                return request
+            select = ", ".join(c if c in have else "NULL" for c in wanted)
+            for row in conn.execute(f"SELECT {select} FROM {ALBUM_REQUESTS_TABLE}"):
+                request.album_requests.append(AlbumRequestReport(path.name, *row))
     except sqlite3.Error as exc:
         request.error = f"unreadable: {exc}"
     except ValueError as exc:
@@ -1069,7 +1099,7 @@ def finish_request_files(requests: list[RequestFile], cases: list,
         done = (request.supported and not request.unknown_tables
                 and not any(id(report) in open_reports
                             for report in request.dead_links + request.field_corrections
-                            + request.found_links + request.song_requests))
+                            + request.found_links + request.song_requests + request.album_requests))
         if done:
             request.path = _move(request.path, PROCESSED)
             moved.append(request)

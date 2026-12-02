@@ -34,6 +34,7 @@ DISCOVERY_MODULES_YEAR_CONFIG_FILE = PROJECT_ROOT / "discovery_modules_config_ye
 DISCOVERY_MODULES_LYRICS_CONFIG_FILE = PROJECT_ROOT / "discovery_modules_config_lyrics.json"
 DISCOVERY_MODULES_LANGUAGE_CONFIG_FILE = PROJECT_ROOT / "discovery_modules_config_language.json"
 DISCOVERY_MODULES_GENRE_CONFIG_FILE = PROJECT_ROOT / "discovery_modules_config_genre.json"
+DISCOVERY_MODULES_TRACKLIST_CONFIG_FILE = PROJECT_ROOT / "discovery_modules_config_tracklist.json"
 
 # Optional override for Settings.database_dir (the folder holding music.db /
 # tag.db), persisted as JSON. Read once at startup, so a change made through
@@ -52,6 +53,7 @@ DISCOVERY_STATS_YEAR_FILE = PROJECT_ROOT / "discovery_fetcher_stats_years.json"
 DISCOVERY_STATS_LYRICS_FILE = PROJECT_ROOT / "discovery_fetcher_stats_lyrics.json"
 DISCOVERY_STATS_LANGUAGE_FILE = PROJECT_ROOT / "discovery_fetcher_stats_language.json"
 DISCOVERY_STATS_GENRE_FILE = PROJECT_ROOT / "discovery_fetcher_stats_genre.json"
+DISCOVERY_STATS_TRACKLIST_FILE = PROJECT_ROOT / "discovery_fetcher_stats_tracklist.json"
 
 # Cap on how many songs a single "Fetch database data" run (e.g. Fill missing
 # albums) processes at once, persisted as JSON. Keeps a single run from
@@ -81,6 +83,7 @@ RUN_ALL_STEP_LABELS = {
     "albums": "Fill missing albums",
     "soundtracks": "Resolve soundtrack album names",
     "shared_albums": "Resolve albums with several artists",
+    "incomplete_albums": "Fill incomplete albums",
     "years": "Fill missing years",
     "genres": "Fill missing genres",
     "lyrics": "Fill missing lyrics",
@@ -219,6 +222,8 @@ AUTOMATION_RULE_LABELS = {
     "latin_forms": "Fill in Latin forms: save a suggestion whose transcription the name's alphabet, the "
                    "song's language or letters only one language has settle (not one going by the artist's "
                    "origin or guessed)",
+    "album_tracks": "Fetch albums / Fill incomplete albums: add an album's tracks the database lacks and put "
+                    "its songs at their places on it",
     "languages_unsure": "Fill missing languages: save a language read from the lyrics without certainty, "
                         "YouTube's audio language of the song's video, or the one the artist's other songs "
                         "nearly all have",
@@ -342,6 +347,10 @@ AUTOMATION_QUESTIONS = {
     "spell_check_title": ("Spell check: a title MusicBrainz spells otherwise", {
         "similarity": ("old and new title alike" + _SIMILARITY, FACT_NUMBER),
         "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO)}),
+    "album_tracks": ("Fetch albums / Fill incomplete albums: a track to add or a song to put on its album", {
+        "new_song": ("the track is a new song (no = a song of the database)", FACT_YES_NO),
+        "album_songs": ("how many songs of the album the database has on it", FACT_NUMBER),
+        "total_tracks": ("how many tracks the album has", FACT_NUMBER)}),
     "years_unsure": ("Fill missing years: a year only an unsure source gave", {
         "year": ("the year", FACT_NUMBER),
         "from_title": ("read from the title", FACT_YES_NO),
@@ -398,6 +407,14 @@ FACT_OPERATORS = {
 }
 # On until the owner turns them off: what the request pass always did. Every
 # other rule starts off - turning one on is the owner's trust in it
+# Settings -> "Automation" -> "Steps": the Run all steps the timer may run
+# that start turned off - Languages until the owner has reviewed its rules
+# (2026-11-19), Fill incomplete albums because it adds songs (2026-12-02).
+# Any other one starts as it is in Settings -> "Run all: steps".
+AUTOMATION_STEPS_OFF_BY_DEFAULT = frozenset({"languages", "incomplete_albums"})
+# Settings -> "Automation" -> "Show each run in a terminal window": how long
+# the window stays open after the run (Enter closes it sooner)
+AUTOMATION_TERMINAL_LINGER_S = 30
 AUTOMATION_RULES_ON_BY_DEFAULT = frozenset({"dead_link_same_video", "found_link_same_video",
                                             "field_correction_permitted",
                                             "latin_forms"})  # owner, 2026-11-22
@@ -532,6 +549,13 @@ DEFAULT_DISCOVERY_MODULE_GENRE_ORDER = [
     "lastfm_fetcher",
     # Last on purpose: a browser, slow, and Google's CAPTCHA
     "google_search_fetcher",
+]
+
+# The same for the modules with get_album_tracks() (an album's whole
+# tracklist: Manage database -> "Fetch albums" / "Fill incomplete albums")
+DEFAULT_DISCOVERY_MODULE_TRACKLIST_ORDER = [
+    "music_brainz_fetcher",
+    "itunes_fetcher",
 ]
 
 # A fetched release year outside this range is treated as implausible (e.g. a
@@ -719,6 +743,10 @@ FULL_ALBUM_IGNORE_FILE = PROJECT_ROOT / "data/full_album_ignore.json"
 # Groups of songs the owner left unticked in "Resolve duplicated songs" and
 # asked to remember: never offered again while no new song joins them
 SONG_DUPLICATE_IGNORE_FILE = PROJECT_ROOT / "data/song_duplicate_ignore.json"
+# "Fill incomplete albums": album id -> when its tracklist was last looked up
+# (utils/database/album_tracks.py); asked again after ALBUM_TRACKS_RETRY_DAYS
+ALBUM_TRACKS_CHECKED_FILE = PROJECT_ROOT / "data/album_tracks_checked.json"
+ALBUM_TRACKS_RETRY_DAYS = 90
 # Songs the owner said don't have artist and title swapped, left out of
 # Manage database -> "Find songs with artist and title swapped"
 SWAPPED_SONG_IGNORE_FILE = PROJECT_ROOT / "data/swapped_song_ignore.json"
@@ -1211,6 +1239,7 @@ MUSICBRAINZ_SPELLCHECK_USE_FALLBACK = True
 HTTP_LOOKUP_TIMEOUT = (5, 12)
 # iTunes Search API. Apple's documented limit is about 20 requests a minute.
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup"
 ITUNES_SEARCH_COUNTRY = "us"
 ITUNES_SEARCH_LIMIT = 25
 ITUNES_SEARCH_MIN_INTERVAL = 3.1

@@ -348,8 +348,9 @@ non-trivial work in that area.
   end: typed now or looked up again once the artist's origin is known) -, Musixmatch, MusicBrainz's
   work (`never_sure`: the work's language, an instrumental cover's too), last YouTube's audio language of the song's own video (`youtube_language_fetcher`, the
   Data API with `YOUTUBE_API_KEY` only, ~1/3 of videos, ~94% right: `never_sure`, always the
-  owner's review list) - `docs/agent-notes/discovery-modules.md`). A Run all step, deliberately not in
-  `LOOKUP_STEPS` until the owner has reviewed its rules (see Run all below).
+  owner's review list) - `docs/agent-notes/discovery-modules.md`). A Run all step, in
+  `LOOKUP_STEPS` but off for the timer (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) until the owner has
+  reviewed its rules (see Run all below).
   `additional_videos.py` — `additional_youtube_videos` (migration 0018): a song's YouTube videos
   other than its own link, keyed by video, only so Leina Radio (after `songs.youtube_video_id`,
   which wins) and the inbox's song requests (`song_for_video()`) recognise another upload as the
@@ -524,6 +525,22 @@ non-trivial work in that area.
   write of `artists.synonyms` goes through `set_artist_synonyms(artist, names)` (trims, drops
   empties, repeats after `normalize()` and the artist's own name / Latin form; none = NULL) - the
   artist editor's "synonyms" entry and Artist actions → "Add synonym" / "Remove synonym" use it.
+  `album_tracks.py` — an album's whole tracklist (migration 0029, `albums.total_tracks`, public):
+  the `get_album_tracks()` discovery kind `TRACKLISTS` (MusicBrainz's first plain official
+  edition of the release group, video discs left out; iTunes), checked by
+  `discoveries_manager.discover_album_tracks()`; `plan_album()` puts each track against the
+  artist's songs by `track_key()` (on the album / without a real album → put on it / on another
+  real album → left / missing → added through `run_import_batch()`). Manage database → "Fetch
+  albums" and "Fill incomplete albums" (`utils/ui/album_tracks_review.py`; a Run all step after
+  "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
+  (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
+  `album_tracks` is off) - albums looked up are remembered in
+  `data/album_tracks_checked.json` for `ALBUM_TRACKS_RETRY_DAYS`. `inbox_album_requests.py` reads
+  Leina Radio's `album_requests` (a "[album]" line of a song list file): never decided by the
+  automatic pass, the review asks them before the songs to add (fetch / correct / reject / skip),
+  a rejection goes to music.db's public `rejected_album_requests`
+  ([handoff](docs/handoffs/album-requests-for-musicdatabaseapp.md)); MDW's `vetting.py` knows the
+  table and its source (`ALBUM_REQUEST_SOURCES`).
   `albums.py` owns `albums` / `album_covers` and keeps `songs.album_id` in step with the
   `songs.album` text through a `before_flush` listener on the music session factory. Change the
   text and the row follows; never set `album_id` by hand. Raw-SQL artist merges bypass the listener,
@@ -682,7 +699,7 @@ non-trivial work in that area.
   models. So `version.json`'s `files.<name>.size` / `sha256` and `format` are this repo's own
   contract too. Details: `docs/runbooks/database.md` → "First start without databases".
 - `src/utils/discoveries/` — external-metadata fetchers (one kind of lookup per function a
-  module defines - albums, years, lyrics: `discovery_settings.KINDS`, each with its own config and
+  module defines - albums, years, lyrics, album tracklists: `discovery_settings.KINDS`, each with its own config and
   stats file; a new kind is a row there, never a copy of the functions), the MP3-tag import (metadata-building only
   now — the actual resolve/create/conflict-review engine moved to `import_engine.py`, shared with
   `utils/youtube/import_from_playlist.py`). `import_engine.LocalSongMatcher` is the read-only
@@ -958,7 +975,7 @@ non-trivial work in that area.
 - Manage database → "Run all clean-ups and lookups in order" (`run_all_steps()` in
   `manage_database/__init__.py`) runs `RUN_ALL_STEPS`, the whole-catalog steps of that menu, in an
   order explained in the comment above it (requests → names → duplicates → swapped songs → spell
-  check → what a song is → artists without songs → showcase artists → albums → years / genres → lyrics → languages → Latin forms). Their order and labels are
+  check → what a song is → artists without songs → showcase artists → albums → incomplete albums → years / genres → lyrics → languages → Latin forms). Their order and labels are
   `constants.RUN_ALL_STEP_LABELS` (same keys); Settings → "Run all: steps"
   (`menu/main_menu/settings/run_all_steps.py`) turns them off, saved by key in `run_all_config.json`
   (`utils/common/run_all_settings.py`, only the ones off, so a new step starts on). A new
@@ -966,9 +983,12 @@ non-trivial work in that area.
   catalog clean" text. The timer runs the working tree, uncommitted code included: a key added to
   `CLEAN_UP_STEPS` / `LOOKUP_STEPS` runs on the real catalog within minutes (a half-built
   languages step saved 2,658 songs' languages that way, 2026-11-19), so a new unattended step goes
-  in only once finished and agreed with the owner. The automation timer runs `CLEAN_UP_STEPS` (no internet, when the
-  databases or settings changed) and `LOOKUP_STEPS` (spell check, albums, years, genres, lyrics;
-  their own interval, only while MusicBrainz answers) - steps asking only through `prompts` -
+  into `constants.AUTOMATION_STEPS_OFF_BY_DEFAULT` too until it is finished and agreed with the
+  owner. Which of those steps the timer runs is Settings → "Automation" → "Steps the automation
+  runs" (`automation_settings.step_on()`: saved per step, else off for the off-by-default ones,
+  else as "Run all: steps" has it). The automation timer runs `CLEAN_UP_STEPS` (no internet, when the
+  databases or settings changed) and `LOOKUP_STEPS` (spell check, albums, incomplete albums, years,
+  genres, lyrics, languages; their own interval, only while MusicBrainz answers) - steps asking only through `prompts` -
   through `run_unattended_steps(keys)` inside `prompts.unattended()`: a checkbox list takes what
   it ticks at first when its `rule=` (a key of `constants.AUTOMATION_RULE_LABELS`, Settings →
   "Automation"; step rules start off, `AUTOMATION_RULES_ON_BY_DEFAULT`) is on, plus every item

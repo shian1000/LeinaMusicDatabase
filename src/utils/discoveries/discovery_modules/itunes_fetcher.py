@@ -3,13 +3,15 @@ import requests
 from utils.common.debug import flog, slog
 from utils.common.normalizer import normalize
 from utils.common.request_pacing import RequestPacer
-from utils.common.text_utils import is_blacklisted_album, is_various_artists_compilation, similarity
+from utils.common.text_utils import (is_blacklisted_album, is_various_artists_compilation, remove_brackets, similarity,
+                                     title_resembles)
 from utils.common.version_names import read_version
 from utils.database.song_kinds import sure_version
-from utils.discoveries.discovery_result import DiscoveryResult, GenreDiscoveryResult
+from utils.discoveries.discovery_result import AlbumTrack, DiscoveryResult, GenreDiscoveryResult, TracklistDiscoveryResult
 from config.constants import (
     ALBUM_TYPE_EP,
     HTTP_LOOKUP_TIMEOUT,
+    ITUNES_LOOKUP_URL,
     ITUNES_GENRE_NAMES,
     ITUNES_SEARCH_COUNTRY,
     ITUNES_SEARCH_LIMIT,
@@ -158,3 +160,68 @@ def get_genre(artist: str, title: str, songs=None) -> GenreDiscoveryResult | Non
                                 matched_title=best["trackName"].split("(")[0].strip(),
                                 matched_artist=best.get("artistName"), source_ref=best.get("trackViewUrl"),
                                 never_sure=True)
+
+
+# ==================== an album's whole tracklist ====================
+
+def _get(url: str, params: dict) -> list[dict]:
+    """Raises when iTunes can't be asked (the album is asked again next time)."""
+    _pacer.wait()
+    response = requests.get(url, params={**params, "country": ITUNES_SEARCH_COUNTRY}, timeout=HTTP_LOOKUP_TIMEOUT)
+    response.raise_for_status()
+    return response.json().get("results", [])
+
+
+def _album_name(collection: str) -> str:
+    """A collection's name without Apple's " - EP" / " - Single" ending."""
+    lowered = collection.lower()
+    for suffix in (EP_TITLE_SUFFIX, SINGLE_TITLE_SUFFIX):
+        if lowered.endswith(suffix):
+            return collection[:-len(suffix)].strip()
+    return collection
+
+
+def _album_collection(artist: str, album: str) -> dict | None:
+    """The artist's collection titled `album`: an equal title (an edition's
+    bracket aside: "Rumours (Super Deluxe)") before a resembling one, never a
+    single or someone else's compilation."""
+    wanted = normalize(album)
+    best, best_rank = None, None
+    for result in _get(ITUNES_SEARCH_URL, {"term": f"{artist} {album}", "entity": "album", "limit": ITUNES_SEARCH_LIMIT}):
+        name = result.get("collectionName") or ""
+        if (not result.get("collectionId") or name.lower().endswith(SINGLE_TITLE_SUFFIX)
+                or not _credits(result.get("artistName"), artist)):
+            continue
+        title = _album_name(name)
+        exact = normalize(title) == wanted
+        if not (exact or normalize(remove_brackets(title)) == wanted or title_resembles(album, title)):
+            continue
+        rank = (exact, normalize(remove_brackets(title)) == wanted)
+        if best_rank is None or rank > best_rank:
+            best, best_rank = result, rank
+    return best
+
+
+def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> TracklistDiscoveryResult | None:
+    collection_id = (ids or {}).get("itunes_collection_id")
+    if not collection_id:
+        collection = _album_collection(artist, album)
+        if collection is None:
+            flog(f"[iTunes] no album '{album}' by '{artist}'")
+            return None
+        collection_id = collection["collectionId"]
+    results = _get(ITUNES_LOOKUP_URL, {"id": collection_id, "entity": "song"})
+    collection = next((r for r in results if r.get("wrapperType") == "collection"), None)
+    songs = [r for r in results if r.get("wrapperType") == "track" and r.get("kind") == "song" and r.get("trackName")]
+    if collection is None or not songs:
+        return None
+    several_discs = any(isinstance(r.get("discCount"), int) and r["discCount"] > 1 for r in songs)
+    tracks = [AlbumTrack(title=r["trackName"], track_number=r.get("trackNumber"),
+                         disc_number=r.get("discNumber") if several_discs else None, artist=r.get("artistName"))
+              for r in sorted(songs, key=lambda r: (r.get("discNumber") or 1, r.get("trackNumber") or 0))]
+    name = collection.get("collectionName") or ""
+    return TracklistDiscoveryResult(
+        tracks=tracks, matched_album=_album_name(name), matched_artist=collection.get("artistName"),
+        # No year: iTunes' releaseDate is often a reissue's (see _find_track())
+        album_type=ALBUM_TYPE_EP if name.lower().endswith(EP_TITLE_SUFFIX) else None,
+        album_ids={"itunes_collection_id": collection_id})

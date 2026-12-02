@@ -136,7 +136,9 @@ musicdatabase-inbox.service + musicdatabase-inbox.timer - the automation
   minutes; each run does only what Settings -> "Automation" makes due (new requests and the
   clean-ups every 15 minutes, the GitHub publish once a day, unless you set other times there).
   The clean-ups are the steps of "Run all clean-ups and lookups in order" that need no internet,
-  the lookups (on their own interval) spell check, albums, years, genres and lyrics: with nobody
+  the lookups (on their own interval) spell check, albums, years, genres and lyrics - which of
+  them run is Settings -> "Automation" -> "Steps the automation runs" (incomplete albums and
+  languages can be added there, off at first): with nobody
   to ask, each list takes only what it ticks at first, and only when you turned its rule on there
   (all off at first) or one of your own rules there holds for it (if similarity >= 0.9 and ...);
   the rest waits for your next Run all. A song the timer's lookups found
@@ -152,7 +154,10 @@ musicdatabase-inbox.service + musicdatabase-inbox.timer - the automation
   waits for the song it's on - nor while the databases wait for an upgrade. Each lookup also
   stops after a few minutes (Settings -> "Automation"), keeping what it found. What it changed is
   shown at the next start (unless Start-up tasks hide the messages) and in "Resolve new
-  requests"; its output is in the journal. After a change it refreshes the copy for Leina Radio.
+  requests"; its output is in the journal - or, with Settings -> "Automation" -> "Show each run
+  in a terminal window" on, in a window that opens on your desktop for each run with something to
+  do (hidden as before when nobody is logged in to the desktop). After a change it refreshes the
+  copy for Leina Radio.
   Your own answers (in the request review and in every checkbox list or yes/no question) go into
   data/decision_log.jsonl, the material for new rules.
 
@@ -267,8 +272,8 @@ All in Enter database -> Manage database:
   - Run all clean-ups and lookups in order: the steps below that need no folder or pick, one after
     another - requests, clean names, split and merge artists, swapped artist and title, spell
     check, songs' duplicates, full albums, projects, covers, artists without songs, artists to keep
-    off Leina Radio's showcase, albums, their names, years, genres, lyrics, languages, Latin
-    forms. A list first lets
+    off Leina Radio's showcase, albums, their names, incomplete albums, years, genres, lyrics,
+    languages, Latin forms. A list first lets
     you leave some out this time; which ones are ticked there is set in Settings -> "Run all:
     steps". Ctrl+C stops the step running and asks whether to go on.
   - Resolve duplicates -> "Resolve duplicated artists": merges artists (and their songs) whose names
@@ -302,6 +307,12 @@ All in Enter database -> Manage database:
     actions -> 'Set translated cover'): their lyrics are looked up only as their own, while a cover
     singing the original's words takes the original song's language.
   - Resolve albums with several artists: one album title shared by different artists.
+  - Fetch albums: type an artist and an album; its whole tracklist is looked up (Settings ->
+    Discovery modules -> "Album tracklists"), and in one list to tick the database's songs are put
+    on the album at their places and the tracks it lacks are added. Whole albums Leina Radio asks
+    for (from a song list in a file) come the same way through "Resolve new requests".
+  - Fill incomplete albums: albums with fewer songs than their number of tracks (or not counted
+    yet) get the same lookup, most-filled albums first; each is looked up again only after 90 days.
   - Resolve soundtrack album names: one soundtrack spelt several ways, brought to 'Title OST'.
   - Soundtrack works: films, games, anime a song gets credited to with no 'OST' in the name
     ('Nana - Kuroi Namida'): the song is then found by its title among every artist's songs

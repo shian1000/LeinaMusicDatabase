@@ -26,6 +26,7 @@ from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_miss
 from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_albums import fill_missing_albums
 from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_years import fill_missing_years
 from utils.ui.genre_review import fill_missing_genres
+from utils.ui.album_tracks_review import fetch_albums, fill_incomplete_albums
 from utils.ui.lyrics_review import fill_missing_lyrics
 from utils.ui.project_review import review_project_proposals
 from utils.ui.latin_forms_review import fill_latin_forms
@@ -39,6 +40,7 @@ from utils.database.inbox_requests import count_new_requests
 from utils.ui.prompts import (app_is_waiting, ask_yes_no, stop_requested, tick_items, time_limit, unattended,
                               unattended_now)
 from utils.common.automation_settings import interval_minutes
+from utils.common.automation_settings import step_on as automation_step_on
 from utils.ui.artist_change import has_artist_twin, rename_artist
 from utils.database.database_sessions import (
     DatabaseCommitError, get_global_database_sessions, submit_global_database_session)
@@ -263,6 +265,8 @@ def _duplicates_after_spell_check():
 #   artists and its title is clean;
 # - albums found, then their names settled (soundtracks, titles shared by
 #   several artists - which also gives those songs their album rows);
+# - albums made whole once their names are settled (Fill incomplete albums
+#   adds their missing tracks, which then get every step after it);
 # - years after albums (Years looks a song up by its album and shares a
 #   year across one), genres;
 # - lyrics: the slowest lookup, and it compares the titles fixed above, then
@@ -289,6 +293,7 @@ RUN_ALL_STEPS = {
     "albums": fill_missing_albums,
     "soundtracks": review_soundtrack_names,
     "shared_albums": review_multi_artist_albums,
+    "incomplete_albums": fill_incomplete_albums,
     "years": fill_missing_years,
     "genres": fill_missing_genres,
     "lyrics": fill_missing_lyrics,
@@ -339,27 +344,34 @@ def run_all_steps():
 # the clean-ups, which look nothing up on the internet, and the lookups, on an
 # interval of their own. Left out: the requests (the timer's own pass runs
 # right before) and "Resolve albums with several artists" (a pick per album).
-# Languages waits for the owner's review of its rules first (2026-11-19). The
-# Latin forms went in once the owner had looked at a sample (2026-11-25).
+# Which of them the timer runs is the owner's switch per step in Settings ->
+# "Automation" -> "Steps" (automation_settings.step_on()): Languages and Fill
+# incomplete albums start off (constants.AUTOMATION_STEPS_OFF_BY_DEFAULT) -
+# Languages until the owner has reviewed its rules (2026-11-19), the albums
+# because they add songs (2026-12-02; its rule "album_tracks" is off besides).
+# A new step listed here runs on the real catalog within minutes unless it is
+# in AUTOMATION_STEPS_OFF_BY_DEFAULT: add it there until the owner agrees.
+# The Latin forms went in once the owner had looked at a sample (2026-11-25).
 # The showcase artists have no rule (the owner approves each), so the timer
 # marks nothing there and remembers no "no" - its list waits for the owner.
 CLEAN_UP_STEPS = ("clean_names", "split_artists", "duplicated_artists", "swapped_songs", "duplicated_songs",
                   "full_albums", "projects", "covers", "versions", "songless_artists", "showcase_artists",
                   "soundtracks", "latin_forms")
-LOOKUP_STEPS = ("spell_check", "albums", "years", "genres", "lyrics")
+LOOKUP_STEPS = ("spell_check", "albums", "incomplete_albums", "years", "genres", "lyrics", "languages")
+AUTOMATION_STEPS = CLEAN_UP_STEPS + LOOKUP_STEPS
 
 
 def run_unattended_steps(keys) -> list[tuple[str, str]]:
     """The steps of `keys` (CLEAN_UP_STEPS / LOOKUP_STEPS) that are on in
-    Settings -> "Run all: steps", in RUN_ALL_STEPS' order, nothing asked: each
+    Settings -> "Automation" -> "Steps", in RUN_ALL_STEPS' order, nothing asked: each
     checkbox list takes what its rule in Settings -> "Automation" allows, the
     steps' silent work runs as always. Returns what the lists took, (step,
     item) each. A failing step is rolled back and logged, its items dropped;
     the rest still run."""
-    turned_off = steps_turned_off()
+    run_all_off = steps_turned_off()
     with unattended() as taken:
         for key in RUN_ALL_STEP_LABELS:
-            if key not in keys or key in turned_off:
+            if key not in keys or not automation_step_on(key, run_all_off):
                 continue
             if app_is_waiting():
                 say("MusicDatabase is starting - the remaining steps wait for the next run.")
@@ -387,6 +399,8 @@ def _manage_database_actions() -> dict:
             lambda: resolve_new_requests(after_import=fill_missing_for_import),
         "Import a request package": lambda: import_request_package(after_import=fill_missing_for_import),
         "Fetch database data": fetch_database_data,
+        "Fetch albums": fetch_albums,
+        "Fill incomplete albums": fill_incomplete_albums,
         "Manual management": manual_management,
         "Resolve duplicates": resolve_duplicates,
         "Merge artists": merge_artists_menu,

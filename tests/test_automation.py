@@ -1,6 +1,8 @@
 """Settings -> "Automation" (utils/common/automation_settings.py): the intervals
 with their defaults and minimums, when a task is due (with the timer's slack),
-the rules turned off; and the decision log (utils/common/decision_log.py) every
+the rules turned off, the steps the timer runs (Languages and Fill incomplete
+albums off until switched on) and the terminal window it may run in
+(utils/common/automation_window.py); and the decision log (utils/common/decision_log.py) every
 checkbox list and yes/no question of utils/ui/prompts.py appends to, under the
 step it was asked in. Temp files only (conftest.py)."""
 import json
@@ -275,3 +277,75 @@ def test_unattended_steps_stop_before_the_next_step_when_the_app_waits(monkeypat
     monkeypatch.setattr(manage, "app_is_waiting", lambda: bool(ran))
     manage.run_unattended_steps({"covers", "versions"})
     assert ran == ["covers"]
+
+
+# ==================== the steps the timer runs, its window ====================
+
+def test_a_step_runs_as_in_run_all_until_switched_except_the_ones_off_by_default():
+    assert automation.step_on("albums") and not automation.step_on("albums", {"albums"})
+    assert not automation.step_on("incomplete_albums") and not automation.step_on("languages")
+    automation.save_steps_on(["incomplete_albums"], ["incomplete_albums", "albums"])
+    assert automation.step_on("incomplete_albums")
+    assert not automation.step_on("albums")  # switched here: Run all's switch no longer counts
+    assert automation.step_on("years")
+
+
+def test_every_step_the_timer_may_run_is_a_run_all_step_and_the_off_ones_are_offered(monkeypatch):
+    import menu.main_menu  # noqa: F401 - before the menu package (circular import)
+    from config.constants import AUTOMATION_STEPS_OFF_BY_DEFAULT, RUN_ALL_STEP_LABELS
+    manage = __import__("importlib").import_module("menu.main_menu.enter_database.manage_database")
+    assert set(manage.AUTOMATION_STEPS) <= set(RUN_ALL_STEP_LABELS) and len(set(manage.AUTOMATION_STEPS)) == len(
+        manage.AUTOMATION_STEPS)
+    assert AUTOMATION_STEPS_OFF_BY_DEFAULT <= set(manage.AUTOMATION_STEPS)
+
+
+def test_the_timer_runs_only_the_steps_switched_on_for_it(monkeypatch):
+    import menu.main_menu  # noqa: F401 - before the menu package (circular import)
+    manage = __import__("importlib").import_module("menu.main_menu.enter_database.manage_database")
+    ran = []
+    monkeypatch.setattr(manage, "RUN_ALL_STEPS", {key: (lambda key=key: ran.append(key))
+                                                  for key in ("albums", "incomplete_albums", "years")})
+    monkeypatch.setattr(manage, "steps_turned_off", lambda: set())
+    manage.run_unattended_steps({"albums", "incomplete_albums", "years"})
+    assert ran == ["albums", "years"]
+    ran.clear()
+    automation.save_steps_on(["incomplete_albums", "years"], ["albums", "incomplete_albums", "years"])
+    manage.run_unattended_steps({"albums", "incomplete_albums", "years"})
+    assert ran == ["incomplete_albums", "years"]
+
+
+def test_the_steps_menu_saves_what_is_ticked(monkeypatch):
+    from menu.main_menu.settings import automation as menu
+    monkeypatch.setattr(menu, "steps_turned_off", lambda: set())
+    monkeypatch.setattr(questionary, "checkbox", lambda question, choices: type("A", (), {"ask": lambda self: [
+        c.value for c in choices]})())
+    menu._set_steps()  # everything ticked
+    assert automation.step_on("incomplete_albums") and automation.step_on("languages")
+
+
+def test_no_window_without_a_desktop_session_or_a_terminal(monkeypatch):
+    from utils.common import automation_window as window
+    assert window.terminal_command(["x"], environ={"PATH": "/usr/bin"}) is None
+    monkeypatch.setattr(window.shutil, "which", lambda program, path=None: None)
+    assert window.terminal_command(["x"], environ={"WAYLAND_DISPLAY": "wayland-0"}) is None
+    monkeypatch.setattr(window.shutil, "which",
+                        lambda program, path=None: f"/usr/bin/{program}" if program == "xterm" else None)
+    assert window.terminal_command(["run"], environ={"DISPLAY": ":0"}) == [
+        "/usr/bin/xterm", "-T", window.TITLE, "-e", "run"]
+
+
+def test_a_window_that_didnt_start_the_run_leaves_it_to_run_hidden(monkeypatch):
+    from pathlib import Path
+    from utils.common import automation_window as window
+    monkeypatch.setattr(window, "terminal_command", lambda command: ["terminal", *command])
+    monkeypatch.setattr(window.subprocess, "run", lambda command, env, check: None)
+    assert window.run_in_window("script.py") is False
+
+    monkeypatch.setattr(window.subprocess, "run", lambda command, env, check: Path(env[window.IN_WINDOW_ENV]).touch())
+    assert window.run_in_window("script.py") is True
+
+
+def test_the_terminal_switch_is_off_until_turned_on():
+    assert not automation.visible_terminal()
+    automation.save_visible_terminal(True)
+    assert automation.visible_terminal()

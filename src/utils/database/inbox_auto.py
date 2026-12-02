@@ -88,6 +88,7 @@ from utils.database.inbox_requests import (
     reject_request_file,
     save_case_checks,
 )
+from utils.database.inbox_album_requests import collect_album_request_cases
 from utils.database.inbox_song_requests import (
     TitleIndex,
     artist_as_musicbrainz_spells,
@@ -454,7 +455,9 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
             })
     _add_requested_songs(session, [c for c in song_cases if c.pending], senders, may, result)
 
-    cases = dead_cases + found_cases + field_cases + song_cases
+    # Whole albums are always the owner's to fetch (inbox_album_requests.py)
+    album_cases = collect_album_request_cases(session, requests)
+    cases = dead_cases + found_cases + field_cases + song_cases + album_cases
     left_cases = [c for c in cases if c.pending]
     result.to_review = len(left_cases)
     save_case_checks(left_cases)

@@ -30,6 +30,10 @@ GOOD_SONG = "INSERT INTO song_requests VALUES ('Tytuł', 'Ktoś', NULL, 1999, 21
 DEAD = """CREATE TABLE dead_youtube_links (song_id INTEGER NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL,
     dead_video_id TEXT NOT NULL, detected_at TEXT NOT NULL, replacement_video_id TEXT, replacement_title TEXT,
     replacement_channel TEXT, replacement_found_at TEXT, PRIMARY KEY (song_id, dead_video_id));"""
+ALBUMS = """CREATE TABLE album_requests (artist TEXT NOT NULL, album TEXT NOT NULL, year INTEGER,
+    spotify_album_id TEXT, youtube_playlist_id TEXT, source TEXT NOT NULL, requested_at TEXT NOT NULL);"""
+GOOD_ALBUM = ("INSERT INTO album_requests VALUES ('Fleetwood Mac', 'Rumours', 1977, NULL, "
+              "'OLAK5uy_kXyZ0123456789abcdefghijklmnopq', 'song_list_file', 'now');")
 CORRECTIONS = """CREATE TABLE field_corrections (table_name TEXT NOT NULL, row_id INTEGER NOT NULL,
     column_name TEXT NOT NULL, old_value, new_value, song_id INTEGER NOT NULL, title TEXT NOT NULL,
     artist TEXT NOT NULL, corrected_at TEXT NOT NULL, PRIMARY KEY (table_name, row_id, column_name));"""
@@ -57,7 +61,10 @@ def server(wired, tmp_path):  # noqa: F811
         CREATE TABLE song_id_changes (id INTEGER PRIMARY KEY, old_song_id INTEGER, new_song_id INTEGER);
         CREATE TABLE rejected_song_requests (id INTEGER PRIMARY KEY, artist TEXT, title TEXT, youtube_video_id TEXT,
                                              spotify_track_id TEXT, rejected_at TEXT);
-        INSERT INTO rejected_song_requests (artist, title) VALUES ('Nie', 'Chciany');""")
+        INSERT INTO rejected_song_requests (artist, title) VALUES ('Nie', 'Chciany');
+        CREATE TABLE rejected_album_requests (id INTEGER PRIMARY KEY, artist TEXT NOT NULL, album TEXT NOT NULL,
+                                              spotify_album_id TEXT, rejected_at TEXT);
+        INSERT INTO rejected_album_requests (artist, album) VALUES ('Nie', 'Chciany album');""")
     conn.close()
     (tmp_path / "users").mkdir()
     accounts.create_account(tmp_path / "users", "ala", "secret-pass", lambda: 0)
@@ -125,6 +132,7 @@ def test_a_damaged_file_is_refused(server, tmp_path):
     REQUEST + "CREATE TABLE future_reports (x); INSERT INTO future_reports VALUES (1);",
     REQUEST + SONGS.replace("requested_at TEXT NOT NULL", "requested_at TEXT NOT NULL, mood TEXT") + GOOD_SONG.replace("'now')", "'now', NULL)"),
     REQUEST + SONGS + GOOD_SONG.replace("'youtube'", "'tidal'"),
+    REQUEST + ALBUMS + GOOD_ALBUM.replace("'song_list_file'", "'radio'"),
     REQUEST + CORRECTIONS + "INSERT INTO field_corrections VALUES ('songs', 1, 'mood_color', NULL, 'x', 1, 't', 'a', 'now');",
 ])
 def test_what_a_newer_app_sends_is_held_not_lost(server, tmp_path, script):
@@ -214,6 +222,16 @@ def test_songs_the_owner_rejected_arent_passed_on(server, tmp_path):
     rejected = GOOD_SONG.replace("Tytuł", "chciany").replace("Ktoś", "NIE")
     assert put(request_bytes(tmp_path, REQUEST + SONGS + rejected + GOOD_SONG)) == 201
     assert [row.title for row in inbox_requests.read_request_file(_stored(inbox)).song_requests] == ["Tytuł"]
+
+
+def test_album_requests_are_handed_on_but_not_the_rejected_ones(server, tmp_path):
+    put, inbox = server
+    rejected = GOOD_ALBUM.replace("Rumours", "chciany ALBUM").replace("Fleetwood Mac", "nie")
+    assert put(request_bytes(tmp_path, REQUEST + ALBUMS + rejected + GOOD_ALBUM)) == 201
+    report = inbox_requests.read_request_file(_stored(inbox))
+    assert report.error is None and report.unknown_tables == []
+    assert [(r.artist, r.album, r.year, r.source) for r in report.album_requests] == [
+        ("Fleetwood Mac", "Rumours", 1977, "song_list_file")]
 
 
 def test_a_file_with_only_rejected_songs_counts_as_sent(server, tmp_path):

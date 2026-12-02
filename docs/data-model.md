@@ -31,7 +31,8 @@ showcase_hidden (0028) 0/1
                                  kind           (migration 0014) NULL = song, 'full_album'
                                  album_id       FK -> Album.id (NULL = see below)
                                  track_number   NULL = unknown (filled by Fill missing data
-                                 disc_number    NULL = 1 / unknown   -> Albums, with the album)
+                                 disc_number    NULL = 1 / unknown   -> Albums, with the album,
+                                                and by Fetch albums / Fill incomplete albums)
 
 Album  (table albums, migration 0005)    AlbumCover  (table album_covers, migration 0008)
 -----                                    ----------
@@ -47,6 +48,8 @@ type          NULL | 'album' | 'ep' |    status      NOT NULL, 'found' | 'missin
 musicbrainz_release_group_id, itunes_collection_id, deezer_album_id, spotify_album_id
               (the release's ids there; Fill missing data -> Albums fills
               them and an empty type / year from the album's source, deezer none yet)
+total_tracks  (migration 0029) tracks in all, every disc counted; NULL = not
+              looked up (Fetch albums / Fill incomplete albums)
 
 AdditionalSongArtist  (table additional_song_artists, migration 0003)
 --------------------
@@ -76,6 +79,13 @@ youtube_video_id, spotify_track_id   as sent
 song_id       NOT NULL, a current songs.id (trigger on song_id_changes)
 settled_at    NOT NULL, default datetime('now')
 
+RejectedAlbumRequest  (table rejected_album_requests, migration 0029)
+--------------------
+id            PK
+artist, album NOT NULL, as Leina Radio's album request sent them
+spotify_album_id   as sent
+rejected_at   NOT NULL, default datetime('now')
+
 SoundtrackWork  (table soundtrack_works, migration 0025)
 --------------------
 id            PK
@@ -99,6 +109,19 @@ aliases       other spellings, comma-separated
   inbox settles a later request matching a row as that song without matching. A deleted song's
   rows go with it (trigger); deleting one "and rejecting the request(s)" moves them to
   `rejected_song_requests` first (`reject_settled_requests()`). Public on GitHub.
+
+- `albums.total_tracks` / `rejected_album_requests` (migration 0029) — an album's whole tracklist
+  (`utils/database/album_tracks.py`, the `get_album_tracks()` discovery kind "tracklists":
+  MusicBrainz's first plain official edition of the release group, a video disc left out, else
+  iTunes). Manage database → "Fetch albums" (typed, or a whole album Leina Radio asked for, the
+  `album_requests` of a request file, `inbox_album_requests.py`) and "Fill incomplete albums" (a
+  Run all step, not the timer's) set the total, put the artist's songs of an equal title key on the
+  album at their places (a song on another real album stays there; a version only by its marked
+  title) and add the tracks music.db lacks through `run_import_batch()`, all in one checkbox list
+  (rule `album_tracks`, off by default). A rejected album request is a row of
+  `rejected_album_requests`, read by Leina Radio so it doesn't ask again; handoff
+  [`handoffs/album-requests-for-musicdatabaseapp.md`](handoffs/album-requests-for-musicdatabaseapp.md).
+  Both public on GitHub.
 
 - `additional_youtube_videos` — a song's YouTube videos other than its own link, only for telling
   which song a video is (Leina Radio looks a played video up here after `songs.youtube_video_id`,

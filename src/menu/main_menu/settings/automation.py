@@ -1,5 +1,6 @@
 """Settings -> "Automation": how often the automation timer (auto_resolve_requests.py)
-runs each task, and which rules it settles Leina Radio's requests and the
+runs each task, which Run all steps it runs, whether each run is shown in a
+terminal window, and which rules it settles Leina Radio's requests and the
 clean-ups' proposals by on its own (utils/common/automation_settings.py). What
 no rule that is on settles waits for "Resolve new requests" or the clean-up
 step itself; the owner's answers go into the decision log."""
@@ -7,7 +8,8 @@ step itself; the owner's answers go into the decision log."""
 import questionary
 
 from config.constants import (AUTOMATION_INTERVALS, AUTOMATION_QUESTIONS, AUTOMATION_RULE_LABELS, FACT_NUMBER,
-                              FACT_OPERATORS, FACT_YES_NO, INBOX_AUTO_TICK)
+                              FACT_OPERATORS, FACT_YES_NO, INBOX_AUTO_TICK, RUN_ALL_STEP_LABELS)
+from utils.common.run_all_settings import steps_turned_off
 from utils.common import automation_settings as automation
 from utils.common.decision_log import LOG_PATH
 from utils.common.output import error, say
@@ -45,6 +47,57 @@ def _set_rules() -> None:
     automation.save_rules_on(picked)
     say(f"{len(picked)} of {len(AUTOMATION_RULE_LABELS)} rule(s) on. What no rule settles waits for you: "
         'Leina Radio\'s requests in "Resolve new requests", the rest in the clean-up steps themselves.')
+
+
+# ==================== the steps and the window ====================
+
+STEPS_LABEL = "Steps the automation runs"
+WINDOW_LABEL = "Show each run in a terminal window"
+
+def _automation_steps() -> tuple:
+    import menu.main_menu  # noqa: F401 - before the menu package below (circular import)
+    from menu.main_menu.enter_database.manage_database import AUTOMATION_STEPS, CLEAN_UP_STEPS
+    # In Run all's order, each saying when the timer runs it
+    return tuple(key for key in RUN_ALL_STEP_LABELS if key in AUTOMATION_STEPS), CLEAN_UP_STEPS
+
+
+def steps_on() -> list[str]:
+    run_all_off = steps_turned_off()
+    return [key for key in _automation_steps()[0] if automation.step_on(key, run_all_off)]
+
+
+def _set_steps() -> None:
+    offered, clean_ups = _automation_steps()
+    was_on = set(steps_on())
+
+    def label(key: str) -> str:
+        when = ("no internet; when the databases or settings changed" if key in clean_ups
+                else "a lookup; on the lookups' interval")
+        return f"{RUN_ALL_STEP_LABELS[key]} ({when})"
+    picked = tick_items("Steps the automation runs (space toggles, enter saves):", list(offered), label,
+                        checked=lambda key: key in was_on)
+    if picked is None:
+        say("Cancelled, nothing changed.")
+        return
+    if set(picked) == was_on:
+        say("Nothing changed.")
+        return
+    automation.save_steps_on(picked, offered)
+    for heading, changed in (("On", set(picked) - was_on), ("Off", was_on - set(picked))):
+        if changed:
+            say(f"{heading}: {', '.join(RUN_ALL_STEP_LABELS[key] for key in offered if key in changed)}.")
+    say("From the timer's next run. Each step's lists still take only what their rules allow.")
+
+
+def _switch_terminal() -> None:
+    on = not automation.visible_terminal()
+    automation.save_visible_terminal(on)
+    if on:
+        say("Each run that has something to do now opens a terminal window on the desktop and shows what it "
+            "does; with no desktop session (nobody logged in, over ssh) it runs hidden as before. Its output "
+            "is then in the window, not in journalctl.")
+    else:
+        say("The automation runs hidden again (journalctl --user -u musicdatabase-inbox).")
 
 
 # ==================== the owner's own rules ====================
@@ -181,10 +234,16 @@ def automation_menu() -> None:
         options = {_interval_label(key): key for key in AUTOMATION_INTERVALS}
         rules = f"Built-in rules ({rules_on} of {len(AUTOMATION_RULE_LABELS)} on)"
         mine = f"My rules ({len(automation.user_rules())})"
-        picked = choose("Automation:", [*options, rules, mine])
+        steps = f"{STEPS_LABEL} ({len(steps_on())} of {len(_automation_steps()[0])} on)"
+        window = f"{WINDOW_LABEL}: {'on' if automation.visible_terminal() else 'off'}"
+        picked = choose("Automation:", [*options, steps, window, rules, mine])
         if picked is None:
             return
-        if picked == rules:
+        if picked == steps:
+            _set_steps()
+        elif picked == window:
+            _switch_terminal()
+        elif picked == rules:
             _set_rules()
         elif picked == mine:
             _my_rules()

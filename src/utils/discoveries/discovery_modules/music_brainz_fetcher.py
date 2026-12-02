@@ -10,7 +10,7 @@ from utils.common.normalizer import name_key, normalize
 from utils.database.genres import canonical_genre, genre_key, is_known_genre
 from utils.database.latin_names import artist_synonyms, song_titles
 from utils.discoveries.discovery_result import (AlbumTrack, DiscoveryResult, GenreDiscoveryResult, LanguageDiscoveryResult,
-                                                YearDiscoveryResult)
+                                                TracklistDiscoveryResult, YearDiscoveryResult)
 import re
 from utils.common.text_utils import check_spelling
 from collections import Counter
@@ -871,3 +871,78 @@ _GENRES = GenreLookup()
 
 def get_genre(artist: str, title: str, songs=None) -> GenreDiscoveryResult | None:
     return _GENRES.lookup(songs[0]) if songs else None
+
+
+# ==================== an album's whole tracklist ====================
+
+# Media that aren't the album's audio: a deluxe edition's DVD holds videos
+_VIDEO_MEDIA_FORMATS = ("dvd", "blu-ray", "vhs")
+
+
+def _album_groups(artist: str, album: str) -> list[dict]:
+    """The artist's albums / EPs titled `album`, the likeliest first: an equal
+    title before a resembling one, an album before an EP, a studio album
+    before a live one or a compilation."""
+    query = f"releasegroup:{lucene_quote(album)} AND artist:{lucene_quote(artist)}"
+    groups = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group", {"query": query, "limit": 10}).get("release-groups", [])
+    wanted = normalize(album)
+    fitting = [group for group in groups
+               if group.get("primary-type") in ("Album", "EP") and group.get("id")
+               and (normalize(group.get("title", "")) == wanted or title_resembles(album, group.get("title", "")))]
+    return sorted(fitting, key=lambda group: (normalize(group.get("title", "")) != wanted,
+                                              group.get("primary-type") != "Album",
+                                              bool(group.get("secondary-types")),
+                                              -int(group.get("score") or 0)))
+
+
+def _first_edition(group_id: str, group_title: str) -> dict | None:
+    """The release group's earliest official edition, one titled as the group
+    first (not the "Deluxe Edition" with bonus tracks), else its earliest."""
+    releases = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release",
+                        {"release-group": group_id, "inc": "media", "limit": 100}).get("releases", [])
+    official = [release for release in releases if release.get("status") in ("Official", None)] or releases
+    if not official:
+        return None
+    plain = [release for release in official if normalize(release.get("title", "")) == normalize(group_title)]
+    return min(plain or official, key=lambda release: release.get("date") or "9999")
+
+
+def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> TracklistDiscoveryResult | None:
+    """The album's tracklist from its first official edition. `ids`: the
+    album's stored external ids - a stored release group is taken as it is,
+    no search. Raises when MusicBrainz can't be asked (asked again next time)."""
+    group_id = (ids or {}).get("musicbrainz_release_group_id")
+    if group_id:
+        group = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"inc": "artist-credits"})
+    else:
+        groups = _album_groups(artist, album)
+        if not groups:
+            flog(f"[{MODULE_NAME}] no album '{album}' by '{artist}'")
+            return None
+        group = groups[0]
+        group_id = group["id"]
+    edition = _first_edition(group_id, group.get("title", album))
+    if edition is None:
+        flog(f"[{MODULE_NAME}] the album '{album}' by '{artist}' has no release")
+        return None
+    full = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release/{edition['id']}", {"inc": "recordings artist-credits"})
+    media = [medium for medium in full.get("media", [])
+             if not any(word in (medium.get("format") or "").casefold() for word in _VIDEO_MEDIA_FORMATS)]
+    tracks = []
+    for medium in media:
+        disc = _as_int(medium.get("position")) if len(media) > 1 else None
+        for track in medium.get("tracks", []):
+            title = track.get("title") or track.get("recording", {}).get("title")
+            if title:
+                tracks.append(AlbumTrack(title=title,
+                                         track_number=_as_int(track.get("number")) or _as_int(track.get("position")),
+                                         disc_number=disc,
+                                         artist=_credit(track) or _credit(full) or None))
+    if not tracks:
+        return None
+    return TracklistDiscoveryResult(
+        tracks=tracks, matched_album=group.get("title") or full.get("title"),
+        matched_artist=_credit(group) or _credit(full) or None,
+        year=_extract_year(group.get("first-release-date") or full.get("date")),
+        album_type=_album_type({"release-group": group}),
+        album_ids={"musicbrainz_release_group_id": group_id})
