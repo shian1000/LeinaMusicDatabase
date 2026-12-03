@@ -572,6 +572,9 @@ DEFAULT_DISCOVERY_MODULE_TRACKLIST_ORDER = [
     "music_brainz_fetcher",
     "itunes_fetcher",
 ]
+# The tracklist module whose titles are spell check's own source: a song
+# added from its tracklist is marked spell checked
+SPELL_CHECKED_TRACKLIST_MODULE = "music_brainz_fetcher"
 
 # A fetched release year outside this range is treated as implausible (e.g. a
 # scraper accidentally reading a copyright notice or an unrelated date) and

@@ -227,6 +227,7 @@ def importing(session, monkeypatch):
     imported = []
 
     def fake_import(entries):
+        added = []
         for entry in entries:
             artist = session.query(Artist).filter_by(name=entry["artist_name"]).first() or Artist(
                 name=entry["artist_name"])
@@ -235,7 +236,9 @@ def importing(session, monkeypatch):
             session.flush()
             entry.song_id = song.id
             imported.append(entry)
+            added.append(song)
         session.commit()
+        return added
     import utils.discoveries.import_engine as ie
     monkeypatch.setattr(ie, "run_import_batch", fake_import)
     monkeypatch.setattr(review, "_modules", lambda: ["module"])
@@ -269,6 +272,56 @@ def test_fetch_album_adds_the_missing_tracks_and_numbers_every_song(session, imp
     assert album.total_tracks == 4 and album.year == 1977
     assert [entry["title"] for entry in importing] == ["Never Going Back Again", "Don't Stop"]
     assert any("add \"Don't Stop\"" in title for title in asked)
+
+
+def test_songs_added_from_musicbrainz_are_spell_checked_already(session, importing, monkeypatch):
+    from utils.database import done_checks
+    _fleetwood(session, Dreams="Rumours")
+    _tick_all(monkeypatch)
+
+    review.fetch_album("Fleetwood Mac", "Rumours")
+    session.commit()
+
+    added = {entry.song_id for entry in importing}
+    assert len(added) == 3 and done_checks.done_ids("spell_check") == added
+
+
+def test_songs_added_from_another_tracklist_are_spell_checked_later(session, importing, monkeypatch):
+    from utils.database import done_checks
+    match = _match()
+    match.source = "itunes_fetcher"
+    monkeypatch.setattr(dm, "discover_album_tracks", lambda artist, album, modules, ids=None: dm.TracklistSearch(match))
+    _tick_all(monkeypatch)
+
+    review.fetch_album("Fleetwood Mac", "Rumours")
+    session.commit()
+
+    assert len(importing) == 4 and done_checks.done_ids("spell_check") == set()
+
+
+def test_a_cover_is_its_tracklist_title_with_the_credit(session):
+    artist = Artist(name="Dawid Podsiadło")
+    t_love = Artist(name="T.Love")
+    song = Song(title="Bóg", artist=artist, covered_artist=t_love)
+    session.add_all([artist, t_love, song])
+    session.commit()
+
+    plan = at.plan_album(session, artist, "Lata dwudzieste",
+                         _match(titles=["Bóg (T.Love cover)", "Nie ma fal"], album="Lata dwudzieste",
+                                artist="Dawid Podsiadło"))
+
+    assert [(p.track.title, p.state) for p in plan.tracks] == [
+        ("Bóg (T.Love cover)", at.TO_ALBUM), ("Nie ma fal", at.TO_ADD)]
+    assert plan.tracks[0].song is song
+
+
+def test_a_tracklist_titles_cover_credit_goes_onto_the_entry():
+    plan = SimpleNamespace(artist_name="Dawid Podsiadło", album_title="Lata dwudzieste",
+                           match=SimpleNamespace(year=2023), album=None)
+
+    entry = at.new_song_entry(plan, AlbumTrack("Bóg (T.Love cover)", 3, None, "Dawid Podsiadło"))
+
+    assert (entry["title"], entry["covered_artist"], entry.is_cover) == ("Bóg", "T.Love", True)
 
 
 def test_an_album_of_an_unknown_artist_is_added_whole_and_gets_its_total(session, importing, monkeypatch):

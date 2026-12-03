@@ -9,7 +9,7 @@ The plan itself: utils/database/album_tracks.py."""
 
 import questionary
 
-from config.constants import DONE_CHECK_ALBUM
+from config.constants import DONE_CHECK_ALBUM, SPELL_CHECKED_TRACKLIST_MODULE
 from utils.common.output import ok, review_header, say, warn
 from utils.database.album_tracks import (
     ON_ALBUM,
@@ -121,8 +121,11 @@ def review_and_apply(plans: list, later=None) -> list:
     if entries:
         from utils.discoveries.import_engine import run_import_batch
         say(f"\nAdding {len(entries)} track(s)...")
-        run_import_batch([entry for _, _, entry in entries])
+        added = {song.id for song in run_import_batch([entry for _, _, entry in entries])}
         session, _ = require_global_database_sessions()
+        # Spelt as MusicBrainz has them: spell check would only ask it again
+        mark_done("spell_check", [entry.song_id for plan, _, entry in entries
+                                  if entry.song_id in added and plan.match.source == SPELL_CHECKED_TRACKLIST_MODULE])
         for plan, track, entry in entries:
             song = session.get(Song, entry.song_id) if entry.song_id is not None else None
             if song is not None:

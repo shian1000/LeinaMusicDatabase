@@ -594,7 +594,10 @@ non-trivial work in that area.
   recording's genres too, saved on the album's songs without one, `save_track_genres()`), checked by
   `discoveries_manager.discover_album_tracks()`; `plan_album()` puts each track against the
   artist's songs by `track_key()` (on the album / without a real album → put on it / on another
-  real album → left / missing → added through `run_import_batch()`). Manage database → "Fetch
+  real album → left / missing → added through `run_import_batch()`; a stored cover also by its
+  "Title (Artist cover)", and a track to add is cleaned as sanitize's `tracklist` source, so its
+  cover / feat. credit leaves the title; songs added from MusicBrainz's tracklist
+  (`SPELL_CHECKED_TRACKLIST_MODULE`) are marked done for spell check). Manage database → "Fetch
   albums" and "Fill incomplete albums" (`utils/ui/album_tracks_review.py`; a Run all step after
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
@@ -855,7 +858,7 @@ non-trivial work in that area.
   `docs/agent-notes/import-pipeline.md` (why import is slow, the shared engine).
 - `src/utils/common/sanitize/` — the one place for cleaning names before they're stored
   ([ADR-0005](docs/decisions/0005-one-name-cleanup.md)): each
-  cleanup a named step, every source (`mp3`, `youtube`, `request`, `stored`, ...) calling
+  cleanup a named step, every source (`mp3`, `youtube`, `request`, `tracklist`, `stored`, ...) calling
   `sanitize_raw()` / `sanitize_field()` / `sanitize_metadata()` / `sanitize_changes()` (all imported
   from the package). `text.py` is what a step does to a text - pure functions: the YouTube title
   cleanup (the `YOUTUBE_TITLE_JUNK_*` lists, `strip_junk_suffix()`, `strip_artist_from_title()`, ...),
@@ -874,7 +877,9 @@ non-trivial work in that area.
   turns each of its 15 switches (`SWITCHES`, a few `STEPS` each) on or off for every source at once
   (`set_switch_on()`; where a step runs follows from
   what it works on, `runs_for()`, owner's choice 2026-11-01: the same everywhere, so every step must be
-  safe for every name - measure on the catalog before adding or loosening one), saved in
+  safe for every name - measure on the catalog before adding or loosening one; a source outside
+  `FIELD_SOURCES` / `RAW_SOURCES` runs no step at all, as `manual` - album tracklists were passed
+  as it and kept "(T.Love cover)" in titles until 2026-12-03), saved in
   `sanitize_config.json` (`sanitize/settings.py`, only a switch turned off, read once
   per process); Clean names runs every step that is on (`name_cleanup.stored_step_passes()`, with the
   song's artist) and never empties a stored name. The order (owner, 2026-11-01, also the Settings

@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 
 from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, LANGUAGE_UNKNOWN, SINGLES_ALBUM
 from utils.common.artist_credits import split_synonyms
-from utils.common.sanitize import SOURCE_MANUAL, sanitize_metadata
+from utils.common.sanitize import SOURCE_TRACKLIST, sanitize_metadata
+from utils.common.cover_names import title_with_cover
 from utils.common.song_entry import SongEntry
 from utils.common.version_names import version_marker
 from utils.database.albums import album_key, is_singles
@@ -70,10 +71,13 @@ class AlbumPlan:
 
 
 def _song_keys(song: Song) -> set:
-    """A version's titles only with its marker ("Dreams (Live)"): never the studio track."""
+    """A version's titles only with its marker ("Dreams (Live)"): never the studio track.
+    A cover also by its credit, as tracklists often write it ("Bóg (T.Love cover)")."""
     from utils.discoveries.discoveries_manager import track_key
     marker = version_marker(song)
     titles = [f"{title} {marker}" if marker else title for title in song_titles(song)]
+    if song.covered_artist_id is not None or song.covered_title:
+        titles.append(title_with_cover(song))
     return {key for key in map(track_key, titles) if key}
 
 
@@ -184,8 +188,9 @@ def album_ids(album: Album | None) -> dict:
 def new_song_entry(plan: AlbumPlan, track) -> SongEntry:
     """An import_engine metadata entry (run_import_batch()) for a track music.db
     lacks: its own credit when it names more than the album's artist (the
-    import splits "A feat. B" off the title), the album and its year. A
-    tracklist's names are as clean as typed ones (SOURCE_MANUAL)."""
+    import splits "A feat. B" off the title), the album and its year. Its
+    title is cleaned like any other source's: "Bóg (T.Love cover)" is "Bóg", a
+    cover of T.Love, which the import then finds stored as such."""
     return sanitize_metadata(SongEntry({
         "artist_name": plan.artist_name,
         "title": track.title,
@@ -195,7 +200,7 @@ def new_song_entry(plan: AlbumPlan, track) -> SongEntry:
         "language": LANGUAGE_UNKNOWN,
         "origin": None,
         "_label": f"{plan.artist_name} - {track.title} ({plan.album_title}, track {track.track_number or '?'})",
-    }, source=SOURCE_MANUAL), SOURCE_MANUAL)
+    }, source=SOURCE_TRACKLIST), SOURCE_TRACKLIST)
 
 
 def place_added_song(song: Song, plan: AlbumPlan, track) -> None:

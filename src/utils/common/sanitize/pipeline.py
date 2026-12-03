@@ -48,9 +48,11 @@ SOURCE_MP3 = "mp3"              # an mp3's tags
 SOURCE_FILE_NAME = "file_name"  # a file name read as "Artist - Title"
 SOURCE_YOUTUBE = "youtube"      # a YouTube video's title and channel
 SOURCE_REQUEST = "request"      # a song request from Leina Radio
+SOURCE_TRACKLIST = "tracklist"  # an album's tracklist (MusicBrainz, iTunes: "Bóg (T.Love cover)")
 SOURCE_MANUAL = "manual"        # typed by hand (the editor, a field correction)
 SOURCE_STORED = "stored"        # already in music.db (Clean names)
-SOURCES = (SOURCE_MP3, SOURCE_FILE_NAME, SOURCE_YOUTUBE, SOURCE_REQUEST, SOURCE_MANUAL, SOURCE_STORED)
+SOURCES = (SOURCE_MP3, SOURCE_FILE_NAME, SOURCE_YOUTUBE, SOURCE_REQUEST, SOURCE_TRACKLIST, SOURCE_MANUAL,
+           SOURCE_STORED)
 
 STAGE_RAW = "raw"
 STAGE_FIELD = "field"
@@ -318,7 +320,7 @@ FIELD_ORDER = (
 # where a field is cleaned. Never a name typed by hand ("manual"). In the
 # database (Clean names) a review step only offers its change in a list
 RAW_SOURCES = frozenset({SOURCE_YOUTUBE, SOURCE_FILE_NAME})
-FIELD_SOURCES = frozenset({SOURCE_MP3, SOURCE_YOUTUBE, SOURCE_REQUEST, SOURCE_STORED})
+FIELD_SOURCES = frozenset({SOURCE_MP3, SOURCE_YOUTUBE, SOURCE_REQUEST, SOURCE_TRACKLIST, SOURCE_STORED})
 
 # Steps (or switches) a settings file of an older version named, and the
 # switch they belong to now
