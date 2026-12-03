@@ -1164,6 +1164,7 @@ class TracklistMatch:
     album_type: str | None = None
     album_ids: dict = field(default_factory=dict)
     source: str | None = None
+    genres: list[str] = field(default_factory=list)  # the album's
 
     @property
     def total_tracks(self) -> int:
@@ -1174,6 +1175,13 @@ class TracklistMatch:
 class TracklistSearch:
     match: TracklistMatch | None = None
     failed: list = field(default_factory=list)  # modules that couldn't be asked: no miss to remember
+
+
+def _genre_names(genres) -> list[str]:
+    """A module's genres as far as they are MusicBrainz's genre list's."""
+    from utils.database.genres import is_known_genre
+    return [g for g in genres or [] if isinstance(g, str) and g.strip() and is_known_genre(g)] \
+        if isinstance(genres, list) else []
 
 
 def _tracklist_match(result, artist: str, album: str, module_id: str, module_name: str) -> TracklistMatch | None:
@@ -1191,7 +1199,7 @@ def _tracklist_match(result, artist: str, album: str, module_id: str, module_nam
         flog(f"[{module_name}] tracklist by '{result.matched_artist}' isn't by '{artist}', discarding")
         return None
     tracks = [AlbumTrack(track.title.strip(), _positive_int(track.track_number), _positive_int(track.disc_number),
-                         track.artist if isinstance(track.artist, str) else None)
+                         track.artist if isinstance(track.artist, str) else None, _genre_names(track.genres))
               for track in result.tracks or []
               if isinstance(track, AlbumTrack) and isinstance(track.title, str) and track.title.strip()]
     if not tracks:
@@ -1205,7 +1213,7 @@ def _tracklist_match(result, artist: str, album: str, module_id: str, module_nam
                           result.album_type if result.album_type in DISCOVERY_ALBUM_TYPES else None,
                           {column: value for column, value in ids.items()
                            if column in ALBUM_EXTERNAL_ID_COLUMNS and _is_external_id(value)},
-                          module_id)
+                          module_id, _genre_names(getattr(result, "genres", None)))
 
 
 def discover_album_tracks(artist: str, album: str, modules, ids: dict | None = None) -> TracklistSearch:

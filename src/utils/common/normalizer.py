@@ -101,6 +101,10 @@ _ZERO_WIDTH_JOINER = "\u200d"
 # ™ ® ℠ © ℗
 _MARK_SYMBOLS = {ord(c): None for c in "\u2122\u00ae\u2120\u00a9\u2117"}
 
+# Both alphabets in one text: a word may hold a look-alike letter of the other
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
+_CYRILLIC_LETTER = re.compile(r"[\u0400-\u04ff]")
+
 
 def composed(s: Optional[str]) -> Optional[str]:
     """`s` in Unicode NFC: "a" + a combining accent (U+0301) becomes the one
@@ -167,6 +171,12 @@ def _normalize(
     # Trademark/copyright marks are never part of a name ("Cope™"), and NFKD
     # would otherwise expand "™" into the letters "TM" ("copetm")
     s = s.translate(_MARK_SYMBOLS)
+
+    # A word written with a look-alike letter of the other alphabet is that
+    # word: "Усе Песнi Спетыя" (Latin i) is "Усе Песні Спетыя" (2026-12-03)
+    if _LATIN_LETTER.search(s) and _CYRILLIC_LETTER.search(s):
+        from utils.common.script_utils import fix_mixed_script_words  # imports this module
+        s = fix_mixed_script_words(s)
 
     # Normalize unicode to decompose accents
     s = unicodedata.normalize("NFKD", s)

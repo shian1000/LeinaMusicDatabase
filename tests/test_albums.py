@@ -539,7 +539,7 @@ def test_review_merging_one_artist_spelt_twice_settles_every_title_it_shared(ses
     session.commit()
 
     # Shown "Debut" first (alphabetical): merge, keep "björk"; "Post" is then settled too
-    _review_with(monkeypatch, session, [review._MERGE, 'Keep "björk"'])
+    _review_with(monkeypatch, session, [review._MERGE, f'Keep "björk" (#{bjork.id})'])
 
     assert review.review_multi_artist_albums() == 0
     assert al.find_unresolved_album_groups(session) == []
@@ -547,7 +547,8 @@ def test_review_merging_one_artist_spelt_twice_settles_every_title_it_shared(ses
     for pair in (post, debut):
         assert pair[0].album_id == pair[1].album_id is not None
         assert {s.artist.name for s in pair} == {"björk"}
-    assert "Вjörk" in session.get(Artist, bjork.id).synonyms
+    # A look-alike letter's spelling is the same name (normalize()), not kept as a synonym
+    assert session.get(Artist, bjork.id).synonyms is None
 
 
 def test_review_fixes_a_swapped_song_then_settles_what_is_left(session, monkeypatch):
@@ -576,7 +577,7 @@ def test_review_merges_three_spellings_of_one_artist(session, monkeypatch):
     session.commit()
 
     # Pairs (a, b), (a, c), (b, c): keep a twice; the third pair is skipped, b is already gone
-    _review_with(monkeypatch, session, [review._MERGE, 'Keep "Molchat Doma"', 'Keep "Molchat Doma"'])
+    _review_with(monkeypatch, session, [review._MERGE, f'Keep "Molchat Doma" (#{a.id})', f'Keep "Molchat Doma" (#{a.id})'])
 
     review.review_multi_artist_albums()
     assert session.query(Artist).count() == 1

@@ -1077,6 +1077,8 @@ GENRE_MODULE_MAX_FAILURES = 3
 # songs and GENRE_ARTIST_TICK_SHARE of them have its main one
 GENRE_ARTIST_MIN_SHARE = 0.5
 GENRE_ARTIST_MIN_SONGS = 3
+# ...and offered at all only from this many: one other song is no artist's genre
+GENRE_ARTIST_MIN_OFFER_SONGS = 2
 GENRE_ARTIST_TICK_SHARE = 0.8
 # genre_lookup_misses.json's key for the songs whose artist's genres the owner
 # turned down (not offered again)

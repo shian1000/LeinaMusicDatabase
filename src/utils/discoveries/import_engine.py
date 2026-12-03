@@ -12,7 +12,7 @@ from utils.common import trace
 from utils.database.database_getter import ArtistPool, get_artists_from_db_session, get_songs_from_db_session
 from utils.database.datatables import artist_categories
 from utils.database.database_management import add_db_entry
-from utils.common.text_utils import normalize, check_spelling, spelling_lookup_failed, similarity, are_artists_entries_similar, scaled_similarity_threshold, remove_brackets, strip_track_number_prefix, similarity_at_least, strip_trailing_feat, is_blacklisted_album
+from utils.common.text_utils import normalize, check_spelling, spelling_lookup_failed, similarity, are_artists_entries_similar, scaled_similarity_threshold, remove_brackets, strip_track_number_prefix, similarity_at_least, strip_trailing_feat, is_blacklisted_album, title_spelling_variant
 from utils.common.sanitize.text import strip_trailing_junk_suffix
 from utils.common.sanitize.pipeline import SOURCE_REQUEST
 from utils.common.version_names import title_with_version
@@ -201,18 +201,13 @@ def find_similar_song(metadata: dict, artist_obj: Artist) -> Song | None:
     existing_artists_songs = songs_for_entry(get_songs_from_db_session(artist_categories[2], artist_obj.id),
                                              new_title, metadata.duration_s, metadata.project, metadata.is_cover)
 
-    # Try to find similar songs using local similarity comparison (no API call).
-    # Bracketed annotations like "(prod. X)" or "(feat. Y)" are stripped first
-    # so two different songs that share a producer/feature credit don't score
-    # as similar just because of that shared suffix (e.g. "Adieu (prod. Rumak)"
-    # vs "Nostalgia (prod. Rumak)").
-    new_title_core = remove_brackets(new_title)
+    # Try to find a song spelt differently locally (no API call). Bracketed
+    # annotations like "(prod. X)" or "(feat. Y)" don't count, so two songs
+    # sharing a producer/feature credit aren't alike ("Adieu (prod. Rumak)" vs
+    # "Nostalgia (prod. Rumak)"), nor two titles merely sharing letters
     for ex_son in existing_artists_songs:
-        sim_percent = similarity(new_title_core, remove_brackets(ex_son.title))
-
-        if sim_percent > SPELLING_CHECK_THRESHOLD:
-            mlog(f"[Song] \"{new_title}\" resembles {ex_son.title!r} (id {ex_son.id}, {sim_percent:.2f}) locally",
-                 trace.DETAIL)
+        if title_spelling_variant(new_title, ex_son.title):
+            mlog(f"[Song] \"{new_title}\" may be {ex_son.title!r} (id {ex_son.id}) spelt otherwise", trace.DETAIL)
             return ex_son
 
     mlog(f"[Song] \"{new_artist_name}\" - \"{new_title}\": nothing similar among the artist's "

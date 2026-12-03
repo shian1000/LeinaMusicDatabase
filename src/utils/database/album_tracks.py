@@ -130,6 +130,24 @@ def plan_album(session, artist, album_title: str, match, album: Album | None = N
     return plan
 
 
+def save_track_genres(session, plan: AlbumPlan, pairs) -> int:
+    """MusicBrainz's genres from the tracklist on the songs of `pairs`
+    [(AlbumTrack, Song)] with none: the track's recording's, else the album's
+    - what Fill missing data -> Genres would look up for them, at no request
+    more. How many songs got one; the caller commits."""
+    from utils.database.genres import known_genre_spellings, set_song_genre
+    known = None
+    saved = 0
+    for track, song in pairs:
+        genres = getattr(track, "genres", None) or getattr(plan.match, "genres", None)
+        if song is None or song.genre or not genres:
+            continue
+        known = known if known is not None else known_genre_spellings(session)
+        set_song_genre(session, song, ", ".join(genres), known)
+        saved += 1
+    return saved
+
+
 def put_on_album(song: Song, album_title: str, track) -> None:
     """The song on the album at the track's place (the album row follows the
     text, albums.py's listener)."""

@@ -107,9 +107,10 @@ def _merge_same_artists(session, pairs, declined: set) -> bool:
     for a_id, b_id, a, b in [(a.id, b.id, a, b) for a, b in pairs]:
         if a_id in gone or b_id in gone:
             continue
-        show(f"[yellow]{escape(a.name)}[/yellow] ({len(a.songs)} song(s)) and "
-              f"[yellow]{escape(b.name)}[/yellow] ({len(b.songs)} song(s)) look like one artist.")
-        keep_a, keep_b, different = f"Keep \"{a.name}\"", f"Keep \"{b.name}\"", "Different artists"
+        show(f"[yellow]{escape(a.name)}[/yellow] (#{a_id}, {len(a.songs)} song(s)) and "
+              f"[yellow]{escape(b.name)}[/yellow] (#{b_id}, {len(b.songs)} song(s)) look like one artist.")
+        # The ids tell apart two rows spelt the very same way
+        keep_a, keep_b, different = f"Keep \"{a.name}\" (#{a_id})", f"Keep \"{b.name}\" (#{b_id})", "Different artists"
         choice = choose("Merge them? The other name is kept as a synonym.", [keep_a, keep_b], back=different,
                         about=f"#{a_id} {a.name} / #{b_id} {b.name}")
         if choice is None:
@@ -194,7 +195,8 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
         swaps = [(song, artist) for song, artist in find_swapped_songs(group.songs)
                  if song.id not in declined_swaps]
         for a, b in pairs:
-            show(f"  [cyan]Same artist?[/cyan] {escape(a.name)} / {escape(b.name)}")
+            show(f"  [cyan]Same artist?[/cyan] {escape(a.name)} (#{a.id}, {len(a.songs)} song(s)) / "
+                 f"{escape(b.name)} (#{b.id}, {len(b.songs)} song(s))")
         for song, artist in swaps:
             show(f"  [cyan]Swapped?[/cyan] {escape(song.artist.name)} - {escape(song.title)}")
         choice = choose(

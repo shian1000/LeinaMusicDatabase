@@ -907,13 +907,19 @@ def _first_edition(group_id: str, group_title: str) -> dict | None:
     return min(plain or official, key=lambda release: release.get("date") or "9999")
 
 
+def _picked_genres(entity: dict) -> list[str]:
+    """An entity's genres in a lookup with inc=genres, as GenreLookup.pick() ranks them."""
+    return GenreLookup.pick(Counter({g["name"]: max(int(g.get("count") or 0), 1)
+                                     for g in entity.get("genres") or [] if g.get("name")}))
+
+
 def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> TracklistDiscoveryResult | None:
     """The album's tracklist from its first official edition. `ids`: the
     album's stored external ids - a stored release group is taken as it is,
     no search. Raises when MusicBrainz can't be asked (asked again next time)."""
     group_id = (ids or {}).get("musicbrainz_release_group_id")
     if group_id:
-        group = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"inc": "artist-credits"})
+        group = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"inc": "artist-credits genres"})
     else:
         groups = _album_groups(artist, album)
         if not groups:
@@ -925,7 +931,8 @@ def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> Trackl
     if edition is None:
         flog(f"[{MODULE_NAME}] the album '{album}' by '{artist}' has no release")
         return None
-    full = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release/{edition['id']}", {"inc": "recordings artist-credits"})
+    # Each recording's genres come in the same answer: what Genres would look up for them
+    full = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release/{edition['id']}", {"inc": "recordings artist-credits genres"})
     media = [medium for medium in full.get("media", [])
              if not any(word in (medium.get("format") or "").casefold() for word in _VIDEO_MEDIA_FORMATS)]
     tracks = []
@@ -937,7 +944,8 @@ def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> Trackl
                 tracks.append(AlbumTrack(title=title,
                                          track_number=_as_int(track.get("number")) or _as_int(track.get("position")),
                                          disc_number=disc,
-                                         artist=_credit(track) or _credit(full) or None))
+                                         artist=_credit(track) or _credit(full) or None,
+                                         genres=_picked_genres(track.get("recording", {}))))
     if not tracks:
         return None
     return TracklistDiscoveryResult(
@@ -945,4 +953,5 @@ def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> Trackl
         matched_artist=_credit(group) or _credit(full) or None,
         year=_extract_year(group.get("first-release-date") or full.get("date")),
         album_type=_album_type({"release-group": group}),
-        album_ids={"musicbrainz_release_group_id": group_id})
+        album_ids={"musicbrainz_release_group_id": group_id},
+        genres=_picked_genres(group) or _picked_genres(full))

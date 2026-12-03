@@ -22,7 +22,8 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-from config.constants import GENRE_ARTIST_MIN_SHARE, GENRE_MAX_PER_SONG, GENRE_SYNONYMS, GENRE_VOCABULARY_FILE
+from config.constants import (COMPILATION_ARTIST_NAMES, GENRE_ARTIST_MIN_OFFER_SONGS, GENRE_ARTIST_MIN_SHARE,
+                              GENRE_MAX_PER_SONG, PLACEHOLDER_TAG_ARTISTS, GENRE_SYNONYMS, GENRE_VOCABULARY_FILE)
 from utils.common.normalizer import normalize
 from utils.database.datatables import Artist, Song
 
@@ -134,14 +135,21 @@ def songs_missing_genre(session) -> list[Song]:
 
 def artist_genres(session) -> dict[int, Counter]:
     """{artist id: Counter(genre: songs, "": songs with a genre)} of the songs
-    with a genre, by their main artist."""
+    with a genre, by their main artist. Not a stand-in for nobody ("Unknown
+    Artist", "Various Artists"): its songs share nothing but not being known."""
     counts: dict[int, Counter] = {}
-    rows = session.query(Song.artist_id, Song.genre).filter(Song.genre.isnot(None), Song.genre != "")
-    for artist_id, value in rows:
+    rows = session.query(Song.artist_id, Song.genre, Artist.name).join(Artist, Song.artist_id == Artist.id) \
+        .filter(Song.genre.isnot(None), Song.genre != "")
+    for artist_id, value, name in rows:
+        if normalize(name) in _NOBODY:
+            continue
         artist = counts.setdefault(artist_id, Counter())
         artist[""] += 1
         artist.update(set(split_genres(value)))
     return counts
+
+
+_NOBODY = {normalize(name) for name in (*PLACEHOLDER_TAG_ARTISTS, *COMPILATION_ARTIST_NAMES)}
 
 
 def artist_genre_proposal(counts: Counter | None) -> tuple[str, float, int] | None:
@@ -149,7 +157,7 @@ def artist_genre_proposal(counts: Counter | None) -> tuple[str, float, int] | No
     a genre have, the main one first; the share of the main one; how many
     songs with a genre the artist has), or None."""
     songs = (counts or {}).get("", 0)
-    if not songs:
+    if songs < GENRE_ARTIST_MIN_OFFER_SONGS:
         return None
     ranked = [(genre, count) for genre, count in counts.most_common() if genre and count / songs >= GENRE_ARTIST_MIN_SHARE]
     if not ranked:

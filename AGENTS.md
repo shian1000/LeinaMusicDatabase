@@ -490,7 +490,8 @@ non-trivial work in that area.
   the artist level ticked; only names on MusicBrainz's genre list kept; misses per module in
   `data/genre_lookup_misses.json`, so a new module asks every song once, an unticked answer counts
   as that module's miss; a song every module missed is then offered the genres half its artist's
-  other songs share, `genres.artist_genre_proposal()`, own rule `genres_artist_songs`, off), the editor, Song actions →
+  other songs share, `genres.artist_genre_proposal()` - from 2 such songs, never of a stand-in
+  artist like "Unknown Artist" (`PLACEHOLDER_TAG_ARTISTS`, `COMPILATION_ARTIST_NAMES`) -, own rule `genres_artist_songs`, off), the editor, Song actions →
   "Set genre", or a reviewed correction. Details: `docs/data-model.md`.
   `song_duplicates.py` — duplicate songs of one artist (titles differing only in spelling, a
   "feat." credit or a junk bracket like "(Visualiser)"; remix / cover / live brackets are songs of
@@ -560,7 +561,8 @@ non-trivial work in that area.
   artist editor's "synonyms" entry and Artist actions → "Add synonym" / "Remove synonym" use it.
   `album_tracks.py` — an album's whole tracklist (migration 0029, `albums.total_tracks`, public):
   the `get_album_tracks()` discovery kind `TRACKLISTS` (MusicBrainz's first plain official
-  edition of the release group, video discs left out; iTunes), checked by
+  edition of the release group, video discs left out; iTunes; MusicBrainz's answer carries each
+  recording's genres too, saved on the album's songs without one, `save_track_genres()`), checked by
   `discoveries_manager.discover_album_tracks()`; `plan_album()` puts each track against the
   artist's songs by `track_key()` (on the album / without a real album → put on it / on another
   real album → left / missing → added through `run_import_batch()`). Manage database → "Fetch
@@ -891,7 +893,8 @@ non-trivial work in that area.
   `compose_decomposed_letters()` for every column) and a review step's proposals
   (`review_step_proposals()` / `apply_proposals()`). The menu only prints and asks.
 - `src/utils/common/normalizer.py` — the one canonical string `normalize()` / `compare()`. Never
-  write a second one. `fold_diacritics()` is the one accent fold that keeps every other character
+  write a second one. A word mixing Latin and Cyrillic look-alike letters is normalized as written
+  in one alphabet ("Песнi" with a Latin i = "Песні", `script_utils.fix_mixed_script_words()`). `fold_diacritics()` is the one accent fold that keeps every other character
   (one for one, so positions map back; YouTube scoring and sanitize's artist stripping share it). `composed()` is the NFC form every stored name is kept in: the models'
   `@validates` (`datatables.COMPOSED_FIELDS`) compose each ORM write, Clean names the older rows
   (decomposed letters from YouTube titles / macOS file names defeat MusicBrainz's search;
@@ -905,6 +908,8 @@ non-trivial work in that area.
 - `src/utils/common/text_utils.py` — similarity helpers and `check_spelling()`. Signature and
   short-string-threshold pitfalls: `docs/agent-notes/normalization-and-matching.md`. The
   `check_spelling()` cost path and return shape: `docs/agent-notes/import-pipeline.md`.
+  `title_spelling_variant()` is the import's "found similar song" test (`find_similar_song()`): the
+  same words each a typo apart, never similarity alone ("The Seed" / "The Essence" was 0.74).
   `copy_to_clipboard()` falls back to an OSC 52 terminal escape sequence when `pyperclip` finds no
   clipboard mechanism — the normal case when the app is launched via the root `MusicDatabase-
   Remote.sh` script, which runs the whole program on a remote host over `ssh -t` (no local
@@ -1113,7 +1118,9 @@ non-trivial work in that area.
   `debug.py`; messages for the user → `output.py`. Don't add a parallel local version of any of these.
 - Constants and config load from `constants.py` / `settings.py`; don't scatter literals.
 - SQL goes through SQLAlchemy and stays parameterized — never build a query by string-concatenating
-  user input.
+  user input. SQLite's `lower()` is Python's on every connection (`datatables._unicode_lower`, an
+  `Engine` connect listener): the built-in one changes only A-Z, so `func.lower(Artist.name) ==
+  name.lower()` missed "Ørganek" and the import made a second one (2026-12-03). No index may use `lower()`.
 - Sessions and commits: a function in `src/utils/` works in the session it's given (a `session=`
   parameter, defaulting to the global one) and never commits — it may `flush()` for an id. The
   entry point commits: a menu action calls `submit_global_database_session()` once the operation is

@@ -235,7 +235,7 @@ def _review_artist_song_genres(session, songs: list, known: dict, misses: dict) 
 
 
 def _type_missing(session, songs: list, known: dict) -> int:
-    if not ask_yes_no(f"No genre module had anything for {len(songs)} song(s). Type their genres one by one?"):
+    if not ask_yes_no(f"No source found a genre for {len(songs)} song(s). Type them in by hand, one by one?"):
         return 0
     show("Comma-separated, the main one first. Leave it empty to skip that song, Ctrl+C to stop.")
 

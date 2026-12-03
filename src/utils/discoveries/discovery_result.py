@@ -8,11 +8,13 @@ from config.constants import GENRE_LEVEL_SONG
 class AlbumTrack:
     """One track of a release's tracklist. track_number / disc_number None =
     unknown (disc None also means a one-disc release, as in songs.disc_number);
-    artist is the track's credit, None when the module can't tell."""
+    artist is the track's credit, None when the module can't tell; genres
+    the recording's (MusicBrainz's, the main one first), none when not known."""
     title: str
     track_number: Optional[int] = None
     disc_number: Optional[int] = None
     artist: Optional[str] = None
+    genres: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -66,13 +68,15 @@ class TracklistDiscoveryResult:
     release). matched_album / matched_artist are the release's own title and
     credit - never an echo of the query - so the manager can check them
     (discoveries_manager.discover_album_tracks()). year, album_type and
-    album_ids as DiscoveryResult's."""
+    album_ids as DiscoveryResult's; genres the album's (for a track with none
+    of its own)."""
     tracks: list[AlbumTrack]
     matched_album: Optional[str] = None
     matched_artist: Optional[str] = None
     year: Optional[int] = None
     album_type: Optional[str] = None
     album_ids: dict = field(default_factory=dict)
+    genres: list[str] = field(default_factory=list)
 
 
 @dataclass

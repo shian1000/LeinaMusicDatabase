@@ -1,4 +1,7 @@
+import sqlite3
+
 from sqlalchemy import Column, Integer, String, ForeignKey, CheckConstraint, Index, UniqueConstraint, text, DDL, event, func, and_
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, foreign, relationship, validates
 from utils.common.language_names import clean_language
 from utils.common.origin_names import clean_origin
@@ -17,6 +20,17 @@ COMPOSED_FIELDS = {
     "projects": ("name", "aliases", "channels"),
     "soundtrack_works": ("name", "aliases"),
 }
+
+
+# SQLite's own lower() changes only A-Z, so `func.lower(Artist.name) ==
+# name.lower()` never found "Ørganek" ("ørganek" in Python) and the import
+# added a second one (2026-12-03); "Łona", "Кино" the same. Python's lower()
+# instead, on every SQLite connection (no index uses lower()).
+@event.listens_for(Engine, "connect")
+def _unicode_lower(dbapi_connection, _record):
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        dbapi_connection.create_function("lower", 1, lambda s: None if s is None else str(s).lower(),
+                                         deterministic=True)
 
 
 

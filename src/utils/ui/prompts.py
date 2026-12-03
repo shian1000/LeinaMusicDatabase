@@ -255,7 +255,7 @@ def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
     answer = questionary.confirm(message, default=True).ask()
     if answer is not None:
         decision_log.record("yes_no", question=message, answer=answer, **({"rule": rule} if rule else {}),
-                            **({"facts": facts} if facts else {}))
+                            **({"about": about} if about else {}), **({"facts": facts} if facts else {}))
     return answer
 
 

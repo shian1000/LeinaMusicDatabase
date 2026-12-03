@@ -23,6 +23,7 @@ from utils.database.album_tracks import (
     place_added_song,
     plan_album,
     put_on_album,
+    save_track_genres,
     song_count,
     update_album_row,
 )
@@ -55,7 +56,7 @@ def _change_label(change) -> str:
     if item.state == TO_ALBUM:
         return head + f"put #{item.song.id} \"{item.song.title}\" on the album (now: {item.song.album or 'no album'})"
     old = f"{item.song.disc_number}-{item.song.track_number}" if item.song.disc_number else item.song.track_number
-    return head + f"#{item.song.id} \"{item.song.title}\" is track {old or 'unknown'} now"
+    return head + f"#{item.song.id} \"{item.song.title}\" already on the album, set its track number (now {old or 'none'})"
 
 
 def _facts(change) -> dict:
@@ -72,6 +73,13 @@ def _show_plan(plan) -> None:
         say(f"    {_place(item.track):>5}. {item.track.title}{song} [{item.state}]")
     if plan.other_artists:
         say(f"    Left out, by other artists: {', '.join(t.title for t in plan.other_artists)}")
+
+
+def _save_album_genres(session, plan) -> None:
+    """The genres the tracklist gives the songs on the album already
+    (committed with the album's total)."""
+    if saved := save_track_genres(session, plan, [(item.track, item.song) for item in plan.of_state(ON_ALBUM)]):
+        say(f"    genre saved for {saved} song(s) from the tracklist ({plan.match.source})")
 
 
 def review_and_apply(plans: list) -> list:
@@ -94,6 +102,10 @@ def review_and_apply(plans: list) -> list:
             entries.append((plan, item.track, new_song_entry(plan, item.track)))
         else:
             put_on_album(item.song, plan.album_title, item.track)
+    session, _ = require_global_database_sessions()
+    for plan in dict.fromkeys(plan for plan, _ in picked):
+        save_track_genres(session, plan, [(item.track, item.song) for p, item in picked
+                                          if p is plan and item.state == TO_ALBUM])
     submit_global_database_session()
     if entries:
         from utils.discoveries.import_engine import run_import_batch
@@ -104,6 +116,7 @@ def review_and_apply(plans: list) -> list:
             song = session.get(Song, entry.song_id) if entry.song_id is not None else None
             if song is not None:
                 place_added_song(song, plan, track)
+                save_track_genres(session, plan, [(track, song)])
         submit_global_database_session()
         left_out = [entry.label for _, _, entry in entries if entry.song_id is None]
         if left_out:
@@ -141,6 +154,8 @@ def fetch_album(artist_name: str, album_title: str, ids: dict | None = None) -> 
     update_album_row(album, search.match)
     submit_global_database_session()
     plan = plan_album(session, artist, album_title, search.match, album)
+    _save_album_genres(session, plan)
+    submit_global_database_session()
     if artist is None:
         plan.artist_name = artist_name
     _show_plan(plan)
@@ -196,6 +211,7 @@ def fill_incomplete_albums() -> None:
         looked.append(album.id)
         update_album_row(album, search.match)
         plan = plan_album(session, album.artist, album.title, search.match, album)
+        _save_album_genres(session, plan)
         if plan.changes:
             plans.append(plan)
     # Unattended, nothing is added (the rule is off by default): those albums wait

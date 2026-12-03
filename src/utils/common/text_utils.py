@@ -496,6 +496,37 @@ def strip_trailing_feat(title: str) -> str:
     return _TRAILING_FEAT_RE.sub("", title or "")
 
 
+def title_spelling_variant(a: str, b: str) -> bool:
+    """Could title `a` be `b` spelt differently - for asking whether a new
+    song is one already there? Without brackets and a leading "The", the same
+    words, each at most a typo apart (one letter from 4 letters on with the same
+    first letter - "Du hasst" / "Du hast" -, two from 8),
+    or the same letters spaced otherwise. Similarity alone asked about "The
+    Seed" / "The Essence" (0.74), "If I Don't Have You" / "If I Leave You"
+    (0.73) and every "Słoń 1" / "Słoń 2" (2026-12-03: 132 such pairs of one
+    artist in the catalog, 78 by this rule, all near-identical)."""
+    from rapidfuzz.distance import OSA
+
+    def core(title):
+        key = normalize(remove_brackets(title or ""))
+        return key.removeprefix("the ") if key != "the" else key
+
+    a, b = core(a), core(b)
+    if not a or not b:
+        return False
+    if a.replace(" ", "") == b.replace(" ", ""):
+        return True
+    words_a, words_b = a.split(), b.split()
+    if len(words_a) != len(words_b) or similarity(a, b) <= SPELLING_CHECK_THRESHOLD:
+        return False
+    def typo(x, y):
+        # Another first letter is another word: "Cicho" / "Ticho", "Fold" / "Gold"
+        shorter = min(len(x), len(y))
+        return OSA.distance(x, y) <= (2 if shorter >= 8 else 1 if shorter >= 4 and x[0] == y[0] else 0)
+
+    return all(x == y or typo(x, y) for x, y in zip(words_a, words_b))
+
+
 def similarity_at_least(a: str, b: str, floor: float) -> float:
     """similarity(a, b) when it can reach `floor`, else 0.0 - without
     logging, and SequenceMatcher's cheap upper bounds first, for comparing
