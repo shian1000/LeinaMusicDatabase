@@ -224,24 +224,41 @@ def _taken_by(rule: str | None, facts: dict | None, built_in: bool) -> str | Non
     return user_rule_taking(rule, facts) if facts else None
 
 
-def _report(label: str, by: str) -> tuple:
-    return decision_log.current_step(), f"{label}  [rule: {by}]" if by else label
+class Taken(tuple):
+    """(step label, text) of what an unattended question took, as listed in
+    auto_report.json; for the automation log (utils/database/automation_log.py)
+    also the built-in `rule` asked by, the owner's rule's name that took it
+    (`owner`, None = the built-in rule), its `facts`, and `item` - the list's
+    item or the yes/no question's `subject` -, which automation_log.settle()
+    turns into `subject` (its songs / album / artist) once the step is done."""
+
+    def __new__(cls, step, text, rule=None, owner=None, facts=None, item=None):
+        taken = super().__new__(cls, (step, text))
+        taken.rule, taken.owner, taken.facts, taken.item, taken.subject = rule, owner, facts, item, None
+        return taken
+
+
+def _report(label: str, by: str, rule: str | None, facts: dict | None, item) -> Taken:
+    return Taken(decision_log.current_step(), f"{label}  [rule: {by}]" if by else label, rule, by or None,
+                 facts, item)
 
 
 def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
-               facts: dict | None = None, later=None) -> bool | None:
+               facts: dict | None = None, later=None, subject=None) -> bool | None:
     """Ask a yes/no question; Enter alone answers yes. None when cancelled
     (Ctrl+C), which callers treat like no. Unattended: yes when the built-in
     `rule` is on or one of the owner's rules holds for `facts`, reported as
     `about` (what it changes; else the question). `later`: the Questions
-    (done_checks) kept for the owner unless the answer is yes."""
-    answer = _yes_no(message, rule, about, facts)
+    (done_checks) kept for the owner unless the answer is yes. `subject`:
+    what it is about (a Song, Album, Artist or an object holding them), for
+    the automation log."""
+    answer = _yes_no(message, rule, about, facts, subject)
     if answer is not True:
         leave_for_later(later)
     return answer
 
 
-def _yes_no(message, rule, about, facts) -> bool | None:
+def _yes_no(message, rule, about, facts, subject) -> bool | None:
     taken = _unattended.get()
     if taken is not None:
         script, kind, given = _given("yes_no", message, rule, about)
@@ -254,7 +271,7 @@ def _yes_no(message, rule, about, facts) -> bool | None:
             return bool(given)
         by = _taken_by(rule, facts, True)
         if by is not None:
-            taken.append(_report(about or message, by))
+            taken.append(_report(about or message, by, rule, facts, subject))
         if script is not None:
             script.record("yes_no", kind, message, by is not None,
                           "default" if by is None else f"rule {by or rule}", rule=rule, menu_default=True, **extra)
@@ -304,10 +321,11 @@ def _tick(question, items, label, checked, rule, facts) -> list | None:
             return picked
         picked = []
         for item in items:
-            by = _taken_by(rule, facts(item) if facts else None, is_checked(item))
+            item_facts = facts(item) if facts else None
+            by = _taken_by(rule, item_facts, is_checked(item))
             if by is not None:
                 picked.append(item)
-                taken.append(_report(decision_log.plain(label(item)), by))
+                taken.append(_report(decision_log.plain(label(item)), by, rule, item_facts, item))
         if script is not None:
             script.record("tick", kind, question, [decision_log.plain(label(item)) for item in picked],
                           "default", rule=rule, options=labels,

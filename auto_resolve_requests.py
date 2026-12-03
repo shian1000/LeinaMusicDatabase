@@ -13,7 +13,9 @@ due (utils/common/automation_settings.py), in this order:
    genres, lyrics, languages) on their own interval, only while MusicBrainz answers;
 3. the copy for Leina Radio, when a database changed;
 4. the public database on GitHub (public_database.publish_if_due()).
-What 1 and 2 changed is shown at the app's next start (Inbox/auto_report.json).
+What 1 and 2 changed is shown at the app's next start (Inbox/auto_report.json),
+and each run with its changes is kept for MDB Portable in
+Inbox/automation_log.db (utils/database/automation_log.py).
 Does nothing while the app is open (the app's own "Resolve new requests" runs
 the same pass, and it publishes at start when due), while the data drive
 isn't mounted, or while music.db waits for a migration the app hasn't
@@ -45,7 +47,8 @@ CLEAN_UP_INPUTS = (DB_FILES["music"], DB_FILES["tag"], AUTOMATION_CONFIG_FILE, R
                    SANITIZE_CONFIG_FILE)
 
 
-def _resolve_requests() -> None:
+def _resolve_requests(log) -> None:
+    from utils.database.automation_log import request_entries
     from utils.database.inbox_auto import auto_resolve
     from utils.database.inbox_requests import read_new_requests
     from utils.database.music_db_manager import get_music_session
@@ -55,6 +58,7 @@ def _resolve_requests() -> None:
     session = get_music_session()
     try:
         result = auto_resolve(session, read_new_requests())
+        log.add(request_entries(session, result.changes))
     finally:
         session.close()
         # Opened by the import when a rule of the owner's added a requested song
@@ -77,10 +81,11 @@ def _online() -> bool:
         return False
 
 
-def _run_steps(clean_ups: bool, lookups: bool) -> None:
+def _run_steps(clean_ups: bool, lookups: bool, log) -> None:
     import menu.main_menu  # noqa: F401 - before the menu package below (circular import)
     from menu.main_menu.enter_database.manage_database import CLEAN_UP_STEPS, LOOKUP_STEPS, run_unattended_steps
     from musicdatabase_core.file_tools import now_iso
+    from utils.database.automation_log import step_entries
     from utils.database.database_sessions import close_global_database_sessions, open_and_set_global_database_sessions
     from utils.database.inbox_requests import InboxFileError, add_auto_report
 
@@ -90,6 +95,7 @@ def _run_steps(clean_ups: bool, lookups: bool) -> None:
     finally:
         close_global_database_sessions()
     at = now_iso()
+    log.add(step_entries(taken, at))
     for step, item in taken:
         print(f"Changed: {step}: {item}")
     print(f"Run all steps: {len(taken)} change(s) by the rules.")
@@ -131,6 +137,7 @@ def _main() -> int:
         print("MusicDatabase is open - the automation waits until it's closed; skipped.")
         return 0
     try:
+        from utils.database.automation_log import logged_run
         from utils.database.migrations import has_pending_migrations
         # lyrics.db: the pass takes Leina Radio's lyrics timing into it
         waiting = [name for name in ("music", "lyrics") if has_pending_migrations(name)]
@@ -139,28 +146,36 @@ def _main() -> int:
                   f"start MusicDatabase once first; skipped.")
             return 0
         databases = {path: path.stat().st_mtime_ns if path.exists() else None for path in DB_FILES.values()}
-        if requests:
-            mark_run("requests")
-            _resolve_requests()
-        if lookups:
-            mark_run("lookups")
-            if not _online():
-                print("MusicBrainz doesn't answer - the lookups wait for the next interval.")
-                lookups = False
-        if clean_ups or lookups:
-            _run_steps(clean_ups, lookups)
-        if clean_ups:
-            mark_run("clean_ups", files=CLEAN_UP_INPUTS)
-        # The phones should see the changes without waiting a day
-        if any((path.stat().st_mtime_ns if path.exists() else None) != stamp for path, stamp in databases.items()):
-            from utils.database.sharing import share_databases_quietly
-            share_databases_quietly()
-        # The app publishes at its start when it's due: it doesn't wait for an upload
-        if github and not app_waiting():
-            from utils.database.public_database import publish_if_due
-            published = publish_if_due()
-            if published is not None:
-                print(f"Public database on GitHub: {published.status}: {published.message}")
+        # MDB Portable's timeline (utils/database/automation_log.py)
+        with logged_run() as log:
+            if requests:
+                mark_run("requests")
+                log.part("requests")
+                _resolve_requests(log)
+            if lookups:
+                mark_run("lookups")
+                if not _online():
+                    print("MusicBrainz doesn't answer - the lookups wait for the next interval.")
+                    lookups = False
+            if clean_ups or lookups:
+                for part, runs in (("clean_ups", clean_ups), ("lookups", lookups)):
+                    if runs:
+                        log.part(part)
+                _run_steps(clean_ups, lookups, log)
+            if clean_ups:
+                mark_run("clean_ups", files=CLEAN_UP_INPUTS)
+            # The phones should see the changes without waiting a day
+            if any((path.stat().st_mtime_ns if path.exists() else None) != stamp for path, stamp in databases.items()):
+                from utils.database.sharing import share_databases_quietly
+                log.part("copy")
+                share_databases_quietly()
+            # The app publishes at its start when it's due: it doesn't wait for an upload
+            if github and not app_waiting():
+                from utils.database.public_database import publish_if_due
+                log.part("github")
+                published = publish_if_due()
+                if published is not None:
+                    print(f"Public database on GitHub: {published.status}: {published.message}")
     finally:
         lock.close()
     return 0

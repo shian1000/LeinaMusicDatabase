@@ -39,6 +39,7 @@ from utils.database.song_kinds import is_full_album
 from utils.ui.full_album_review import review_full_albums
 from utils.ui.showcase_review import manage_showcase_artists, review_showcase_artists
 from utils.database.inbox_requests import count_new_requests
+from utils.database.automation_log import settle
 from utils.ui.prompts import (app_is_waiting, ask_yes_no, stop_requested, tick_items, time_limit, unattended,
                               unattended_now)
 from utils.common.automation_settings import interval_minutes
@@ -380,12 +381,12 @@ LOOKUP_STEPS = ("spell_check", "albums", "incomplete_albums", "years", "genres",
 AUTOMATION_STEPS = CLEAN_UP_STEPS + LOOKUP_STEPS
 
 
-def run_unattended_steps(keys) -> list[tuple[str, str]]:
+def run_unattended_steps(keys) -> list:
     """The steps of `keys` (CLEAN_UP_STEPS / LOOKUP_STEPS) that are on in
     Settings -> "Automation" -> "Steps", in RUN_ALL_STEPS' order, nothing asked: each
     checkbox list takes what its rule in Settings -> "Automation" allows, the
     steps' silent work runs as always. Returns what the lists took, (step,
-    item) each. A failing step is rolled back and logged, its items dropped;
+    item) each (prompts.Taken, its subject settled). A failing step is rolled back and logged, its items dropped;
     the rest still run."""
     run_all_off = steps_turned_off()
     with unattended() as taken:
@@ -402,6 +403,8 @@ def run_unattended_steps(keys) -> list[tuple[str, str]]:
             try:
                 with decision_log.step(label), time_limit(limit):
                     RUN_ALL_STEPS[key]()
+                # While the step's rows can be read: its added songs have their ids now
+                settle(taken[before:])
             except Exception as exc:
                 _undo_unsaved_changes()
                 del taken[before:]

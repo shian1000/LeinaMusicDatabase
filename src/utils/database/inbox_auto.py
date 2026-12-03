@@ -51,6 +51,7 @@ from utils.common.automation_settings import has_user_rules, rule_names_fact, ru
 from utils.common.debug import flog, mlog
 from utils.common.normalizer import normalize
 from utils.common.text_utils import similarity
+from utils.database.automation_log import rule_fields, settle, taken_fields
 from utils.database.account_auth import PERMISSION_ADD_SONGS, PERMISSION_APPLY_CORRECTIONS, user_permissions
 from utils.database.inbox_field_corrections import (
     ACCEPT,
@@ -225,6 +226,12 @@ def _taken(blocker: str | None, question: str, built_in_note: str | None, facts:
 
 def _by(rule: str) -> str:
     return f'; your rule "{rule}"' if rule else ""
+
+
+def _log(question: str, rule: str, facts: dict | None) -> dict:
+    """A change's "log" (the automation log's entry; never in auto_report.json):
+    `rule` "" = the built-in rule `question`, else the owner's rule's name."""
+    return {**rule_fields(question, rule or None), "facts": facts}
 
 
 def _link_video(case) -> str | None:
@@ -416,7 +423,8 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
                            else f"(found by Leina Radio{_by(rule)})"))
             if applied:
                 result.changes.append({"at": now_iso(), "kind": kind, "song_id": case.song_id, "text": text,
-                                       "files": sorted({r.file_name for r in case.reports})})
+                                       "files": sorted({r.file_name for r in case.reports}),
+                                       "log": _log(question, rule, case.auto_facts)})
 
     field_cases = collect_field_correction_cases(session, requests)
     open_fields = [c for c in field_cases if c.status == FIELD_OPEN]
@@ -444,6 +452,7 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
             "text": f"{_song_label(case.song, case.latest)}: {case.label} {_shown(old)} -> "
                     f"{_shown(_current_shown(case))} (corrected by {sender or 'someone not logged in'}{_by(rule)})",
             "files": sorted({r.file_name for r in case.reports}),
+            "log": _log("field_correction_permitted", rule, case.auto_facts),
         })
 
     song_cases = collect_song_request_cases(session, requests)
@@ -557,7 +566,9 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
         mark_song_added(session, case, artist, title, entry.song_id, by=AUTO)
         result.changes.append({"at": now_iso(), "kind": "song_request", "song_id": entry.song_id,
                                "text": f"{artist} - {title}: added (Leina Radio asked for it{_by(rule)})",
-                               "files": sorted({r.file_name for r in case.reports})})
+                               "files": sorted({r.file_name for r in case.reports}),
+                               "log": _log("song_request", rule, case.auto_facts)})
     session.commit()  # settled_song_requests, and only then the decisions
-    result.changes += [{"at": now_iso(), "kind": "song_request", "song_id": None, "text": f"{step or 'Import'}: {item}",
-                        "files": []} for step, item in answered]
+    settle(answered)
+    result.changes += [{"at": now_iso(), "kind": "song_request", "song_id": None, "text": f"{item[0] or 'Import'}: {item[1]}",
+                        "files": [], "log": taken_fields(item)} for item in answered]

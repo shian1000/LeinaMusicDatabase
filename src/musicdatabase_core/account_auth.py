@@ -65,7 +65,10 @@ PERMISSION_EDIT_GLOBAL_MOODS = "edit_global_moods"
 # Read by the app's automatic inbox pass (utils/database/inbox_auto.py), not the server
 PERMISSION_APPLY_CORRECTIONS = "apply_corrections"
 PERMISSION_ADD_SONGS = "add_songs"
-PERMISSIONS = (PERMISSION_EDIT_GLOBAL_MOODS, PERMISSION_APPLY_CORRECTIONS, PERMISSION_ADD_SONGS)
+# GET /automation/* (automation_log.py), for the owner's MDB Portable
+PERMISSION_VIEW_AUTOMATION = "view_automation"
+PERMISSIONS = (PERMISSION_EDIT_GLOBAL_MOODS, PERMISSION_APPLY_CORRECTIONS, PERMISSION_ADD_SONGS,
+               PERMISSION_VIEW_AUTOMATION)
 
 # Compared against when the user doesn't exist, so a wrong username takes as
 # long as a wrong password (scrypt) and the answer doesn't tell them apart

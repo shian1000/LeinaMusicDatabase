@@ -371,6 +371,14 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   the review shows the note and reuses the check for `INBOX_CHECK_MAX_AGE_HOURS` (24 h). What it
   changed is in `Inbox/auto_report.json`; `main.py` prints the entries not shown yet at startup, and
   the review screen lists them all. `decisions.json` entries it wrote carry `"by": "auto"`.
+  The timer (`auto_resolve_requests.py`, not the app's own pass) also keeps every run that had
+  something to do, with its changes, in `Inbox/automation_log.db` for the owner's MDB Portable
+  (`musicdatabase_core/automation_log.py` stores and reads it, `utils/database/automation_log.py`
+  turns the changes into entries: run, step, rule - built-in or the owner's, with its name - the
+  facts, and the songs / album / artist with their ids and names as they were). Served by the
+  sharing server only, at `GET /automation/runs` and `GET /automation/entries` (paging and errors:
+  its docstring; `tests/contract/test_contract_automation.py`), to users granted `view_automation`.
+  Kept since 2026-12-03, never pruned; `auto_report.json` is unchanged beside it.
   The `apply_corrections` permission is a user's (account.json), not a device's. Leina Radio
   shows nothing for it. It stores permission names it doesn't know as text and checks only the
   ones it knows (its tests cover `apply_corrections`). A new permission therefore needs no change

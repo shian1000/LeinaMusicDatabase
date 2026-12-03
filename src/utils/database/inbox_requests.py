@@ -790,7 +790,8 @@ def add_auto_report(entries: list[dict], shown: bool = False) -> None:
     if not entries or INBOX_DIR is None:
         return
     report = _load_json(REPORT_FILE, [], for_update=True)
-    report += [{**entry, "shown": shown} for entry in entries]
+    # "log": what only the automation log keeps (automation_log.request_entries())
+    report += [{**{k: v for k, v in entry.items() if k != "log"}, "shown": shown} for entry in entries]
     _save_json(REPORT_FILE, report)
 
 

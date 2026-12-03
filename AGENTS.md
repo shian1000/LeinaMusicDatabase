@@ -212,7 +212,8 @@ non-trivial work in that area.
   `tailscale_dns_name()`) gets 421 before any handler runs (`host_allowed()`, DNS rebinding); a new
   way of reaching the server by name must add that name there. The app depends on that contract, so don't change
   the port or file names unilaterally (nor `/library/<id>`, nor `/lyrics/<song id>` and its JSON, nor the inbox URL, name pattern or answers, nor the playlist / mood / global-mood / cover / listens / saved-songs / later-links / `GET /users/<name>`
-  endpoints and their JSON, nor the folder endpoints, nor the permission names).
+  endpoints and their JSON, nor the folder endpoints, nor the permission names, nor MDB Portable's
+  `/automation/runs` / `/automation/entries` and their JSON).
   `inbox_requests.py` reads that inbox and settles dead YouTube link reports (an answer reaches
   `decisions.json` only when the music session holding its change commits: `save_decision(...,
   session)`, so a failed commit leaves the case open; ids in a phone file are checked to be numbers;
@@ -284,7 +285,16 @@ non-trivial work in that area.
   (`.musicdatabase.waiting`), and the run's steps stop at their next song (`prompts.stop_requested()`,
   `app_lock.app_waiting()`), as they do after Settings → "Automation"'s minutes per lookup step
   (`prompts.time_limit()`; a run of 106 songs a step took 13-15 min every 15 min and the app
-  waited each time, 2026-11-13). A new long loop in a step asks `stop_requested()` per item. What it changed is printed at the next start (`Inbox/auto_report.json`).
+  waited each time, 2026-11-13). A new long loop in a step asks `stop_requested()` per item. What it changed is printed at the next start (`Inbox/auto_report.json`), and
+  each timer run with its changes goes into `Inbox/automation_log.db` for the owner's MDB Portable
+  (`utils/database/automation_log.py` -> `musicdatabase_core/automation_log.py`, served by the
+  sharing server only, permission `view_automation`): a list item a rule took is a `prompts.Taken`
+  (step, text + rule, owner's rule, facts, item), its songs / album / artist read by
+  `automation_log.subject_of()` once its step is done (`settle()`, so added songs have ids) - an
+  item holding no Song / Album / Artist (directly, or as song / songs / album / artist / row) is
+  logged with its text only; a yes/no question names it with `ask_yes_no(subject=)`. A request
+  change's structured part rides in its `"log"` key, which `add_auto_report()` drops
+  ([handoff](docs/handoffs/automation-log-for-musicdatabaseportable.md)).
   Details: `docs/runbooks/database.md` → "Requests from the phone". The app also depends on the `songs` / `artists` /
   `additional_song_artists` schema and on `songs.youtube_video_id`'s values (video id = linked,
   `"N/A"` = confirmed no video, NULL/`""` = unknown, which the phone may search for itself) —

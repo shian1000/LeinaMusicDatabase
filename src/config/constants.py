@@ -830,11 +830,13 @@ TAG_KIND_MARKER = "marker"
 PERMISSION_EDIT_GLOBAL_MOODS = "edit_global_moods"
 PERMISSION_APPLY_CORRECTIONS = "apply_corrections"
 PERMISSION_ADD_SONGS = "add_songs"
+PERMISSION_VIEW_AUTOMATION = "view_automation"
 PERMISSION_LABELS = {
     PERMISSION_EDIT_GLOBAL_MOODS: "Edit global moods from Leina Radio (add and remove songs)",
     PERMISSION_APPLY_CORRECTIONS: "Field corrections from Leina Radio are saved without review (when nothing conflicts)",
     PERMISSION_ADD_SONGS: "Songs asked for from Leina Radio may be added without review (by your rules in "
                           "Settings -> Automation)",
+    PERMISSION_VIEW_AUTOMATION: "See what the automation did (MDB Portable)",
 }
 
 # ==================== Languages (utils/common/language_names.py, songs.language) ====================

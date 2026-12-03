@@ -64,9 +64,14 @@ this index is the map of everything else.
   [recognising YouTube tracks by name](handoffs/name-matching-for-musicdatabaseapp.md) and
   [songs credited to a film, game or anime, `soundtrack_works`](handoffs/soundtrack-works-for-musicdatabaseapp.md) and
   [anime theme titles and Take Away Show](handoffs/theme-titles-and-take-away-show-for-musicdatabaseapp.md) and
-  [whole albums the phone asks for, `rejected_album_requests`](handoffs/album-requests-for-musicdatabaseapp.md). Once
+  [whole albums the phone asks for, `rejected_album_requests`](handoffs/album-requests-for-musicdatabaseapp.md), and
+  for MDB Portable [the automation log, `GET /automation/*`](handoffs/automation-log-for-musicdatabaseportable.md). Once
   the other side has acted on one, it can be deleted; the lasting facts live in the runbook.
 
-Nothing else yet. If a future task needs a `plans/` (proposed work not yet done) or `reviews/`
+- [`plans/`](plans/) — proposed work not started:
+  [watching the automation from a phone](plans/automation-monitor-app.md) (a timeline of what the
+  timer added, answering the pending questions).
+
+If a future task needs a `reviews/`
 (point-in-time investigation whose conclusions stay useful) entry, create the directory then — once
 work ships, fold the stable result into the pages above rather than leaving it stranded in a plan.

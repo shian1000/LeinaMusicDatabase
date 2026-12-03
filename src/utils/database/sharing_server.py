@@ -131,6 +131,16 @@ with every path passed on the command line.
   read, so a mood isn't taken for gone); the change is only recorded in
   --mood-changes/pending/ (202) - MusicDatabase applies it to the original
   tag.db later (global_mood_log.py). The server never writes tag.db.
+- The automation's log (only with --users and --inbox; automation_log.py),
+  for the owner's MDB Portable: GET /automation/runs?before=<run_id>&limit=<n>
+  &empty=<0|1> -> {"runs" newest first, "more"} (limit 50, at most 200;
+  runs with no changes only with empty=1), GET /automation/entries?run_id=
+  <id>&after=<entry id>&limit=<n> -> {"entries" oldest first, "more"} (500,
+  at most 2000; unknown run -> 404 {"error": "run"}), and ?song_id=<id>
+  &before=<entry id> -> the entries naming that song newest first, merges
+  followed by the shared music.db. Only for users granted "view_automation"
+  (else 403 {"error": "permission", "permission": "view_automation"}); 400
+  bad parameters, 503 drive not mounted or the log unreadable.
 - Covers (only with --users; user_covers.py): PUT /users/<name>/covers/<sha256>
   stores a PNG/JPEG picture under the SHA-256 of its bytes (201 new, 200
   already stored, 400 hash mismatch, 413 over 4 MiB, 415 another type or
@@ -201,8 +211,8 @@ _SRC = str(Path(__file__).resolve().parents[2])
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from musicdatabase_core import (account_auth, global_mood_log, inbox_files, listen_sync, lyrics_timing,  # noqa: E402
-                                mood_sync, playlist_sync, server_rules, sync_collections, user_covers)
+from musicdatabase_core import (account_auth, automation_log, global_mood_log, inbox_files, listen_sync,  # noqa: E402
+                                lyrics_timing, mood_sync, playlist_sync, server_rules, sync_collections, user_covers)
 from musicdatabase_core.file_tools import connect_read_only  # noqa: E402
 from musicdatabase_core.certificates import (TLS_CERT_FILE, TLS_KEY_FILE, certificate_code,  # noqa: E402
                                              ensure_tls_certificate, tls_certificate_code)
@@ -247,6 +257,8 @@ COVERS_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/covers/(?P<sha>[^/]+)$")
 GLOBAL_MOOD_COVERS_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/global-mood-covers(?:/(?P<mood>[^/]+))?$")
 # /global-moods/<mood id>/songs/<song id>
 GLOBAL_MOOD_SONG_PATH_RE = re.compile(r"^/global-moods/(?P<mood>[^/]+)/songs/(?P<song>[^/]+)$")
+# /automation/runs, /automation/entries
+AUTOMATION_PATH_RE = re.compile(r"^/automation/(?P<what>runs|entries)$")
 # /library/<files.id>
 LIBRARY_PATH_RE = re.compile(r"^/library/(?P<id>[1-9][0-9]{0,17})$")
 # /lyrics/<songs.id>
@@ -265,6 +277,7 @@ USER_ROUTES = (
     (GLOBAL_MOOD_COVERS_PATH_RE, ("GET", "PUT"), "_global_mood_covers"),
     (USER_PATH_RE, ("GET",), "_profile"),
     (GLOBAL_MOOD_SONG_PATH_RE, ("PUT", "DELETE"), "_global_mood_song"),
+    (AUTOMATION_PATH_RE, ("GET",), "_automation"),
 )
 # Copy of config.constants.LIBRARY_AUDIO_EXTENSIONS (this script can't import
 # it; a test keeps the two equal). Compared lowercased.
@@ -1070,6 +1083,91 @@ def make_handler(share_dir: str, mount: str | None, inbox_dir: str | None = None
             print(f"{sender}: {action} song {song_id} {'to' if action == 'add' else 'from'} global mood "
                   f"{mood_id} ({mood_name}), pending", flush=True)
             self._reply_json(HTTPStatus.ACCEPTED, {"mood_id": mood_id, "song_id": song_id, "action": action})
+
+        # ---- the automation's log (automation_log.py), only with the permission ----
+
+        def _automation(self, method: str, match: re.Match):
+            """GET /automation/runs and /automation/entries: what the
+            automation did, read from <inbox>/automation_log.db."""
+            if inbox_dir is None:
+                self._reply(HTTPStatus.NOT_FOUND)
+                return
+            sender = self._sender()
+            if sender is None:
+                return
+            permission = account_auth.PERMISSION_VIEW_AUTOMATION
+            if permission not in account_auth.user_permissions(users_dir, sender):
+                self._reply_json(HTTPStatus.FORBIDDEN, {"error": "permission", "permission": permission})
+                return
+            query = parse_qs(urlsplit(self.path).query)
+            one = {name: values[-1] for name, values in query.items()}
+            path = os.path.join(inbox_dir, automation_log.LOG_FILE)
+
+            def limit(default_and_cap) -> int | None:
+                value = plain_int(one.get("limit", str(default_and_cap[0])))
+                return None if not value else min(value, default_and_cap[1])
+
+            def valid(name: str, pattern: re.Pattern) -> bool:
+                return name not in one or pattern.match(one[name]) is not None
+
+            try:
+                if match.group("what") == "runs":
+                    count, empty = limit(automation_log.RUNS_LIMIT), one.get("empty", "0")
+                    if count is None or empty not in ("0", "1") or not valid("before", automation_log.RUN_ID_RE):
+                        self._reply(HTTPStatus.BAD_REQUEST, "expected before=<run_id>, limit=<n >= 1>, empty=0|1")
+                        return
+                    try:
+                        runs, more = automation_log.list_runs(path, one.get("before"), count, empty == "1")
+                    except automation_log.UnknownId:
+                        self._reply(HTTPStatus.BAD_REQUEST, "before: unknown run_id")
+                        return
+                    self._reply_json(HTTPStatus.OK, {"runs": runs, "more": more})
+                    return
+                count = limit(automation_log.ENTRIES_LIMIT)
+                song_id = plain_int(one["song_id"]) if "song_id" in one else None
+                # One run's entries continue with after=, one song's with before=
+                by_run = "run_id" in one and "song_id" not in one and "before" not in one
+                by_song = "song_id" in one and "run_id" not in one and "after" not in one and bool(song_id)
+                if (count is None or not (by_run or by_song) or not valid("run_id", automation_log.RUN_ID_RE)
+                        or not valid("after", automation_log.ENTRY_ID_RE)
+                        or not valid("before", automation_log.ENTRY_ID_RE)):
+                    self._reply(HTTPStatus.BAD_REQUEST, "expected run_id=<id>[&after=<entry id>] or "
+                                                        "song_id=<id>[&before=<entry id>], limit=<n >= 1>")
+                    return
+                if by_run:
+                    try:
+                        entries, more = automation_log.run_entries(path, one["run_id"], one.get("after"), count)
+                    except automation_log.UnknownId as exc:
+                        if str(exc) == one["run_id"]:
+                            self._reply_json(HTTPStatus.NOT_FOUND, {"error": "run", "run_id": one["run_id"]})
+                        else:
+                            self._reply(HTTPStatus.BAD_REQUEST, "after: unknown entry id")
+                        return
+                else:
+                    try:
+                        entries, more = automation_log.song_entries(
+                            path, automation_log.ids_of_song(song_id, self._song_moves()), one.get("before"), count)
+                    except automation_log.UnknownId:
+                        self._reply(HTTPStatus.BAD_REQUEST, "before: unknown entry id")
+                        return
+            except sqlite3.Error as exc:
+                print(f"Reading the automation log failed: {exc}", flush=True)
+                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            self._reply_json(HTTPStatus.OK, {"entries": entries, "more": more})
+
+        @staticmethod
+        def _song_moves() -> dict:
+            """The shared music.db's song_id_changes as {old: new or None}; {}
+            when it can't be read (ids as they were written)."""
+            try:
+                conn = connect_read_only(os.path.join(share_dir, "music.db"), immutable=True)
+                try:
+                    return dict(conn.execute("SELECT old_song_id, new_song_id FROM song_id_changes"))
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                return {}
 
         @staticmethod
         def _query_int(query: dict, name: str, default: int | None = None) -> int:

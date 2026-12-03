@@ -110,7 +110,7 @@ def review_and_apply(plans: list, later=None) -> list:
     entries = []
     for plan, item in picked:
         if item.state == TO_ADD:
-            entries.append((plan, item.track, new_song_entry(plan, item.track)))
+            entries.append((plan, item, new_song_entry(plan, item.track)))
         else:
             put_on_album(item.song, plan.album_title, item.track)
     session, _ = require_global_database_sessions()
@@ -126,11 +126,13 @@ def review_and_apply(plans: list, later=None) -> list:
         # Spelt as MusicBrainz has them: spell check would only ask it again
         mark_done("spell_check", [entry.song_id for plan, _, entry in entries
                                   if entry.song_id in added and plan.match.source == SPELL_CHECKED_TRACKLIST_MODULE])
-        for plan, track, entry in entries:
+        for plan, item, entry in entries:
             song = session.get(Song, entry.song_id) if entry.song_id is not None else None
             if song is not None:
-                place_added_song(song, plan, track)
-                save_track_genres(session, plan, [(track, song)])
+                # The automation log names the added song by the ticked change (prompts.Taken)
+                item.song = song
+                place_added_song(song, plan, item.track)
+                save_track_genres(session, plan, [(item.track, song)])
         submit_global_database_session()
         left_out = [entry.label for _, _, entry in entries if entry.song_id is None]
         if left_out:
