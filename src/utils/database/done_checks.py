@@ -55,6 +55,7 @@ from utils.database.migrations import CHECKS_TRACK, initialize_db
 
 CHECKS_DB_PATH = DB_FILES[CHECKS_TRACK]
 _PENDING_KEY = "done_checks"
+_LISTENING_KEY = "done_checks_listening"
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -128,10 +129,13 @@ def _queue(op, session) -> None:
         _write([op])
         return
     # Also for a session whose factory isn't registered (a test's): a second
-    # call of a registered one finds nothing left to save
-    for name, fn in (("after_commit", _after_commit), ("after_rollback", _after_rollback)):
-        if not event.contains(session, name, fn):
-            event.listen(session, name, fn)
+    # call of a registered one finds nothing left to save. Flagged in its info,
+    # not event.contains(): that goes by id(), and a new session at a collected
+    # one's address looked registered (see _registered_factories)
+    if not session.info.get(_LISTENING_KEY):
+        event.listen(session, "after_commit", _after_commit)
+        event.listen(session, "after_rollback", _after_rollback)
+        session.info[_LISTENING_KEY] = True
     _pending(session)["ops"].append(op)
 
 

@@ -454,7 +454,8 @@ non-trivial work in that area.
   `done_ids(step, kind)` before its scan and calls `mark_done()` for what it looked at once nothing
   about it waits for an answer (a proposal nobody answered unattended stays unmarked). Marks and
   `forget()` wait on the music session and reach the file only when it commits (rollback drops
-  them; a listener on the session factory, and on any session a mark is queued on). A song whose
+  them; a listener on the session factory, and on any session a mark is queued on - flagged in
+  its `info`, never `event.contains()`, which goes by `id()` like the factories' check below). A song whose
   title or main artist changes, an artist renamed (and its songs), an album retitled lose their
   marks at that commit (`_after_flush()`; synonyms only the artist's, a song's album text only the
   album steps'); the step that made the change marks after it and keeps its own. Every artist
