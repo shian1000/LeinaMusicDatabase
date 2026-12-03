@@ -90,6 +90,16 @@ def pytest_unconfigure(config):
 
 
 @pytest.fixture(autouse=True)
+def own_checks_db(monkeypatch, tmp_path):
+    # Which step is done with which song: a fresh checks.db per test, or a
+    # song one test marked would be skipped by the next test's song of that id
+    from utils.database import done_checks
+    monkeypatch.setattr(done_checks, "CHECKS_DB_PATH", tmp_path / "checks.db")
+    # It moves the owner's data/*.json lists in when it creates one
+    monkeypatch.setattr(done_checks, "import_old_marks", lambda conn: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_db_album_lookup(monkeypatch):
     # is_blacklisted_album(title, artist) asks the real music.db whether the
     # artist already has that album (albums.artist_has_album()). Tests that

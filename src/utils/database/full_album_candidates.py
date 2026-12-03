@@ -6,19 +6,15 @@ Signals, each a reason shown to the owner:
 - a library file of the song (files.db) is at least FULL_ALBUM_MIN_DURATION_S;
 - its YouTube video is that long (Data API, when a key is set up).
 Long recordings are often mixes or live sets, so those are only offered, not
-pre-ticked. Songs already marked, or that the owner said aren't albums
-(data/full_album_ignore.json), are left out. A song's title equal to its
+pre-ticked. Songs already marked, or looked at already ("full_albums" in
+checks.db), are left out. A song's title equal to its
 album's isn't a signal: that's mostly title tracks.
 """
 from dataclasses import dataclass, field
 
 from config.constants import FULL_ALBUM_MIN_DURATION_S
 from utils.database.datatables import Song
-from utils.database.song_kinds import (
-    load_full_album_ignore_list,
-    strip_full_album_marker,
-    title_has_full_album_marker,
-)
+from utils.database.song_kinds import strip_full_album_marker, title_has_full_album_marker
 
 REASON_TITLE = "title says full album"
 
@@ -49,14 +45,15 @@ def unmarked_video_ids(session) -> list:
     return [vid for (vid,) in session.query(Song.youtube_video_id).filter(Song.kind.is_(None)) if vid]
 
 
-def find_full_album_candidates(session, file_durations: dict, video_durations: dict | None) -> list:
+def find_full_album_candidates(session, file_durations: dict, video_durations: dict | None,
+                               skip=frozenset()) -> list:
     """Candidates, the ones whose title says so first. `file_durations` =
     files_index.long_song_files(); `video_durations` = {video id: seconds}
-    (video_durations.video_durations()) or None when YouTube wasn't asked."""
-    ignored = load_full_album_ignore_list()
+    (video_durations.video_durations()) or None when YouTube wasn't asked;
+    `skip`: song ids looked at already."""
     candidates = []
     for song in session.query(Song).filter(Song.kind.is_(None)).all():
-        if song.id in ignored:
+        if song.id in skip:
             continue
         candidate = FullAlbumCandidate(song)
         if title_has_full_album_marker(song.title):

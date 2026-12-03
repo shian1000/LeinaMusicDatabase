@@ -138,7 +138,8 @@ def share_databases() -> list[Path]:
     pending = []
     try:
         for name, src_path in DB_FILES.items():
-            if not src_path.exists():
+            # checks.db is the steps' own bookkeeping, of no use to Leina Radio
+            if name == "checks" or not src_path.exists():
                 continue
             dest_path = SHARING_DIR / src_path.name
             tmp_path = SHARING_DIR / (src_path.name + _TMP_SUFFIX)

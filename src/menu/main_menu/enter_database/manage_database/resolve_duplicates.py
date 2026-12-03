@@ -9,6 +9,8 @@ from utils.database.song_duplicates import find_duplicate_groups, merge_songs, s
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.common.normalizer import SAME_AS_AND, normalize, normalize_apostrophes
 from utils.common.script_utils import fix_mixed_script_words
+from utils.database.done_checks import done_ids, mark_done
+from config.constants import DONE_CHECK_ARTIST
 
 def remove_duplicate_songs(report_none: bool = True) -> int:
     """Fold the songs of one artist (and kind) whose titles differ only in
@@ -16,11 +18,16 @@ def remove_duplicate_songs(report_none: bool = True) -> int:
     those are duplicates for certain. Nothing is lost (song_duplicates.
     merge_songs()); near duplicates ("feat.", "(Visualiser)") are for
     "Resolve duplicated songs", which asks. A full album and its title track
-    share a title but aren't duplicates (different kind). Returns how many
-    songs were merged away."""
+    share a title but aren't duplicates (different kind). Only groups with a
+    song not looked at yet (checks.db) - every song is, afterwards. Returns
+    how many songs were merged away."""
     session, _ = open_and_set_global_database_sessions()
-    groups = find_duplicate_groups(session, spelling_key)
+    checked = done_ids("spelling_duplicates")
+    groups = [group for group in find_duplicate_groups(session, spelling_key)
+              if any(song.id not in checked for song in group)]
+    mark_done("spelling_duplicates", [song_id for (song_id,) in session.query(Song.id) if song_id not in checked])
     if not groups:
+        submit_global_database_session()
         if report_none:
             print("No duplicate songs found.")
         return 0
@@ -46,11 +53,15 @@ def _artist_key(name: str) -> str:
 def remove_duplicate_artists(report_none: bool = True) -> int:
     """Merge artists whose names differ only in case, apostrophe, a
     look-alike letter or a word for "and" ("&" / "+" / "and"), or match
-    another artist's synonym, without asking.
+    another artist's synonym, without asking. Only pairs with an artist not
+    looked at yet (checks.db) - every artist is, afterwards.
     Returns how many artists were removed."""
     session, _ = open_and_set_global_database_sessions()
 
     all_artists = session.query(Artist).order_by(Artist.name).all()
+    checked = done_ids("duplicated_artists", DONE_CHECK_ARTIST)
+    mark_done("duplicated_artists", [artist.id for artist in all_artists if artist.id not in checked],
+              DONE_CHECK_ARTIST)
 
     seen = {}
     duplicates = []
@@ -91,7 +102,10 @@ def remove_duplicate_artists(report_none: bool = True) -> int:
                 already_flagged_ids.add(match.id)
                 break
 
+    duplicates = [(original, duplicate) for original, duplicate in duplicates
+                  if original.id not in checked or duplicate.id not in checked]
     if not duplicates:
+        submit_global_database_session()
         if report_none:
             print("No duplicate artists found.")
         return 0

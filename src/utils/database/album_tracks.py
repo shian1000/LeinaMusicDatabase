@@ -17,12 +17,9 @@ A track credited to someone else entirely (a soundtrack's) is left out.
 
 from dataclasses import dataclass, field
 
-from datetime import datetime, timedelta
 
-from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, ALBUM_TRACKS_CHECKED_FILE, LANGUAGE_UNKNOWN, SINGLES_ALBUM
-from musicdatabase_core.file_tools import now_iso
+from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, LANGUAGE_UNKNOWN, SINGLES_ALBUM
 from utils.common.artist_credits import split_synonyms
-from utils.common.json_file import read_json, write_json
 from utils.common.sanitize import SOURCE_MANUAL, sanitize_metadata
 from utils.common.song_entry import SongEntry
 from utils.common.version_names import version_marker
@@ -197,42 +194,16 @@ def song_count(session, album: Album) -> int:
     return session.query(Song).filter(Song.album_id == album.id, Song.kind.is_(None)).count()
 
 
-def incomplete_albums(session, retry_days: int, now=None) -> list[Album]:
+def incomplete_albums(session, skip=frozenset()) -> list[Album]:
     """Albums of one artist (not "Singles", not a single or a compilation)
-    with fewer songs than their total, or no total yet - leaving out those
-    looked up in the last `retry_days` (album_tracks_checked.json) - the ones
-    with most songs first: the owner's likelier favourites."""
-    checked = recently_checked(retry_days, now)
+    with fewer songs than their total, or no total yet - leaving out the ids
+    of `skip` (looked up already) - the ones with most songs first: the
+    owner's likelier favourites."""
     albums = [album for album in session.query(Album).filter(Album.artist_id.isnot(None))
-              if album.id not in checked and album.title != SINGLES_ALBUM and not is_singles(album.title)
+              if album.id not in skip and album.title != SINGLES_ALBUM and not is_singles(album.title)
               and album.type not in ("single", "compilation")]
     counted = [(album, song_count(session, album)) for album in albums]
     return [album for album, count in sorted(counted, key=lambda pair: (-pair[1], pair[0].id))
             if count and (album.total_tracks is None or count < album.total_tracks)]
 
 
-def _checked_file() -> dict:
-    return read_json(ALBUM_TRACKS_CHECKED_FILE, {}, "Album tracklist checks")
-
-
-def recently_checked(retry_days: int, now=None) -> set[int]:
-    now = now or datetime.now().astimezone()
-    ids = set()
-    for album_id, at in _checked_file().items():
-        try:
-            when = datetime.fromisoformat(at)
-        except (TypeError, ValueError):
-            continue
-        if album_id.isdigit() and now - when < timedelta(days=retry_days):
-            ids.add(int(album_id))
-    return ids
-
-
-def remember_checked(album_ids_) -> None:
-    """Albums looked up now (found or not - never one a module couldn't be asked about)."""
-    if not album_ids_:
-        return
-    checked = _checked_file()
-    at = now_iso()
-    checked.update({str(album_id): at for album_id in album_ids_})
-    write_json(ALBUM_TRACKS_CHECKED_FILE, checked)

@@ -5,7 +5,6 @@ never a full album), marking a song as a full album files it under its own
 title, the owner's ignore list, and the candidate signals. songs.kind is read
 by Leina Radio, so these pin the contract. Temp-file SQLite."""
 
-import json
 import sys
 from pathlib import Path
 
@@ -30,13 +29,6 @@ def session(tmp_path):
     s = sessionmaker(bind=engine)()
     yield s
     s.close()
-
-
-@pytest.fixture
-def ignore_file(tmp_path, monkeypatch):
-    path = tmp_path / "data" / "full_album_ignore.json"
-    monkeypatch.setattr(sk, "_IGNORE_PATH", path)
-    return path
 
 
 def _song(title, kind=None, album=None, **kw):
@@ -170,28 +162,9 @@ def test_full_album_filter(session):
     assert [s.title for s in session.query(Song).filter(sk.full_album_filter())] == ["Migration"]
 
 
-# ==================== ignore list ====================
-
-def test_ignore_list_starts_empty_and_adds_up(ignore_file):
-    assert sk.load_full_album_ignore_list() == set()
-
-    sk.add_to_full_album_ignore_list([5, 3])
-    sk.add_to_full_album_ignore_list([3, 9])
-
-    assert sk.load_full_album_ignore_list() == {3, 5, 9}
-    assert json.loads(ignore_file.read_text()) == [3, 5, 9]
-
-
-def test_an_unreadable_ignore_list_counts_as_empty(ignore_file):
-    ignore_file.parent.mkdir(parents=True)
-    ignore_file.write_text("{broken")
-
-    assert sk.load_full_album_ignore_list() == set()
-
-
 # ==================== candidates ====================
 
-def test_candidates_and_their_reasons(session, ignore_file):
+def test_candidates_and_their_reasons(session):
     long = FULL_ALBUM_MIN_DURATION_S + 5 * 60
     bonobo, aurora = Artist(name="Bonobo"), Artist(name="AURORA")
     by_title = _song("Migration (Full Album)", artist=bonobo)
@@ -202,10 +175,9 @@ def test_candidates_and_their_reasons(session, ignore_file):
     ignored = _song("Fragments (Full Album)", artist=bonobo)
     session.add_all([by_title, by_file, by_video, short_video, marked, ignored])
     session.commit()
-    sk.add_to_full_album_ignore_list([ignored.id])
 
     candidates = fac.find_full_album_candidates(
-        session, {by_file.id: long}, {"vid1": long, "vid2": FULL_ALBUM_MIN_DURATION_S - 1})
+        session, {by_file.id: long}, {"vid1": long, "vid2": FULL_ALBUM_MIN_DURATION_S - 1}, {ignored.id})
 
     # the title says so first, then by artist and title
     assert [c.song for c in candidates] == [by_title, by_video, by_file]
@@ -217,7 +189,7 @@ def test_candidates_and_their_reasons(session, ignore_file):
     assert not file.title_says_so and file.cleaned_title == "Live at Brixton"
 
 
-def test_candidates_without_youtube(session, ignore_file):
+def test_candidates_without_youtube(session):
     session.add(_song("Kerala", artist=Artist(name="Bonobo"), youtube_video_id="vid1"))
     session.commit()
 

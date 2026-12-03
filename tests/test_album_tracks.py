@@ -47,7 +47,6 @@ def session(tmp_path, monkeypatch):
     factory = sessionmaker(bind=engine)
     al.register_album_sync(factory)
     s = factory()
-    monkeypatch.setattr(at, "ALBUM_TRACKS_CHECKED_FILE", tmp_path / "album_tracks_checked.json")
     monkeypatch.setattr(review, "require_global_database_sessions", lambda: (s, None))
     monkeypatch.setattr(review, "submit_global_database_session", s.commit)
     yield s
@@ -205,7 +204,7 @@ def test_the_album_row_gets_the_total_and_what_it_lacked(session):
         4, 1976, "album", "rg-1")
 
 
-def test_incomplete_albums_most_filled_first_leaving_out_recently_checked_and_complete(session):
+def test_incomplete_albums_most_filled_first_leaving_out_checked_and_complete(session):
     artist = Artist(name="A")
     session.add(artist)
     for title, album in (("1", "Big"), ("2", "Big"), ("3", "Small"), ("4", "Done"), ("5", "Checked"),
@@ -216,9 +215,8 @@ def test_incomplete_albums_most_filled_first_leaving_out_recently_checked_and_co
     rows["Done"].total_tracks = 1
     rows["Small"].total_tracks = 5
     session.commit()
-    at.remember_checked([rows["Checked"].id])
 
-    assert [album.title for album in at.incomplete_albums(session, 90)] == ["Big", "Small"]
+    assert [album.title for album in at.incomplete_albums(session, {rows["Checked"].id})] == ["Big", "Small"]
 
 
 # ==================== Fetch albums / Fill incomplete albums ====================
@@ -282,15 +280,20 @@ def test_an_album_of_an_unknown_artist_is_added_whole_and_gets_its_total(session
     assert len(song_ids) == 4 and album.total_tracks == 4
 
 
-def test_unattended_nothing_is_added_while_the_rule_is_off(session, importing):
+def test_unattended_nothing_is_added_while_the_rule_is_off(session, importing, tmp_path, monkeypatch):
+    from utils.common import automation_settings
+    from utils.database import done_checks
     from utils.ui.prompts import unattended
+    monkeypatch.setattr(automation_settings, "MISSES_PATH", tmp_path / "automation_misses.json")
     _fleetwood(session, Dreams="Rumours")
     with unattended():
         review.fill_incomplete_albums()
     assert importing == []
     album = session.query(Album).filter_by(title="Rumours").one()
     assert album.total_tracks == 4  # the lookup itself is kept
-    assert str(album.id) in json.loads(at.ALBUM_TRACKS_CHECKED_FILE.read_text())
+    # Its changes wait for the owner: not done, only left out by the timer for a while
+    assert album.id not in done_checks.done_ids("incomplete_albums", "album")
+    assert album.id in automation_settings.recent_misses("incomplete_albums")
 
 
 def test_fill_incomplete_albums_fills_an_album_with_fewer_songs_than_tracks(session, importing, monkeypatch):
@@ -301,7 +304,7 @@ def test_fill_incomplete_albums_fills_an_album_with_fewer_songs_than_tracks(sess
 
     album = session.query(Album).filter_by(title="Rumours").one()
     assert sorted(song.track_number for song in album.songs) == [1, 2, 3, 4]
-    assert at.incomplete_albums(session, 0) == []  # whole now
+    assert at.incomplete_albums(session) == []  # whole now
 
 
 # ==================== Leina Radio's album requests ====================

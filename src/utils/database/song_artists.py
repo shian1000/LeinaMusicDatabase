@@ -15,6 +15,7 @@ from config.constants import (
     ADDITIONAL_ARTIST_ROLE_FEAT,
     ADDITIONAL_ARTIST_ROLE_MAIN,
     ADDITIONAL_ARTIST_ROLES,
+    DONE_CHECK_ARTIST,
     MULTI_ARTIST_FEAT_SEPARATOR,
     MULTI_ARTIST_MAIN_SEPARATOR,
 )
@@ -124,8 +125,12 @@ def merge_artist_synonyms(merge_to: Artist, merge_from: Artist) -> None:
     form (name_latin) is `merge_to`'s, else `merge_from`'s; a different one
     of `merge_from`'s becomes a synonym. So do the owner's transliterations
     (transliterations.keep_transliterations_on_merge()). Kept off Leina
-    Radio's showcase when either was (showcase.py). Caller commits."""
-    keep_transliterations_on_merge(object_session(merge_to), merge_to, merge_from)
+    Radio's showcase when either was (showcase.py). Their songs and the kept
+    artist are looked at again by every step (checks.db): merged songs may be
+    duplicates now. Caller commits."""
+    session = object_session(merge_to)
+    keep_transliterations_on_merge(session, merge_to, merge_from)
+    _forget_done_checks(session, merge_to, merge_from)
     if getattr(merge_from, "showcase_hidden", 0):
         merge_to.showcase_hidden = 1
     def split(value):
@@ -143,6 +148,15 @@ def merge_artist_synonyms(merge_to: Artist, merge_from: Artist) -> None:
             seen.add(key)
             merged.append(name.strip())
     merge_to.synonyms = ", ".join(merged) or None
+
+
+def _forget_done_checks(session, *artists) -> None:
+    from utils.database.done_checks import forget
+    ids = [getattr(artist, "id", None) for artist in artists]
+    if session is None or None in ids:
+        return
+    forget(ids, DONE_CHECK_ARTIST, session=session)
+    forget([song_id for (song_id,) in session.query(Song.id).filter(Song.artist_id.in_(ids))], session=session)
 
 
 def set_artist_synonyms(artist: Artist, names) -> str | None:

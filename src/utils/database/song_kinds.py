@@ -22,7 +22,6 @@ Covers (songs.covered_artist_id / covered_title, or a title still saying
 import re
 
 from config.constants import (
-    FULL_ALBUM_IGNORE_FILE,
     FULL_ALBUM_MIN_DURATION_S,
     FULL_ALBUM_TITLE_MARKERS,
     SONG_KIND_FULL_ALBUM,
@@ -37,9 +36,7 @@ from utils.common.project_names import is_project_of
 from utils.database.albums import is_singles
 from utils.database.datatables import Song
 from utils.database.genres import is_known_genre
-from utils.common.json_file import read_json, write_json
 
-_IGNORE_PATH = FULL_ALBUM_IGNORE_FILE
 
 _PLAIN_VERSION_WORD_RE = re.compile(r"(?:^| )(?:version|wersja)(?: |$)")
 _NORMALIZED_MARKERS = sorted({normalize(m) for m in FULL_ALBUM_TITLE_MARKERS}, key=len, reverse=True)
@@ -180,11 +177,3 @@ def full_album_filter():
     """SQLAlchemy filter for full-album rows."""
     return Song.kind == SONG_KIND_FULL_ALBUM
 
-
-def load_full_album_ignore_list() -> set[int]:
-    """Song ids the owner said aren't full albums."""
-    return {i for i in read_json(_IGNORE_PATH, []) if isinstance(i, int)}
-
-
-def add_to_full_album_ignore_list(song_ids: list[int]) -> None:
-    write_json(_IGNORE_PATH, sorted(load_full_album_ignore_list() | set(song_ids)))

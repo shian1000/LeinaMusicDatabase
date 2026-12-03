@@ -72,8 +72,8 @@ def _run(session, monkeypatch, room=50, tick=lambda choices: [c.value for c in c
 
     monkeypatch.setattr(years, "first_appearance_year", first_appearance_year)
     monkeypatch.setattr(years, "require_global_database_sessions", lambda: (session, None))
-    monkeypatch.setattr(years, "song_ids_with_tag", lambda tag: set(checked))
-    monkeypatch.setattr(years, "add_tag_to_songs", lambda ids, tag: tagged.extend(ids))
+    monkeypatch.setattr(years, "done_ids", lambda step: set(checked))
+    monkeypatch.setattr(years, "mark_done", lambda step, ids: tagged.extend(ids))
 
     def checkbox(_question, choices):
         shown.extend(choice.title for choice in choices)

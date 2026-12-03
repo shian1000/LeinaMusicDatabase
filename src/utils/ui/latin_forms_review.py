@@ -23,6 +23,7 @@ from utils.database.latin_names import (
     suggest_latin_for,
 )
 from utils.common.output import escape, review_header, show
+from utils.database.done_checks import done_ids, mark_done
 
 _KIND_LABELS = {ARTIST: "Artists", ALBUM: "Albums", SONG: "Songs"}
 
@@ -83,8 +84,9 @@ def _accept_suggestions(candidates: list[LatinCandidate]) -> set:
     return set(selected)
 
 
-def _type_the_rest(candidates: list[LatinCandidate]) -> int:
-    """One by one, each saved as soon as it's typed. Returns how many."""
+def _type_the_rest(candidates: list[LatinCandidate]) -> tuple[int, list]:
+    """One by one, each saved as soon as it's typed. Returns how many, and
+    the candidates shown."""
     show("Type each Latin form (the suggestion, if any, is filled in). "
           "Leave it empty to skip that one, Ctrl+C to stop.")
 
@@ -92,8 +94,14 @@ def _type_the_rest(candidates: list[LatinCandidate]) -> int:
         set_latin_form(candidate.row, typed)
         submit_global_database_session()
 
-    return type_each(candidates, lambda c: f"[yellow]{escape(c.name)}[/yellow]  [dim]({c.kind}, {escape(c.context)})[/dim]",
-                     "Latin form:", save, default=lambda c: c.suggestion or "")
+    reached = []
+
+    def describe(candidate) -> str:
+        reached.append(candidate)
+        return f"[yellow]{escape(candidate.name)}[/yellow]  [dim]({candidate.kind}, {escape(candidate.context)})[/dim]"
+
+    saved = type_each(candidates, describe, "Latin form:", save, default=lambda c: c.suggestion or "")
+    return saved, reached
 
 
 def fill_latin_forms() -> None:
@@ -102,7 +110,9 @@ def fill_latin_forms() -> None:
     if kinds is None:
         show("Nothing picked.")
         return
-    candidates = missing_latin_forms(session, kinds) if kinds else []
+    # Not the names the owner went through already (checks.db)
+    done = {kind: done_ids("latin_forms", kind, session) for kind in _KIND_LABELS}
+    candidates = [c for c in (missing_latin_forms(session, kinds) if kinds else []) if c.row.id not in done[c.kind]]
     if not candidates:
         show("Every name in another alphabet already has a Latin form.")
         return
@@ -114,7 +124,14 @@ def fill_latin_forms() -> None:
     without = sum(1 for c in rest if not c.suggestion)
     if not ask_yes_no(f"Go through the other {len(rest)} one by one ({without} without a suggestion)?"):
         return
-    saved = _type_the_rest(rest)
+    saved, reached = _type_the_rest(rest)
+    # Left empty one by one: done without a Latin form. The last one reached
+    # may be where Ctrl+C stopped, so it's asked again.
+    if reached and not latin_of(reached[-1].row):
+        reached.pop()
+    for kind in _KIND_LABELS:
+        mark_done("latin_forms", [c.row.id for c in reached if c.kind == kind], kind, session)
+    submit_global_database_session()
     show(f"Saved {saved} Latin form(s).")
 
 

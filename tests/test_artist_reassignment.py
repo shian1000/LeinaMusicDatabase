@@ -581,8 +581,8 @@ def test_spell_check_never_auto_renames_onto_an_existing_artist(session, ui, mon
     sting, caps = _artist(session, "Sting"), _artist(session, "STING")
     song = _song(session, "Fields of Gold", caps)
     monkeypatch.setattr(md, "get_songs_from_db_session", lambda *a: [song])
-    monkeypatch.setattr(md, "song_ids_with_tag", lambda tag: set())
-    monkeypatch.setattr(md, "add_tag_to_song", lambda *a: None)
+    monkeypatch.setattr(md, "done_ids", lambda step: set())
+    monkeypatch.setattr(md, "mark_done", lambda *a: None)
     monkeypatch.setattr(md, "_find_local_spellcheck_match", lambda s: None)
     monkeypatch.setattr(md, "is_full_album", lambda s: False)
     monkeypatch.setattr(md, "submit_global_database_session", session.flush)
@@ -607,8 +607,8 @@ def test_spell_check_unattended_renames_by_its_rule_and_leaves_the_rest_unchecke
     song = _song(session, "Feilds of Gold", _artist(session, "Stingg"))
     tagged = []
     monkeypatch.setattr(md, "get_songs_from_db_session", lambda *a: [song])
-    monkeypatch.setattr(md, "song_ids_with_tag", lambda tag: set())
-    monkeypatch.setattr(md, "add_tag_to_song", lambda s, tag: tagged.append(s))
+    monkeypatch.setattr(md, "done_ids", lambda step: set())
+    monkeypatch.setattr(md, "mark_done", lambda step, ids: tagged.extend(ids))
     monkeypatch.setattr(md, "_find_local_spellcheck_match", lambda s: None)
     monkeypatch.setattr(md, "is_full_album", lambda s: False)
     monkeypatch.setattr(md, "submit_global_database_session", session.flush)
@@ -624,7 +624,7 @@ def test_spell_check_unattended_renames_by_its_rule_and_leaves_the_rest_unchecke
     assert song.title == "Fields of Gold"
     assert song.artist.name == ("Sting" if rule_on else "Stingg")
     # Marked spell checked only once both corrections are answered
-    assert tagged == ([song] if rule_on else [])
+    assert tagged == ([song.id] if rule_on else [])
 
 
 def test_songs_loaded_before_a_merge_follow_it(session, monkeypatch):
@@ -687,13 +687,13 @@ def test_spell_check_doesnt_propose_a_case_only_change(session, monkeypatch):
     song = _song(session, "Pif-Paf", _artist(session, "Đurđevdan Band"))
     tagged = []
     monkeypatch.setattr(md, "get_songs_from_db_session", lambda *a: [song])
-    monkeypatch.setattr(md, "song_ids_with_tag", lambda tag: set())
-    monkeypatch.setattr(md, "add_tag_to_song", lambda s, tag: tagged.append(s))
+    monkeypatch.setattr(md, "done_ids", lambda step: set())
+    monkeypatch.setattr(md, "mark_done", lambda step, ids: tagged.extend(ids))
     monkeypatch.setattr(md, "_find_local_spellcheck_match", lambda s: None)
     monkeypatch.setattr(md, "is_full_album", lambda s: False)
     monkeypatch.setattr(md, "submit_global_database_session", session.flush)
     monkeypatch.setattr(md, "check_spelling", lambda a, t: {"corrected_artist": "Durdevdan Band",
-                                                            "corrected_title": "Pif-paf"})
+                                                            "corrected_title": "Pif-paf", "found": True})
     monkeypatch.setattr(md, "_MENU_SPELLCHECK_CACHE", {})
     from utils.database import database_sessions
     monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", (session, None))
@@ -703,4 +703,4 @@ def test_spell_check_doesnt_propose_a_case_only_change(session, monkeypatch):
 
     assert script.log == []  # nothing asked
     assert (song.title, song.artist.name) == ("Pif-Paf", "Đurđevdan Band")
-    assert tagged == [song]  # checked: nothing left to ask
+    assert tagged == [song.id]  # checked: nothing left to ask

@@ -48,6 +48,8 @@ USER_TRACK = "user"
 FILES_TRACK = "files"
 # migrations/lyrics/ - songs' lyrics (utils/database/lyrics_store.py)
 LYRICS_TRACK = "lyrics"
+# migrations/checks/ - which step is done with which song (utils/database/done_checks.py)
+CHECKS_TRACK = "checks"
 
 MIGRATIONS_ROOT = Path(__file__).resolve().parents[3] / "migrations"
 DB_FILES = {
@@ -56,6 +58,7 @@ DB_FILES = {
     # Created by initialize_db(), never adopted: it has schema_version from the start
     FILES_TRACK: BACKED_UP_DB_FILES[FILES_TRACK],
     LYRICS_TRACK: BACKED_UP_DB_FILES[LYRICS_TRACK],
+    CHECKS_TRACK: BACKED_UP_DB_FILES[CHECKS_TRACK],
 }
 
 

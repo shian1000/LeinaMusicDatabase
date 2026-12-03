@@ -446,6 +446,29 @@ non-trivial work in that area.
   confirms goes on the list (`list_album_work()`: ticked in "Resolve soundtrack album names", or
   saved from Albums' soundtrack guesses; its other spellings as aliases). Seeded 2026-11-18 from
   the catalog's OST albums by hand - real bands left out ("Beck", "AIR").
+  `done_checks.py` — `checks.db` (a sixth file next to music.db, `migrations/checks/`, backed up
+  and migrated with the others, never copied for Leina Radio nor published): which step
+  (`constants.DONE_CHECK_LABELS` = the Run all keys plus `spelling_duplicates`, `stored_years`) is
+  done with which song / artist / album, so it never looks at it again - Run all, its menu entry
+  and the timer alike (owner, 2026-12-02: a lookup that found nothing is done too). A step reads
+  `done_ids(step, kind)` before its scan and calls `mark_done()` for what it looked at once nothing
+  about it waits for an answer (a proposal nobody answered unattended stays unmarked). Marks and
+  `forget()` wait on the music session and reach the file only when it commits (rollback drops
+  them; a listener on the session factory, and on any session a mark is queued on). A song whose
+  title or main artist changes, an artist renamed (and its songs), an album retitled lose their
+  marks at that commit (`_after_flush()`; synonyms only the artist's, a song's album text only the
+  album steps'); the step that made the change marks after it and keeps its own. Every artist
+  merge forgets both artists' songs (`merge_artist_synonyms()`), new lyrics forget the song's
+  Languages mark (`save_lyrics()`). `forget_when_changed(step, fingerprint(...))`: Clean names'
+  marks hold while Settings → "Name cleanup"'s switches stay, the showcase step's while its word
+  list does; the projects' dictionary changing calls `forget_step("projects")`. Song actions →
+  "Remove check protection" forgets every step of the songs, Manage database → "Look at everything
+  again (forget finished steps)" whole steps. A new whole-catalog step marks too, or it repeats its
+  work on every run. Created on first use, moving tag.db's old markers (`spellchecked` → spell_check,
+  `album_checked` → clean_names, `project_checked`, `cover_checked`, `version_checked`,
+  `year_checked` → stored_years; then deleted from tag.db) and the `data/*.json` "remembered"
+  lists in (`import_old_marks()`; the JSON files stay, no longer read). Tests get a fresh one each
+  (`conftest.own_checks_db`).
   `song_kinds.py` — `songs.kind` (migration 0014, `'full_album'` = a whole album in one recording),
   written only by `set_song_kind()`; `songs_for_entry()` is the rule every song matcher applies so
   a track never matches the full album of its name. Details: `docs/data-model.md`,
@@ -486,16 +509,16 @@ non-trivial work in that area.
   reject the request(s)": `merge_instead_of_deleting()` returns a `SongsToDelete` list, and every
   caller runs `reject_requests_before_deleting()` after its yes and before `delete_db_entry()` (a
   new song-deleting path must too).
-  The groups left unticked can be remembered on a yes (`data/song_duplicate_ignore.json`, sets of
-  song ids); a group is left out while all its songs were in one remembered group.
+  The groups left unticked can be remembered on a yes (checks.db, below); a group is left out
+  while all its songs are marked.
   `showcase.py` — `artists.showcase_hidden` (migration 0028, 1 = Leina Radio keeps the artist's
   songs off Home's "Nowe w bazie" and Odkrywaj; public): only ever the owner's decision, per artist.
   Manage database → "Find artists to keep off Leina Radio's showcase" (`utils/ui/showcase_review.py`,
   the Run all step `showcase_artists`, a clean-up with **no** automation rule: unattended it marks
   nothing and remembers no "no") lists the artists of songs whose title / Latin form holds a word
   of the owner's `src/config/showcase_words.txt` (stems / word starts / whole words, masked
-  "f*ck" too), none ticked; the unticked are remembered as (artist id, song id) pairs in
-  `data/showcase_ignore.json`. Merges keep the flag (`merge_artist_synonyms()`); `divide_artist()`
+  "f*ck" too), none ticked; the songs asked about are marked done in checks.db once answered (a
+  changed word list forgets them). Merges keep the flag (`merge_artist_synonyms()`); `divide_artist()`
   and `apply_artist_split()` hand it to the parts (`inherit_showcase_flag()`), which the menus ask
   about (`confirm_inherited_flags()`). [Handoff](docs/handoffs/showcase-hidden-for-musicdatabaseapp.md), the app's: MusicDatabaseApp
   `docs/handoffs/musicdatabase-showcase-artists.md`.
@@ -506,7 +529,7 @@ non-trivial work in that area.
   swapped" (`artist_identity.find_swapped_in_catalog()`, `utils/ui/swapped_song_review.py`, also a
   Run all step): a title that is another artist's name by an artist with no other song; exact name
   keys only (fuzzy against every artist is too slow), unticked ones remembered on a yes
-  (`data/swapped_song_ignore.json`). Most hits on the real catalog are one-song artists with a
+  (checks.db). Most hits on the real catalog are one-song artists with a
   title that happens to be a band's name - it only asks, never fixes unticked.
   Artist rows nothing uses (no credit, no cover of them, no song on their albums - left by song
   deletions, `set_primary_artist()` / Leina Radio's corrections that keep the old row, a "Keep" in
@@ -516,7 +539,7 @@ non-trivial work in that area.
   albums (`albums.delete_empty_album()`), or merged into an artist with songs they look like
   (`artists_look_same()`, unticked; "Pan" → "Span" is one such false look-alike) - or, a second
   unticked row for each, deleted as a misspelling with its name not kept ("egenda"), kept ones
-  remembered in `data/songless_artist_ignore.json`. `artists_look_same()` costs ~2 ms a pair, so a
+  remembered in checks.db. `artists_look_same()` costs ~2 ms a pair, so a
   scan against every artist gates it (`_may_reach()`, shared words) first.
   `song_artists.py` — the only way to read/query a song's artists (primary `songs.artist_id` +
   `additional_song_artists`, role `main`/`feat`): labels, search filters, YouTube credits, and
@@ -534,8 +557,8 @@ non-trivial work in that area.
   albums" and "Fill incomplete albums" (`utils/ui/album_tracks_review.py`; a Run all step after
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
-  `album_tracks` is off) - albums looked up are remembered in
-  `data/album_tracks_checked.json` for `ALBUM_TRACKS_RETRY_DAYS`. `inbox_album_requests.py` reads
+  `album_tracks` is off) - albums looked up are marked done in
+  checks.db (one whose changes nobody answered unattended only waits as a recent miss). `inbox_album_requests.py` reads
   Leina Radio's `album_requests` (a "[album]" line of a song list file): never decided by the
   automatic pass, the review asks them before the songs to add (fetch / correct / reject / skip),
   a rejection goes to music.db's public `rejected_album_requests`
@@ -594,7 +617,8 @@ non-trivial work in that area.
   Unreferenced blobs go only after 24 h (the phone uploads before the PUT naming it). Details:
   `docs/runbooks/database.md` → "Covers on the phone".
   Moods ("Nastroje" on the phone): `tags.kind` (`'mood'` / `'marker'`) in tag.db and user.db.
-  `spellchecked` / `album_checked` / `project_checked` / `cover_checked` are markers and must never show up as moods. Names are unique per
+  A marker (a tag added by hand; the steps' old `spellchecked` / ... markers moved to checks.db)
+  must never show up as a mood. Names are unique per
   file across kinds. A user's own moods sync like playlists through `mood_sync.py`
   (standard-library, built on `playlist_sync.py`, own `mood_revision` counter, same-name moods
   merged). `moods.py` owns global moods (tag.db), promoting a user's mood into one, and applying
@@ -646,8 +670,8 @@ non-trivial work in that area.
   collected one's address looked registered and never logged (flaky in tests, one factory each). `artist_splitting.py` —
   splitting a joined name ("A feat. B", "A x B") into separate artists, always behind the
   `review_artist_splits()` batch review (Manage database → "Split joined artist names", and at the
-  end of every `run_import_batch()` for the artists it created); rejected names persist in
-  `data/artist_split_ignore.json`. Schema and split rules: `docs/data-model.md`.
+  end of every `run_import_batch()` for the artists it created); rejected names are marked done
+  in checks.db (by artist id). Schema and split rules: `docs/data-model.md`.
 - `src/musicdatabase_core/` — what this program shares with MusicDatabaseWired
   ([ADR-0006](docs/decisions/0006-lite-sharing-server.md)): `account_auth`, `user_covers`, the `*_sync`
   modules and `global_mood_log`, plus `accounts.py` (making an account), `user_schema.py` (applying
@@ -996,10 +1020,11 @@ non-trivial work in that area.
   None = unknown) make one of the owner's own rules hold ("My rules": blocks "fact op value", all
   must hold, `automation_settings.user_rule_taking()`); a yes/no question answers yes the same two
   ways, else no; typing and picking return nothing, and a step marks as looked at only `prompts.decided()` items, so
-  the rest is asked at the next Run all. A lookup run unattended leaves out the songs it left
-  without a value within `AUTOMATION_LOOKUP_RETRY_DAYS` (`automation_settings.recent_misses()` /
-  `remember_misses()`, `data/automation_misses.json`), so it doesn't ask the same sites every few
-  minutes - a proposal of a list no rule took counts so too, for the timer; the menu's own runs and
+  the rest is asked at the next Run all. What a step looked at and settled - found something,
+  found nothing, or an answered proposal - is done for good (checks.db, `done_checks.py` in the
+  Module map). Only a proposal no rule took waits: the timer leaves such songs out for
+  `AUTOMATION_LOOKUP_RETRY_DAYS` (`automation_settings.recent_misses()` / `remember_misses()`,
+  `data/automation_misses.json`), so it doesn't ask the same sites every few minutes; the menu's own runs and
   mdcli's (`prompts.skips_recent_misses()`: unattended but not `scripted()`) still try them, so a
   second `run-all` pass with answers is offered the first pass's unanswered lists again (2026-12-02). So such a step never calls `questionary` or `input()`
   outside a guard, and a new list in it passes a `rule=` (with a label saying which items it
@@ -1102,7 +1127,9 @@ non-trivial work in that area.
   user's private `user.db` is a third kind, on the data drive (`Settings.users_dir`), with its own migration
   track `migrations/user/` — see the `users.py` Module map entry. `files.db` (the music library
   index, `migrations/files/`, next to music.db) is a fourth, `lyrics.db` (songs' lyrics,
-  `migrations/lyrics/`, never published) a fifth. Those files and tag.db point at
+  `migrations/lyrics/`, never published) a fifth, `checks.db` (which step is done with which
+  song, `migrations/checks/`, never shared; its song ids are never reused, so it isn't replayed)
+  a sixth. Those files and tag.db point at
   `songs.id` with plain integers, so deleting or merging a song must go through the ORM (or log
   itself via `song_references.py`), and `songs.id` must never be set or reused by hand. `datatables.py` /
   `tag_db_manager.py` are the schema's source of truth for the *current* shape; schema history is

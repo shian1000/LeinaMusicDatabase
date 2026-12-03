@@ -9,7 +9,8 @@ The plan itself: utils/database/album_tracks.py."""
 
 import questionary
 
-from config.constants import ALBUM_TRACKS_RETRY_DAYS
+from config.constants import DONE_CHECK_ALBUM
+from utils.common.automation_settings import recent_misses, remember_misses
 from utils.common.output import ok, review_header, say, warn
 from utils.database.album_tracks import (
     ON_ALBUM,
@@ -22,7 +23,6 @@ from utils.database.album_tracks import (
     place_added_song,
     plan_album,
     put_on_album,
-    remember_checked,
     song_count,
     update_album_row,
 )
@@ -30,7 +30,8 @@ from utils.database.database_sessions import require_global_database_sessions, s
 from utils.database.datatables import Song
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.discoveries.discovery_settings import TRACKLISTS
-from utils.ui.prompts import stop_requested, tick_items
+from utils.database.done_checks import done_ids, mark_done
+from utils.ui.prompts import skips_recent_misses, stop_requested, tick_items, unattended_now
 
 
 def _modules():
@@ -168,13 +169,17 @@ def fill_incomplete_albums() -> None:
     """Manage database -> "Fill incomplete albums", a Run all step: every
     album with fewer songs than its total (or no total yet), up to Settings ->
     "Max songs to process per fetch" albums, those with most songs first;
-    each looked up at most once in ALBUM_TRACKS_RETRY_DAYS."""
+    each looked up once ("incomplete_albums" in checks.db), found or not -
+    but one whose changes nobody answered is asked again."""
     from utils.discoveries.discoveries_manager import discover_album_tracks
     modules = _modules()
     if not modules:
         return
     session, _ = require_global_database_sessions()
-    albums = incomplete_albums(session, ALBUM_TRACKS_RETRY_DAYS)[:load_max_songs_per_fetch()]
+    skip = done_ids("incomplete_albums", DONE_CHECK_ALBUM)
+    if skips_recent_misses():  # the automation: not the changes nobody answered lately
+        skip |= recent_misses("incomplete_albums")
+    albums = incomplete_albums(session, skip)[:load_max_songs_per_fetch()]
     if not albums:
         say("No album to fill in.")
         return
@@ -193,8 +198,12 @@ def fill_incomplete_albums() -> None:
         plan = plan_album(session, album.artist, album.title, search.match, album)
         if plan.changes:
             plans.append(plan)
+    # Unattended, nothing is added (the rule is off by default): those albums wait
+    waiting = {plan.album.id for plan in plans if plan.album is not None} if unattended_now() else set()
+    if waiting:
+        remember_misses("incomplete_albums", waiting)
+    mark_done("incomplete_albums", [album_id for album_id in looked if album_id not in waiting], DONE_CHECK_ALBUM)
     submit_global_database_session()  # the totals
-    remember_checked(looked)
     if not plans:
         say("Nothing to add.")
         return

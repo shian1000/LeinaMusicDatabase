@@ -11,7 +11,7 @@ from utils.ui.prompts import ask_typed, ask_yes_no, decided, stop_requested, tic
 from utils.database.database_getter import get_known_album_year, get_songs_missing_year
 from utils.database.database_management import edit_db_entry
 from utils.database.datatables import Artist, Song
-from utils.database.tags_management import add_tag_to_songs, song_ids_with_tag
+from utils.database.done_checks import done_ids, mark_done
 from utils.common.debug import slog
 from menu.song_actions import edit_songs_menu
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
@@ -26,7 +26,7 @@ from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.discoveries.discovery_settings import YEARS
 from utils.database.latin_names import artist_match_synonyms
 from config.constants import (SINGLES_ALBUM, MANUAL_YEAR_SAMPLE_SONGS, MUSICBRAINZ_REISSUE_AFTER_YEARS,
-                              SONG_KIND_FULL_ALBUM, YEAR_CHECKED_TAG)
+                              SONG_KIND_FULL_ALBUM)
 from utils.common.normalizer import compare, normalize
 from utils.common.script_utils import cyrillic_search_variant
 from utils.common.version_names import lookup_fits_version, version_needing_own_release
@@ -69,10 +69,11 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
     # its songs gets that year, before the per-fetch cap so it never uses
     # up a slot meant for a network lookup.
     touched_songs = _fill_years_known_in_database(songs_objects)
-    songs_objects = [song for song in songs_objects if song.year is None]
-    if skips_recent_misses():  # the automation: not the songs it found nothing for lately
-        missed = recent_misses("years")
-        songs_objects = [song for song in songs_objects if song.id not in missed]
+    # Not the songs looked up already, whatever was found (checks.db)
+    missed = done_ids("years")
+    if skips_recent_misses():  # the automation: not the years no rule took lately
+        missed |= recent_misses("years")
+    songs_objects = [song for song in songs_objects if song.year is None and song.id not in missed]
     if not songs_objects:
         return touched_songs, 0
 
@@ -163,7 +164,6 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
                 if stop_requested():  # the automation: its time is up, or the app waits
                     print("\nStopped - the years found so far are saved.")
                     break
-                looked_at += songs
                 print()
                 print(f"Checking release year for {'single ' if single else ''}{YELLOW}{label}{RESET}")
                 stored = release_year_from_stored_link(songs)
@@ -175,6 +175,7 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
                 # A Spotify page the owner stored, a project's release: the
                 # recording's own, not one found by its title
                 _collect(label, result, songs, results, review_results, own_release=bool(stored) or project)
+                looked_at += songs  # after the lookup: one Ctrl+C stopped isn't done
         except KeyboardInterrupt:
             # The lookups are slow (a browser per module): keep what was found
             print("\nStopped - the years found so far are saved.")
@@ -205,8 +206,12 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
                         edit_db_entry(song, "year", str(year))
                         touched_songs.append(song)
 
-    if unattended_now():
-        remember_misses("years", [song.id for song in looked_at if song.year is None])
+    # Done, found or not - but an unsure year nobody answered waits for the owner
+    waiting = {song.id for _, _, songs, _, _ in review_results for song in songs
+               if song.year is None} if unattended_now() else set()
+    if waiting:
+        remember_misses("years", waiting)
+    mark_done("years", [song.id for song in looked_at if song.id not in waiting])
     return touched_songs, len(looked_at)
 
 
@@ -414,7 +419,7 @@ def _check_stored_years(room: int, skip: set) -> list:
     with several years is checked song by song, each changed on its own:
     then the album text is usually wrong for some of its songs (Kasabian's
     "Club Foot" 2004 under "West Ryder Pauper Lunatic Asylum" with "Fire"
-    2009 - asked by "Club Foot", all three got 2004). The songs not checked yet (YEAR_CHECKED_TAG in tag.db) apart from `skip`
+    2009 - asked by "Club Foot", all three got 2004). The songs not checked yet ("stored_years" in checks.db) apart from `skip`
     (step 1's), whole groups up to `room` songs a run (at least one group).
     Versions, a project's recordings and full albums are left out (their
     titles would find the original's recordings); a song MusicBrainz
@@ -423,7 +428,7 @@ def _check_stored_years(room: int, skip: set) -> list:
         print("The stored years are checked next time: this run's max songs per fetch went on the missing ones.")
         return []
     session, _ = require_global_database_sessions()
-    checked = song_ids_with_tag(YEAR_CHECKED_TAG) | skip
+    checked = done_ids(_STORED_YEARS) | skip
     if skips_recent_misses():  # the automation: not the changes no rule took lately
         checked |= recent_misses(_STORED_YEARS)
     groups = defaultdict(list)
@@ -486,8 +491,8 @@ def _check_stored_years(room: int, skip: set) -> list:
     answered = decided(proposals, picked)
     if unattended_now():
         remember_misses(_STORED_YEARS, asked - {song.id for group, _ in answered for song in group})
-    add_tag_to_songs([song.id for song in looked_at if song.id not in asked]
-                     + [song.id for group, _ in answered for song in group], YEAR_CHECKED_TAG)
+    mark_done(_STORED_YEARS, [song.id for song in looked_at if song.id not in asked]
+              + [song.id for group, _ in answered for song in group])
     print(f"Checked {len(looked_at)} stored year(s), changed {len(changed)}.")
     return changed
 

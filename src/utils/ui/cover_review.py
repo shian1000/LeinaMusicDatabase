@@ -1,12 +1,11 @@
 """Manage database -> "Find covers": the stored songs whose titles say they're
 covers (utils/database/covers.py) in one checkbox list, and Song actions -> "Set
-covered artist". The list goes through songs not looked at yet (COVER_CHECKED_TAG
+covered artist". The list goes through songs not looked at yet ("covers" in checks.db
 in tag.db). Wherever a cover is marked, the owner ticks the translated ones
 (songs.cover_translated, "Set translated cover"): their lyrics are then looked
 up only as their own."""
 import questionary
 
-from config.constants import COVER_CHECKED_TAG
 
 from utils.common.cover_names import cover_credit, covered_artist_name, title_with_cover
 from utils.common.output import error, escape, review_header, say, show, styled
@@ -15,7 +14,7 @@ from utils.database.covers import (apply_cover_proposal, artist_named, find_cove
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
 from utils.database.lyrics_store import ModuleMiss, forget_lookups, lyrics_db_session, stored_lyrics
-from utils.database.tags_management import add_tag_to_songs, song_ids_with_tag
+from utils.database.done_checks import done_ids, mark_done
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, decided, tick_items, unattended_now
 from utils.ui.song_colors import song_tokens
@@ -32,8 +31,12 @@ def review_covers() -> None:
     list; those naming a stored artist are ticked. Songs only saying "cover"
     are listed for "Set covered artist" and stay unchecked."""
     session, _ = require_global_database_sessions()
-    checked = song_ids_with_tag(COVER_CHECKED_TAG)
+    checked = done_ids("covers")
     proposals, unnamed = find_covers(session, checked)
+    # The songs with nothing to ask about are done (checks.db)
+    asked = {proposal.song.id for proposal in proposals} | {song.id for song in unnamed}
+    mark_done("covers", [song_id for (song_id,) in session.query(Song.id)
+                         if song_id not in checked and song_id not in asked])
     if proposals:
         review_header(f"{len(proposals)} song(s) are covers",
                       "Ticked ones are marked, and renamed as shown after the arrow.",
@@ -44,15 +47,17 @@ def review_covers() -> None:
                             facts=lambda p: {"certain": p.certain, "covered_artist_exists": p.covered is not None,
                                              "performer_differs": bool(p.performer)})
         if picked is None:
-            say("Cancelled, nothing marked as checked.")
+            submit_global_database_session()
+            say("Cancelled, the songs listed aren't marked as checked.")
             return
         for proposal in picked:
             apply_cover_proposal(session, proposal)
-        add_tag_to_songs([proposal.song.id for proposal in decided(proposals, picked)], COVER_CHECKED_TAG)
+        mark_done("covers", [proposal.song.id for proposal in decided(proposals, picked)])
         submit_global_database_session()
         say(f"Marked {len(picked)} song(s)." if picked else "Nothing picked.")
         tick_translated([proposal.song for proposal in picked])
     else:
+        submit_global_database_session()
         say("No new covers found by their titles.")
     if unnamed:
         say(f"{len(unnamed)} song(s) say they're covers but not whose:")
@@ -75,7 +80,7 @@ def name_unnamed_covers(songs: list[Song]) -> None:
         if not answer:
             continue
         if answer == "-":
-            add_tag_to_songs([song.id], COVER_CHECKED_TAG)
+            mark_done("covers", [song.id])
             not_covers += 1
             continue
         try:

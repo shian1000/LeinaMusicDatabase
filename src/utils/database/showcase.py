@@ -5,9 +5,9 @@ Odkrywaj, the places it fills with songs nobody picked: `artists.showcase_hidden
 Always the owner's decision, per artist. Manage database -> "Find artists to
 keep off Leina Radio's showcase" (utils/ui/showcase_review.py) offers every
 artist credited on a song whose title or Latin form holds a swear word of the
-owner's list (src/config/showcase_words.txt), nothing ticked. An artist left
-unticked is remembered with the songs it was asked about, (artist id, song id)
-pairs in data/showcase_ignore.json, so only a new matching song asks again.
+owner's list (src/config/showcase_words.txt), nothing ticked. Every song
+looked at once the owner answered is done ("showcase_artists" in checks.db),
+so only a new matching song asks again - or a changed word list.
 Merges keep the flag (song_artists.merge_artist_synonyms()); a divided artist's
 parts take it and are asked (inherit_showcase_flag()). Never public data of its
 own: the phone only reads the column (MusicDatabaseApp
@@ -20,13 +20,11 @@ from pathlib import Path
 
 from sqlalchemy.orm import selectinload
 
-from config.constants import SHOWCASE_IGNORE_FILE, SHOWCASE_WORDS_FILE
-from utils.common.json_file import read_json, write_json
+from config.constants import SHOWCASE_WORDS_FILE
 from utils.common.normalizer import normalize
 from utils.database.datatables import AdditionalSongArtist, Artist, Song
 from utils.database.song_artists import song_all_artists
 
-_IGNORE_PATH = SHOWCASE_IGNORE_FILE
 _WORDS_PATH = Path(__file__).resolve().parents[2] / "config" / SHOWCASE_WORDS_FILE
 # The word list's sections, by the start of their heading
 _SECTIONS = {"anywhere": "anywhere", "start": "start", "whole": "whole"}
@@ -75,43 +73,29 @@ class ShowcaseCandidate:
     words: list[str] = field(default_factory=list)
 
 
-def find_showcase_candidates(session, words: dict | None = None) -> list[ShowcaseCandidate]:
+def find_showcase_candidates(session, words: dict | None = None, skip=frozenset()) -> list[ShowcaseCandidate]:
     """Every artist not kept off yet credited (main or featured) on a song
     whose title or Latin form holds a listed word, with those songs - leaving
-    out the songs the owner already declined for that artist. By artist name."""
+    out the songs of `skip` (ids looked at already). By artist name."""
     words = words or load_words()
-    declined = load_declined()
     by_artist: dict[int, ShowcaseCandidate] = {}
     songs = session.query(Song).options(
         selectinload(Song.artist),
         selectinload(Song.additional_artist_links).selectinload(AdditionalSongArtist.artist)).all()
     for song in songs:
+        if song.id in skip:
+            continue
         found = swear_words(song.title, words) + swear_words(song.title_latin, words)
         if not found:
             continue
         for artist in song_all_artists(song):
-            if artist.showcase_hidden or (artist.id, song.id) in declined:
+            if artist.showcase_hidden:
                 continue
             candidate = by_artist.setdefault(artist.id, ShowcaseCandidate(artist))
             if song not in candidate.songs:
                 candidate.songs.append(song)
                 candidate.words.extend(w for w in found if w not in candidate.words)
     return sorted(by_artist.values(), key=lambda c: normalize(c.artist.name))
-
-
-def load_declined() -> set[tuple[int, int]]:
-    """(artist id, song id) pairs the owner left unticked."""
-    return {(pair[0], pair[1]) for pair in read_json(_IGNORE_PATH, [], "showcase ignore list")
-            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(i, int) for i in pair)}
-
-
-def remember_declined(candidates: list[ShowcaseCandidate]) -> int:
-    """Remembers each candidate with the songs it was asked about; returns
-    how many pairs are new."""
-    old = load_declined()
-    pairs = old | {(c.artist.id, song.id) for c in candidates for song in c.songs}
-    write_json(_IGNORE_PATH, sorted([list(pair) for pair in pairs]))
-    return len(pairs) - len(old)
 
 
 def set_showcase_hidden(artists, hidden: bool) -> list[Artist]:

@@ -15,7 +15,7 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
 from utils.database import artist_splitting as split
-from utils.database import showcase
+from utils.database import done_checks, showcase
 from utils.database.datatables import Artist, Base, Song
 from utils.database.song_artists import add_additional_artist, merge_artist_synonyms
 from utils.ui import prompts
@@ -29,13 +29,6 @@ def session():
     s = sessionmaker(bind=engine)()
     yield s
     s.close()
-
-
-@pytest.fixture(autouse=True)
-def ignore_file(tmp_path, monkeypatch):
-    path = tmp_path / "showcase_ignore.json"
-    monkeypatch.setattr(showcase, "_IGNORE_PATH", path)
-    return path
 
 
 def _song(session, title, artist, title_latin=None):
@@ -90,11 +83,11 @@ def test_a_declined_artist_is_asked_again_only_for_a_new_song(session):
     artist = _artist(session, "Meredith Brooks")
     old = _song(session, "Bitch", artist)
     (candidate,) = showcase.find_showcase_candidates(session)
-    assert showcase.remember_declined([candidate]) == 1
-    assert showcase.find_showcase_candidates(session) == []
+    assert candidate.songs == [old]
+    assert showcase.find_showcase_candidates(session, skip={old.id}) == []  # looked at already
 
     new = _song(session, "Bitch (Live)", artist)
-    (candidate,) = showcase.find_showcase_candidates(session)
+    (candidate,) = showcase.find_showcase_candidates(session, skip={old.id})
     assert candidate.songs == [new] and old not in candidate.songs
 
 
@@ -124,10 +117,10 @@ def test_ticked_artists_are_marked_unticked_remembered(session, monkeypatch):
     assert review.review_showcase_artists() == 1
 
     assert prodigy.showcase_hidden == 1 and brooks.showcase_hidden == 0
-    assert showcase.load_declined() == {(brooks.id, brooks_song.id)}
+    assert brooks_song.id in done_checks.done_ids("showcase_artists")
 
 
-def test_nobody_answering_marks_nothing_and_remembers_no_no(session, monkeypatch, ignore_file):
+def test_nobody_answering_marks_nothing_and_remembers_no_no(session, monkeypatch):
     artist = _artist(session, "The Prodigy")
     _song(session, "Smack My Bitch Up", artist)
     _patch_sessions(monkeypatch, session)
@@ -136,7 +129,7 @@ def test_nobody_answering_marks_nothing_and_remembers_no_no(session, monkeypatch
         assert review.review_showcase_artists() == 0
 
     assert artist.showcase_hidden == 0 and taken == []
-    assert not ignore_file.exists()
+    assert done_checks.done_ids("showcase_artists") == set()
 
 
 def test_the_step_runs_in_run_all_and_with_the_clean_ups():

@@ -420,9 +420,9 @@ def checked_songs(session, monkeypatch):
     marked = set()
     monkeypatch.setattr(project_review, "require_global_database_sessions", lambda: (session, None))
     monkeypatch.setattr(project_review, "submit_global_database_session", session.commit)
-    monkeypatch.setattr(project_review, "song_ids_with_tag", lambda tag: set(marked))
-    monkeypatch.setattr(project_review, "add_tag_to_songs", lambda ids, tag: marked.update(ids))
-    monkeypatch.setattr(project_review, "clear_tag", lambda tag: marked.clear())
+    monkeypatch.setattr(project_review, "done_ids", lambda step: set(marked))
+    monkeypatch.setattr(project_review, "mark_done", lambda step, ids: marked.update(ids))
+    monkeypatch.setattr(project_review, "forget_step", lambda step: marked.clear())
     return marked
 
 

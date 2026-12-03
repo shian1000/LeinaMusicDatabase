@@ -20,6 +20,7 @@ from utils.database.albums import (
 )
 from utils.database.artist_identity import find_same_artist_pairs, find_swapped_songs, fix_swapped_song
 from utils.database.database_management import merge_artists_in_db
+from utils.database.done_checks import done_ids, mark_done
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.common.output import escape, review_header, show
 
@@ -164,7 +165,14 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
     submit_global_database_session()
     if linked and songs is None:
         show(f"Linked {linked} song(s) whose album title only one artist uses now.")
-    groups = find_unresolved_album_groups(music_session, songs)
+    # Not the titles the owner skipped, while no new song joins them (checks.db)
+    checked = done_ids("shared_albums")
+
+    def unresolved():
+        return [g for g in find_unresolved_album_groups(music_session, songs)
+                if any(song.id not in checked for song in g.songs)]
+
+    groups = unresolved()
     if not groups:
         if songs is None:
             show("No album titles shared by several artists left to resolve.")
@@ -176,7 +184,7 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
     declined = set()   # artist pairs the user said are different artists
     declined_swaps = set()  # song ids the user said aren't swapped
     while True:
-        groups = [g for g in find_unresolved_album_groups(music_session, songs) if g.key not in done]
+        groups = [g for g in unresolved() if g.key not in done]
         if not groups:
             break
         group = groups[0]
@@ -199,6 +207,7 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
             # "IV" of Black Mountain (2016) and Sülfür Ensemble (2026) - an Enter merged such titles
             default=_MERGE if pairs else _SWAP if swaps else _SKIP,
         )
+        answered = choice is not None
         if choice is None and unattended_now():
             # Nobody answered this one: skip it and ask the next (the first
             # unanswered album stopped the whole list, 2026-12-02)
@@ -219,12 +228,16 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
             continue  # the same title again if it's still shared, with what's left
         done.add(group.key)
         if choice == _SKIP:
+            if answered:  # skipped by the owner: not asked again until a song joins it
+                mark_done("shared_albums", [song.id for song in group.songs])
+                checked |= {song.id for song in group.songs}
+                submit_global_database_session()
             continue
         _resolve_group(music_session, group, choice)
         submit_global_database_session()
         resolved += 1
 
-    left = len(find_unresolved_album_groups(music_session, songs))
+    left = len(unresolved())
     show(f"\nSettled {resolved} album title(s); {left} left for later.")
     return resolved
 

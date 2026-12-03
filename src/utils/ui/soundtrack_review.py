@@ -9,7 +9,9 @@ from utils.common.output import ok, review_header, say
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.soundtrack_albums import apply_soundtrack_variants, find_soundtrack_variants, list_album_work
 from utils.ui.album_guess_review import tick_album_pairs
-from utils.ui.prompts import tick_items
+from utils.database.datatables import Song
+from utils.database.done_checks import done_ids, mark_done
+from utils.ui.prompts import decided, tick_items
 
 
 def review_soundtrack_guesses(found: list) -> list:
@@ -25,8 +27,15 @@ def review_soundtrack_names() -> int:
     """Bring the ticked soundtracks to the one form of their name. Returns how
     many were changed."""
     session, _ = open_and_set_global_database_sessions()
-    found = find_soundtrack_variants(session)
+    # Only soundtracks with a song not looked at yet (checks.db); a song whose
+    # album text changes is looked at again
+    checked = done_ids("soundtracks")
+    found = [v for v in find_soundtrack_variants(session) if any(song.id not in checked for song in v.songs)]
+    asked = {song.id for variants in found for song in variants.songs}
+    mark_done("soundtracks", [song_id for (song_id,) in session.query(Song.id)
+                              if song_id not in checked and song_id not in asked])
     if not found:
+        submit_global_database_session()
         say("Every soundtrack album already has its one name.")
         return 0
     review_header(f"{len(found)} soundtrack album name(s) to bring to the form \"Title OST\"",
@@ -36,7 +45,10 @@ def review_soundtrack_names() -> int:
                         lambda v: f"{' / '.join(v.titles)}  ->  {v.title}  ({len(v.songs)} song(s))",
                         checked=lambda v: len(v.titles) > 1, rule="soundtracks",
                         facts=lambda v: {"spellings": len(v.titles), "songs": len(v.songs)})
+    if picked is not None:
+        mark_done("soundtracks", [song.id for variants in decided(found, picked) for song in variants.songs])
     if not picked:
+        submit_global_database_session()
         say("Nothing changed.")
         return 0
     for variants in picked:

@@ -233,9 +233,9 @@ def albums(session, monkeypatch):
     monkeypatch.setattr(far, "long_song_files", lambda minimum: {})
     monkeypatch.setattr(far, "unmarked_video_ids", lambda s: [])
     monkeypatch.setattr(far, "video_durations", lambda s, ids: {})
-    monkeypatch.setattr(far, "find_full_album_candidates", lambda s, files, videos: state.candidates)
+    monkeypatch.setattr(far, "find_full_album_candidates", lambda s, files, videos, skip: state.candidates)
     monkeypatch.setattr(far, "set_song_kind", lambda songs, kind: state.kinds.append([s.title for s in songs]) or [])
-    monkeypatch.setattr(far, "add_to_full_album_ignore_list", state.ignored.extend)
+    monkeypatch.setattr(far, "mark_done", lambda step, ids: state.ignored.extend(ids))
     monkeypatch.setattr(far, "ask_yes_no", lambda q, **k: state.answers.pop(0))
     monkeypatch.setattr(far, "song_artist_label", lambda song: song.artist.name)
     return state
@@ -395,7 +395,6 @@ def test_an_empty_answer_keeps_a_junk_album_and_a_dash_clears_it(monkeypatch, ty
     cn = importlib.import_module("menu.main_menu.enter_database.manage_database.clean_names")  # not the function
     song = SimpleNamespace(id=1, title="Teksański", album="Unknown Album", artist=SimpleNamespace(name="Hey"))
     monkeypatch.setattr(cn, "is_blacklisted_album", lambda value, *a: value == "Unknown Album")
-    monkeypatch.setattr(cn, "add_tag_to_song", lambda song, tag: True)
     monkeypatch.setattr(cn, "copy_to_clipboard", lambda text: None)
     monkeypatch.setattr(cn, "ask_yes_no", lambda q: True)
     monkeypatch.setattr(cn, "edit_db_entry", lambda s, field, value: setattr(s, field, value))

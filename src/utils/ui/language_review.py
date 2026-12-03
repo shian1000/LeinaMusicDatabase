@@ -28,6 +28,7 @@ from dataclasses import dataclass, replace
 
 from config.constants import LANGUAGE_ARTIST_MIN_SHARE, LANGUAGE_ARTIST_MIN_SONGS
 from utils.common.automation_settings import recent_misses, remember_misses
+from utils.database.done_checks import done_ids, mark_done
 from utils.common.language_names import is_yugoslav, language_label, may_be_translation, yugoslav_language
 from utils.common.output import escape, review_header, show
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
@@ -184,9 +185,12 @@ def fill_missing_languages() -> int:
         show("No language modules are on (Settings -> Discovery modules -> Languages).")
         return 0
     pending = songs_missing_language(session)
-    if skips_recent_misses():  # the automation: not the songs it left without one lately
-        missed = recent_misses("languages")
-        pending = [song for song in pending if song.id not in missed]
+    # Not the songs looked up already, whatever was found (checks.db; new
+    # lyrics forget it - lyrics_store.save_lyrics())
+    missed = done_ids("languages", session=session)
+    if skips_recent_misses():  # the automation: not the languages nobody answered lately
+        missed |= recent_misses("languages")
+    pending = [song for song in pending if song.id not in missed]
     if not pending:
         show("Every song has a language, or was looked up recently.")
         return 0
@@ -216,9 +220,15 @@ def fill_missing_languages() -> int:
     asked_all = asked_online if online else asked_locally
     saved += _review(_proposals(asked, guesses, counts, {song.id for song in asked_all}))
     saved += _ask_undecided(list(undecided.values()))
+    # Done: every module asked, found or not - but a proposal nobody answered
+    # waits for the owner, and a song waiting for its artist's origin too
+    waiting = {song.id for song in asked_all if not has_language(song)} if unattended_now() else set()
+    if waiting:
+        remember_misses("languages", waiting)
+    waiting |= {song.id for song, _ in undecided.values() if not has_language(song)}
+    mark_done("languages", [song.id for song in asked if (song in asked_all or has_language(song))
+                            and song.id not in waiting], session=session)
     submit_global_database_session()
-    if unattended_now():
-        remember_misses("languages", [song.id for song in asked_all if not has_language(song)])
     return saved
 
 

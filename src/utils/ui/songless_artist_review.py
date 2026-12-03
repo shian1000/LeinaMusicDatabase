@@ -6,11 +6,12 @@ twice, unticked: merged into it (its name kept as a synonym) - check that it is
 the same artist - or deleted, for a misspelt leftover ("egenda" of "Legenda")
 whose name isn't worth keeping. Both ticked: deleted."""
 
-from config.constants import SONGLESS_ARTIST_IGNORE_FILE
+from config.constants import DONE_CHECK_ARTIST
 from utils.common.output import escape, review_header, show
 from utils.common.text_utils import similarity
-from utils.database.artist_identity import find_songless_artists, remember_ids, remove_songless_artist
+from utils.database.artist_identity import find_songless_artists, remove_songless_artist
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
+from utils.database.done_checks import done_ids, mark_done
 from utils.ui.prompts import ask_yes_no, tick_items
 
 
@@ -58,7 +59,7 @@ def _picked_actions(picked: list) -> list[tuple]:
 def review_songless_artists() -> int:
     """Returns how many artists were removed."""
     music_session, _ = open_and_set_global_database_sessions()
-    found = find_songless_artists(music_session)
+    found = find_songless_artists(music_session, done_ids("songless_artists", DONE_CHECK_ARTIST))
     if not found:
         show("Every artist has a song or is covered by one.")
         return 0
@@ -84,7 +85,8 @@ def review_songless_artists() -> int:
     removed = {artist.id for artist, _ in picked}
     kept = [artist.id for artist, _ in found if artist.id not in removed]
     if kept and ask_yes_no(f"Remember the {len(kept)} unticked artist(s) as kept, so they aren't asked about again?"):
-        remember_ids(SONGLESS_ARTIST_IGNORE_FILE, kept)
+        mark_done("songless_artists", kept, DONE_CHECK_ARTIST)
+        submit_global_database_session()
         show(f"Remembered {len(kept)} artist(s).")
 
     show(f"Removed {len(picked)} artist(s).")

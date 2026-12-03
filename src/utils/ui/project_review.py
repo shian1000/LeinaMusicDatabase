@@ -1,11 +1,10 @@
 """Manage database -> "Projects": the dictionary of series recordings were made
 for (utils/database/projects.py), the stored songs naming one in one checkbox
 list, and Song actions -> "Set project". The list goes through songs not looked
-at yet (PROJECT_CHECKED_TAG in tag.db); a change of the dictionary clears that,
+at yet ("projects" in checks.db); a change of the dictionary clears that,
 since a song checked against the old one may name the new project."""
 import questionary
 
-from config.constants import PROJECT_CHECKED_TAG
 
 from utils.common.output import error, review_header, say
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
@@ -19,7 +18,7 @@ from utils.database.projects import (
     project_song_counts,
     set_song_project,
 )
-from utils.database.tags_management import add_tag_to_songs, clear_tag, song_ids_with_tag
+from utils.database.done_checks import done_ids, forget_step, mark_done
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, choose, decided, tick_items
 from utils.ui.song_colors import song_tokens
@@ -39,7 +38,7 @@ _CANCEL = "Cancel"
 
 def _save_dictionary(check_again: bool = True) -> None:
     if check_again:
-        clear_tag(PROJECT_CHECKED_TAG)
+        forget_step("projects")
     submit_global_database_session()
     forget_known_projects()
 
@@ -95,7 +94,7 @@ def review_project_proposals() -> None:
     ones the names settle are ticked; those read by a guess aren't. Answering
     marks every song looked at, picked or not; cancelling marks none."""
     session, _ = require_global_database_sessions()
-    checked = song_ids_with_tag(PROJECT_CHECKED_TAG)
+    checked = done_ids("projects")
     looked_at = [song_id for (song_id,) in session.query(Song.id).filter(Song.project_id.is_(None))
                  if song_id not in checked]
     if not looked_at:
@@ -104,7 +103,7 @@ def review_project_proposals() -> None:
     say(f"Checking {len(looked_at)} song(s) not checked yet.")
     proposals = project_proposals(session, checked)
     if not proposals:
-        add_tag_to_songs(looked_at, PROJECT_CHECKED_TAG)
+        mark_done("projects", looked_at)
         submit_global_database_session()
         say("None of them names a project from the dictionary.")
         return
@@ -122,7 +121,7 @@ def review_project_proposals() -> None:
         apply_project_proposal(session, proposal)
     # Unattended, the ones no rule took are asked the next time
     left = {p.song.id for p in proposals} - {p.song.id for p in decided(proposals, picked)}
-    add_tag_to_songs([song_id for song_id in looked_at if song_id not in left], PROJECT_CHECKED_TAG)
+    mark_done("projects", [song_id for song_id in looked_at if song_id not in left])
     submit_global_database_session()
     say(f"Marked {len(picked)} song(s)." if picked else "Nothing picked.")
 

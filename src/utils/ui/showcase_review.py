@@ -7,7 +7,9 @@ answers marks nothing and remembers no "no"."""
 from utils.common.output import review_header, say
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.showcase import (
-    ShowcaseCandidate, find_showcase_candidates, hidden_artists, remember_declined, set_showcase_hidden)
+    ShowcaseCandidate, find_showcase_candidates, hidden_artists, load_words, set_showcase_hidden)
+from utils.database.datatables import Song
+from utils.database.done_checks import done_ids, fingerprint, forget_when_changed, mark_done
 from utils.database.song_artists import song_artist_label
 from utils.ui.menu_utils import search_and_pick_db_object
 from utils.ui.prompts import ask_yes_no, choose, decided, tick_items, unattended_now
@@ -25,8 +27,17 @@ def review_showcase_artists() -> int:
     nothing ticked; the ticked are kept off, the unticked remembered with
     their songs. Returns how many were marked."""
     music_session, _ = open_and_set_global_database_sessions()
-    candidates = find_showcase_candidates(music_session)
+    words = load_words()
+    # A changed word list looks at every song again (checks.db)
+    forget_when_changed("showcase_artists", fingerprint(sorted(words.items())))
+    checked = done_ids("showcase_artists")
+    candidates = find_showcase_candidates(music_session, words, checked)
+    # The songs with nothing to ask about are done
+    asked = {song.id for candidate in candidates for song in candidate.songs}
+    mark_done("showcase_artists", [song_id for (song_id,) in music_session.query(Song.id)
+                                   if song_id not in checked and song_id not in asked])
     if not candidates:
+        submit_global_database_session()
         say("No new artists with a swear word in a song title.")
         return 0
     review_header(f"REVIEW: {len(candidates)} artist(s) with a swear word in a song title",
@@ -35,14 +46,17 @@ def review_showcase_artists() -> int:
     picked = tick_items("Which artists should Leina Radio keep off its showcase? (space toggles, enter confirms)",
                         candidates, _describe)
     if picked is None:
+        submit_global_database_session()
         say("Aborted, nothing marked or remembered.")
         return 0
     set_showcase_hidden([c.artist for c in picked], True)
+    # Nobody answering (the automation) is never a "no": a song is done once
+    # every artist it was asked about for is answered
+    answered = decided(candidates, picked)
+    declined = [c for c in answered if c not in picked]
+    waiting = {song.id for c in candidates if c not in answered for song in c.songs}
+    mark_done("showcase_artists", asked - waiting)
     submit_global_database_session()
-    # Nobody answering (the automation) is never a "no"
-    declined = [c for c in decided(candidates, picked) if c not in picked]
-    if declined:
-        remember_declined(declined)
     say(f"Kept off the showcase: {len(picked)} artist(s); {len(declined)} left as they are.")
     return len(picked)
 

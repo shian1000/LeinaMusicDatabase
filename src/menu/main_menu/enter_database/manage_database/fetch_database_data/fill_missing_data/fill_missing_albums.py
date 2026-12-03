@@ -3,6 +3,7 @@ from utils.common.version_names import lookup_fits_version, version_needing_own_
 from utils.database.database_getter import get_songs_with_empty_category
 from utils.database.database_management import edit_db_entry
 from utils.common.automation_settings import recent_misses, remember_misses
+from utils.database.done_checks import done_ids, mark_done
 from utils.ui.prompts import ask_typed, ask_yes_no, stop_requested, unattended_now, skips_recent_misses
 from menu.song_actions import edit_songs_menu
 from utils.database.artist_identity import may_be_swapped
@@ -86,9 +87,11 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
         songs_objects = [song for song in songs if not song.album]
     # A project's recording isn't on the studio song's album the fetchers would find
     songs_objects = [song for song in songs_objects if not song_project_name(song)]
-    if skips_recent_misses():  # the automation: not the songs it found nothing for lately
-        missed = recent_misses("albums")
-        songs_objects = [song for song in songs_objects if song.id not in missed]
+    # Not the songs looked up already, whatever was found (checks.db)
+    missed = done_ids("albums")
+    if skips_recent_misses():  # the automation: not the guesses nobody answered lately
+        missed |= recent_misses("albums")
+    songs_objects = [song for song in songs_objects if song.id not in missed]
 
     if not songs_objects:
         print("No songs with missing albums found")
@@ -112,6 +115,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
     # likely the studio original's (lookup_fits_version())
     version_finds = []
     known_works = listed = None  # read at the first song no module found an album for
+    looked_at = []  # the songs whose lookup ended (not one a stop cut short)
 
     print("Preparing fetch modules . . . ")
     discovery_modules = []
@@ -158,6 +162,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
                     place = f" (track {match.track_number})" if match.track_number else ""
                     print(f"Found album: {YELLOW}{match.album}{RESET}{place} for {YELLOW}{label}{RESET}")
                 found[id(song)] = (song, match.album, match)
+            looked_at.append(song)
     except KeyboardInterrupt:
         # The lookups are slow (a browser per fetcher): keep what was found
         print("\nStopped - the albums found so far are saved.")
@@ -198,8 +203,12 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
                 edit_db_entry(song, "album", album)
                 saved.append((song, None))
 
-    if unattended_now():
-        remember_misses("albums", [song.id for song, album, _ in found.values() if album is None])
+    # Done, found or not - but a guess nobody answered waits for the owner
+    guessed = [song for song, _ in [*album_guesses, *swapped_finds, *version_finds, *soundtrack_guesses]]
+    waiting = {song.id for song in guessed if not song.album} if unattended_now() else set()
+    if waiting:
+        remember_misses("albums", waiting)
+    mark_done("albums", [song.id for song in looked_at if song.id not in waiting])
     # Only the songs that got an album: a run that saved nothing asked about "the changes" too
     changed = list({id(song): song for song, _ in saved}.values())
     if changed and ask_yes_no("Do you want to edit some of the changes manually?"):

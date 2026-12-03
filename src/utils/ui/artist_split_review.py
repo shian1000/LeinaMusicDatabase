@@ -6,12 +6,13 @@ from utils.ui.prompts import ask_yes_no, tick_items
 
 from utils.database.artist_splitting import (
     SplitCandidate,
-    add_to_split_ignore_list,
     apply_artist_split,
     find_split_candidates,
 )
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Artist
+from utils.database.done_checks import done_ids, mark_done
+from config.constants import DONE_CHECK_ARTIST
 from utils.common.normalizer import normalize
 from utils.common.output import escape, review_header, show
 from utils.ui.showcase_review import confirm_inherited_flags
@@ -37,9 +38,14 @@ def review_artist_splits(artists: list[Artist] | None = None) -> int:
     `artists` (an import passes the ones it just created). Returns how many
     were split."""
     music_session, _ = open_and_set_global_database_sessions()
-    candidates = find_split_candidates(music_session, artists)
+    not_joined = []
+    candidates = find_split_candidates(music_session, artists, done_ids("split_artists", DONE_CHECK_ARTIST),
+                                       not_joined)
+    # The names that don't look joined are done (checks.db)
+    mark_done("split_artists", [artist.id for artist in not_joined], DONE_CHECK_ARTIST)
     if not candidates:
         if artists is None:
+            submit_global_database_session()
             show("No joined artist names to split.")
         return 0
 
@@ -50,6 +56,7 @@ def review_artist_splits(artists: list[Artist] | None = None) -> int:
                                            "all_parts_exist": len(c.existing) == len(c.proposal.names),
                                            "songs": c.song_count})
     if selected is None:
+        submit_global_database_session()
         show("Aborted, nothing split.")
         return 0
 
@@ -62,7 +69,8 @@ def review_artist_splits(artists: list[Artist] | None = None) -> int:
 
     skipped = [c.proposal.original for c in candidates if c not in selected]
     if skipped and ask_yes_no(f"Remember the {len(skipped)} unselected name(s) as single artists, so they aren't proposed again?"):
-        add_to_split_ignore_list(skipped)
+        mark_done("split_artists", [c.artist.id for c in candidates if c not in selected], DONE_CHECK_ARTIST)
+        submit_global_database_session()
         show(f"Remembered {len(skipped)} name(s).")
 
     show(f"Split {len(selected)} artist name(s).")

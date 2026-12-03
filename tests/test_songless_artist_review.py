@@ -18,7 +18,7 @@ def test_a_look_alike_can_be_deleted_as_a_misspelling(monkeypatch):
     egenda, legenda, style = _artist(1, "egenda"), _artist(2, "Legenda"), _artist(3, "Style")
     monkeypatch.setattr(review, "open_and_set_global_database_sessions", lambda: (object(), None))
     monkeypatch.setattr(review, "submit_global_database_session", lambda: None)
-    monkeypatch.setattr(review, "find_songless_artists", lambda session: [(egenda, legenda), (style, None)])
+    monkeypatch.setattr(review, "find_songless_artists", lambda session, skip: [(egenda, legenda), (style, None)])
     monkeypatch.setattr(review, "ask_yes_no", lambda *a, **k: False)
     shown = {}
 

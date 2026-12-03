@@ -142,10 +142,13 @@ def _unix_lines(text: str | None) -> str | None:
 
 
 def save_lyrics(session, song_id: int, lyrics: Lyrics) -> None:
-    """Store (or replace) a song's lyrics, lines ended by "\\n". Caller commits."""
+    """Store (or replace) a song's lyrics, lines ended by "\\n". Caller commits.
+    Languages reads them: the song is looked at again (checks.db)."""
     session.merge(SongLyrics(song_id=song_id, plain=_unix_lines(lyrics.plain), synced=_unix_lines(lyrics.synced),
                              instrumental=int(lyrics.instrumental), source=lyrics.source,
                              source_ref=lyrics.source_ref, fetched_at=_now()))
+    from utils.database.done_checks import forget
+    forget([song_id], step="languages")
 
 
 def lyrics_key(song) -> str:

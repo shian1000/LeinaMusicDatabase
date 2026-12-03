@@ -7,6 +7,7 @@ from settings import Settings
 from utils.database.datatables import Base, Song, Artist  # Song, Artist: imported from here by resolve_duplicates
 from utils.database.albums import register_album_sync
 from utils.database.song_references import register_song_reference_sync
+from utils.database.done_checks import register_done_check_sync
 
 # --------------------
 # Engine & Session
@@ -21,6 +22,8 @@ SessionLocal = sessionmaker(bind=ENGINE)
 register_album_sync(SessionLocal)
 # Deleted song ids are logged for tag.db / users' DBs and never reused - see utils/database/song_references.py
 register_song_reference_sync(SessionLocal)
+# Steps' done marks saved on commit, forgotten for renamed songs - see utils/database/done_checks.py
+register_done_check_sync(SessionLocal)
 
 
 # --------------------

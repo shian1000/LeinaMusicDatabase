@@ -91,6 +91,23 @@ RUN_ALL_STEP_LABELS = {
     "latin_forms": "Fill in Latin forms of names in other alphabets",
 }
 
+# checks.db (utils/database/done_checks.py, next to music.db, never shared):
+# which step is done with which song / artist / album, so it never looks at
+# it again - "Run all", the menus and the automation alike. Keyed by the Run
+# all steps' keys, plus the parts of a step that mark on their own. Renaming
+# a song (title or artist), an artist or an album forgets its marks.
+CHECKS_DB_FILENAME = "checks.db"
+DONE_CHECK_SONG = "song"
+DONE_CHECK_ARTIST = "artist"
+DONE_CHECK_ALBUM = "album"
+DONE_CHECK_LABELS = {
+    **{key: label for key, label in RUN_ALL_STEP_LABELS.items() if key != "requests"},
+    # Resolve duplicated artists' silent merge of songs spelt the same
+    "spelling_duplicates": "Merge songs whose titles differ only in spelling",
+    # Fill missing years' second part
+    "stored_years": "Check stored years against the first release",
+}
+
 # "Create playlist from folder": a file whose title matches a song exactly but
 # whose tag artist is only spelt like the song's ("Liiquid tension experiment",
 # 0.98) is matched without asking when the artist similarity reaches this;
@@ -738,24 +755,14 @@ FULL_ALBUM_TITLE_MARKERS = [
     "album complet",
     "ganzes album",
 ]
-# Songs the owner said aren't full albums, never offered again by the review
+# The lists of items steps were told to leave alone, before checks.db
+# (utils/database/done_checks.py): no longer read or written, moved in once
+# when checks.db is created (done_checks.import_old_marks())
 FULL_ALBUM_IGNORE_FILE = PROJECT_ROOT / "data/full_album_ignore.json"
-# Groups of songs the owner left unticked in "Resolve duplicated songs" and
-# asked to remember: never offered again while no new song joins them
 SONG_DUPLICATE_IGNORE_FILE = PROJECT_ROOT / "data/song_duplicate_ignore.json"
-# "Fill incomplete albums": album id -> when its tracklist was last looked up
-# (utils/database/album_tracks.py); asked again after ALBUM_TRACKS_RETRY_DAYS
 ALBUM_TRACKS_CHECKED_FILE = PROJECT_ROOT / "data/album_tracks_checked.json"
-ALBUM_TRACKS_RETRY_DAYS = 90
-# Songs the owner said don't have artist and title swapped, left out of
-# Manage database -> "Find songs with artist and title swapped"
 SWAPPED_SONG_IGNORE_FILE = PROJECT_ROOT / "data/swapped_song_ignore.json"
-# Artists without songs the owner chose to keep in Manage database ->
-# "Remove artists without songs"
 SONGLESS_ARTIST_IGNORE_FILE = PROJECT_ROOT / "data/songless_artist_ignore.json"
-# Manage database -> "Find artists to keep off Leina Radio's showcase": the
-# (artist id, song id) pairs the owner left unticked, so only a new matching
-# song of the artist asks again (utils/database/showcase.py)
 SHOWCASE_IGNORE_FILE = PROJECT_ROOT / "data/showcase_ignore.json"
 # ... and its swear words, the owner's list (src/config/), sections inside
 SHOWCASE_WORDS_FILE = "showcase_words.txt"
@@ -807,19 +814,10 @@ USER_PLAYLIST_SOURCE_SPOTIFY = "spotify"
 USER_PLAYLIST_SOURCE_SPOTIFY_ALBUM = "spotifyAlbum"
 
 # tags.kind in tag.db and user.db: a mood ("Nastrój" on the phone - global in
-# tag.db, a user's own in user.db) or anything else, e.g. the "spellchecked"
-# marker. The phone reads only moods (utils/database/mood_sync.MOOD_KIND must match).
+# tag.db, a user's own in user.db) or anything else, e.g. a tag added by hand.
+# The phone reads only moods (utils/database/mood_sync.MOOD_KIND must match).
 TAG_KIND_MOOD = "mood"
 TAG_KIND_MARKER = "marker"
-# Marker of songs Manage database -> Projects has looked at; the dictionary changing clears it
-PROJECT_CHECKED_TAG = "project_checked"
-# Marker of songs Manage database -> "Find covers" has looked at
-COVER_CHECKED_TAG = "cover_checked"
-# Marker of songs Manage database -> "Find versions" has looked at
-VERSION_CHECKED_TAG = "version_checked"
-# Marker of songs whose stored year Fill missing data -> "Years" has held
-# against MusicBrainz's first release
-YEAR_CHECKED_TAG = "year_checked"
 
 # What the owner can allow a user (main menu -> Users -> Permissions), kept
 # in that user's account.json. Names are part of the phone contract
@@ -1285,9 +1283,8 @@ SPELLCHECK_CACHE_FILE = PROJECT_ROOT / "data/spellcheck_cache.json"
 MUSICBRAINZ_ARTIST_CACHE_FILE = PROJECT_ROOT / "data/musicbrainz_artists.json"
 # A MusicBrainz artist search hit counts as that name from this score (0-100)
 MUSICBRAINZ_ARTIST_MIN_SCORE = 90
-# Joined artist names ("Simon & Garfunkel") the user said are one artist, so
-# "Split joined artist names" stops proposing them. Relative to the project
-# root; delete it (or a line in it) to be asked again.
+# Joined artist names ("Simon & Garfunkel") the user said are one artist,
+# before checks.db: moved in once, no longer read (done_checks.import_old_marks())
 ARTIST_SPLIT_IGNORE_FILE = PROJECT_ROOT / "data/artist_split_ignore.json"
 # Words joining two artists ("Ірина Білик і Скрябін", "Hasiok i Maciej
 # Maleńczuk"). So many band names use them ("Tymon i Trupy", "Of Monsters and

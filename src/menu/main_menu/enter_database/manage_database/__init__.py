@@ -45,8 +45,8 @@ from utils.ui.artist_change import has_artist_twin, rename_artist
 from utils.database.database_sessions import (
     DatabaseCommitError, get_global_database_sessions, submit_global_database_session)
 from utils.common.normalizer import rule_apostrophe_and_common_word_diff, rule_all_caps_correction, normalize
-from utils.database.tags_management import add_tag_to_song, song_ids_with_tag
-from config.constants import RUN_ALL_STEP_LABELS, SPELLING_CHECK_THRESHOLD
+from utils.database.done_checks import done_ids, forget_step, mark_done
+from config.constants import DONE_CHECK_LABELS, RUN_ALL_STEP_LABELS, SPELLING_CHECK_THRESHOLD
 from utils.common.run_all_settings import steps_turned_off
 
 
@@ -111,7 +111,7 @@ def check_spelling_menu():
 
     # One query for every checked song: a tag check per song took
     # two queries each, seconds of waiting when everything was checked
-    checked = song_ids_with_tag("spellchecked")
+    checked = done_ids("spell_check")
     # MusicBrainz is asked about recordings; a whole album's title isn't one
     songs = [song for song in get_songs_from_db_session()
              if song.id not in checked and not is_full_album(song)]
@@ -135,7 +135,7 @@ def check_spelling_menu():
             break
         if local_match := _find_local_spellcheck_match(song):
             slog(f"[LOCAL MATCH] Skipping remote spell check for {song.artist.name} - {song.title} because {local_match.artist.name} - {local_match.title} already exists locally", priority=1)
-            add_tag_to_song(song, "spellchecked")
+            mark_done("spell_check", [song.id])
             submit_global_database_session()
             continue
 
@@ -188,9 +188,11 @@ def check_spelling_menu():
                     "new_title": new_title,
                 })
 
-        # A correction waiting for an answer: marked once it's answered
-        if not any(c["song"] is song for c in [*pending_artist_corrections.values(), *pending_title_corrections]):
-            add_tag_to_song(song, "spellchecked")
+        # A correction waiting for an answer: marked once it's answered; one
+        # MusicBrainz didn't answer is asked again next time
+        if not spelling_lookup_failed(spell_check_results) and not any(
+                c["song"] is song for c in [*pending_artist_corrections.values(), *pending_title_corrections]):
+            mark_done("spell_check", [song.id])
         submit_global_database_session()
     submit_global_database_session()
 
@@ -234,7 +236,7 @@ def check_spelling_menu():
                    if c not in answered}
         for song in {id(c["song"]): c["song"] for c in answered}.values():
             if id(song) not in waiting:
-                add_tag_to_song(song, "spellchecked")
+                mark_done("spell_check", [song.id])
 
         submit_global_database_session()
         
@@ -390,6 +392,20 @@ def run_unattended_steps(keys) -> list[tuple[str, str]]:
     return taken
 
 
+def forget_done_steps():
+    """Every step keeps which songs, artists and albums it is done with
+    (checks.db) and never looks at them again; the ticked steps here forget
+    all of theirs - after a new lookup module, say."""
+    picked = tick_items("Which steps should look at everything again? (space toggles, enter confirms)",
+                        list(DONE_CHECK_LABELS), DONE_CHECK_LABELS.get)
+    if not picked:
+        say("Nothing forgotten.")
+        return
+    for key in picked:
+        forget_step(key)
+    say(f"Forgotten: {', '.join(DONE_CHECK_LABELS[key] for key in picked)}.")
+
+
 def _manage_database_actions() -> dict:
     waiting = count_new_requests()
     return {
@@ -421,7 +437,8 @@ def _manage_database_actions() -> dict:
         "Unify language and country names": unify_language_and_country_names,
         "Fix names and tags for mp3 files that are in the database": fix_file_names_and_tags,
         "Spell check existing data": check_spelling_menu,
-        "Clean names": clean_names
+        "Clean names": clean_names,
+        "Look at everything again (forget finished steps)": forget_done_steps,
     }
 
 

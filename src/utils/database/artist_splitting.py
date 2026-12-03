@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from config.constants import (
     ADDITIONAL_ARTIST_ROLE_FEAT,
     ADDITIONAL_ARTIST_ROLE_MAIN,
-    ARTIST_SPLIT_IGNORE_FILE,
 )
 from utils.common.artist_credits import (
     JOINING_WORD_SEPARATOR,
@@ -27,18 +26,6 @@ from utils.database.datatables import Artist, Song
 from utils.database.latin_names import artist_synonyms
 from utils.database.showcase import inherit_showcase_flag
 from utils.database.song_artists import add_additional_artist
-from utils.common.json_file import read_json, write_json
-
-_IGNORE_PATH = ARTIST_SPLIT_IGNORE_FILE
-
-# ---- ignore list ------------------------------------------------------------
-
-def load_split_ignore_list() -> set[str]:
-    return {n for n in read_json(_IGNORE_PATH, []) if isinstance(n, str)}
-
-
-def add_to_split_ignore_list(names: list[str]) -> None:
-    write_json(_IGNORE_PATH, sorted(load_split_ignore_list() | {normalize(n) for n in names}))
 
 
 # ---- finding and applying ---------------------------------------------------
@@ -161,20 +148,21 @@ def _propose_split_on_existing_parts(
     return proposal
 
 
-def find_split_candidates(session, artists: list[Artist] | None = None) -> list[SplitCandidate]:
-    """Joined-looking artists (all of them, or just `artists`), minus the
-    ignore list and anything without songs to move. For `artists` (an
+def find_split_candidates(session, artists: list[Artist] | None = None, skip=frozenset(),
+                          not_joined: list | None = None) -> list[SplitCandidate]:
+    """Joined-looking artists (all of them, or just `artists`), minus the ids
+    of `skip` (looked at already) and anything without songs to move; the
+    artists no split is proposed for go to `not_joined`. For `artists` (an
     import's new ones) a name joined by "and" whose parts aren't in music.db
     is asked of MusicBrainz too (cached): every part an artist there, the
     whole name not, is proposed pre-ticked - never for the whole database,
     one lookup per name."""
-    ignored = load_split_ignore_list()
     by_name = _artists_by_name(session)
     pool = artists if artists is not None else session.query(Artist).order_by(Artist.name).all()
 
     candidates = []
     for artist in pool:
-        if normalize(artist.name) in ignored:
+        if artist.id in skip:
             continue
         proposal = (
             propose_artist_split(artist.name)
@@ -185,6 +173,8 @@ def find_split_candidates(session, artists: list[Artist] | None = None) -> list[
         if proposal is None and artists is not None and (parts := _parts_on_musicbrainz(artist.name)):
             proposal, on_musicbrainz = SplitProposal(artist.name, parts, [], False), True
         if proposal is None:
+            if not_joined is not None:
+                not_joined.append(artist)
             continue
         song_count = len(artist.songs) + len(artist.additional_song_links)
         if not song_count:

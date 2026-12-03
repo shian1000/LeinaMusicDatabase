@@ -38,13 +38,6 @@ from utils.database.song_duplicates import (
 rd = importlib.import_module("menu.main_menu.enter_database.manage_database.resolve_duplicates")
 
 
-@pytest.fixture(autouse=True)
-def ignore_file(tmp_path, monkeypatch):
-    path = tmp_path / "song_duplicate_ignore.json"
-    monkeypatch.setattr(sd, "_IGNORE_PATH", path)
-    return path
-
-
 @pytest.fixture
 def session(monkeypatch):
     engine = create_engine("sqlite:///:memory:")

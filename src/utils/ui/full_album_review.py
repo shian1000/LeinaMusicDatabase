@@ -10,7 +10,9 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 from utils.database.files_index import long_song_files
 from utils.database.full_album_candidates import FullAlbumCandidate, find_full_album_candidates, unmarked_video_ids
 from utils.database.song_artists import song_artist_label
-from utils.database.song_kinds import add_to_full_album_ignore_list, set_song_kind
+from utils.database.song_kinds import set_song_kind
+from utils.database.datatables import Song
+from utils.database.done_checks import done_ids, mark_done
 from utils.database.video_durations import video_durations
 from utils.common.output import escape, review_header, show
 
@@ -30,8 +32,16 @@ def review_full_albums() -> int:
     if video_durations_by_id is None:
         show("[yellow]YouTube's API isn't set up (YOUTUBE_API_KEY) or didn't answer - "
               "only titles and library files are checked.[/yellow]")
-    candidates = find_full_album_candidates(music_session, file_durations, video_durations_by_id)
+    checked = done_ids("full_albums")
+    candidates = find_full_album_candidates(music_session, file_durations, video_durations_by_id, checked)
+    # The songs with nothing to ask about are done (checks.db) - only once
+    # YouTube told how long their videos are
+    if video_durations_by_id is not None:
+        asked = {c.song.id for c in candidates}
+        mark_done("full_albums", [song_id for (song_id,) in music_session.query(Song.id).filter(Song.kind.is_(None))
+                                  if song_id not in checked and song_id not in asked])
     if not candidates:
+        submit_global_database_session()
         show("No songs look like full albums.")
         return 0
 
@@ -44,6 +54,7 @@ def review_full_albums() -> int:
                                          "minutes": round(max(c.file_duration_s or 0, c.video_duration_s or 0) / 60, 1)
                                          if c.file_duration_s or c.video_duration_s else None})
     if marked is None:
+        submit_global_database_session()
         show("Aborted, nothing marked.")
         return 0
 
@@ -65,7 +76,8 @@ def review_full_albums() -> int:
 
     skipped = [c.song.id for c in candidates if c not in marked]
     if skipped and ask_yes_no(f"Remember the {len(skipped)} unselected song(s) as not albums, so they aren't proposed again?"):
-        add_to_full_album_ignore_list(skipped)
+        mark_done("full_albums", skipped)
+        submit_global_database_session()
         show(f"Remembered {len(skipped)} song(s).")
 
     show(f"Marked {len(marked)} song(s) as full albums.")

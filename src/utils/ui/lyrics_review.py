@@ -10,6 +10,7 @@ import questionary
 
 from config.constants import LYRICS_MISS_REJECTED, LYRICS_SOURCE_MANUAL
 from utils.common.automation_settings import recent_misses, remember_misses
+from utils.database.done_checks import done_ids, mark_done
 from utils.common.language_names import language_label
 from utils.common.normalizer import normalize
 from utils.common.text_utils import similarity
@@ -63,9 +64,11 @@ def fill_missing_lyrics() -> None:
         return
     with lyrics_db_session() as lyrics_session:
         pending = songs_missing_lyrics(session, lyrics_session, [module_id for module_id, _, _ in modules])
-        if skips_recent_misses():  # the automation: not the songs it left without lyrics lately
-            missed = recent_misses("lyrics")
-            pending = [(song, module_ids) for song, module_ids in pending if song.id not in missed]
+        # Not the songs looked up already, whatever was found (checks.db)
+        missed = done_ids("lyrics", session=session)
+        if skips_recent_misses():  # the automation: not the texts nobody answered lately
+            missed |= recent_misses("lyrics")
+        pending = [(song, module_ids) for song, module_ids in pending if song.id not in missed]
         if not pending:
             show("Every song has lyrics, is instrumental, or every module was asked about it recently.")
             return
@@ -74,16 +77,22 @@ def fill_missing_lyrics() -> None:
         if len(pending) > max_songs:
             show(f"Looking up the first {max_songs} (see Settings to change this).")
             pending = pending[:max_songs]
-        looked_at = _look_up(session, lyrics_session, modules, pending)
-        if unattended_now():
-            remember_misses("lyrics", [song.id for song in looked_at
-                                       if stored_lyrics(lyrics_session, song.id) is None and not is_instrumental(song)])
+        looked_at, asked = _look_up(session, lyrics_session, modules, pending)
+        # Done, found or not - but a text nobody answered waits for the owner
+        waiting = {song.id for song in looked_at if song.id in asked and stored_lyrics(lyrics_session, song.id) is None
+                   and not is_instrumental(song)} if unattended_now() else set()
+        if waiting:
+            remember_misses("lyrics", waiting)
+        mark_done("lyrics", [song.id for song in looked_at if song.id not in waiting], session=session)
+        submit_global_database_session()
 
 
 def _look_up(session, lyrics_session, modules, pending: list) -> list:
     """Look `pending` ([(song, module ids to ask)]) up, saving as it goes;
     the unsure ones and the songs without words are asked about at the end.
-    Returns the songs looked up (not those left by a stop)."""
+    Returns the songs looked up (not those left by a stop, nor one a module
+    couldn't be asked about with nothing found) and the ids of those a list
+    at the end asked about."""
     looked_at = []
     durations = song_durations(session, [song for song, _ in pending])
     saved, unsure, wordless, unasked = 0, [], [], 0
@@ -92,13 +101,14 @@ def _look_up(session, lyrics_session, modules, pending: list) -> list:
             if stop_requested():  # the automation: its time is up, or the app waits
                 show("Stopped - what was found so far is kept.")
                 break
-            looked_at.append(song)
             show(f"[{position}/{len(pending)}] Looking for lyrics of [yellow]{escape(_label(song))}[/yellow]")
             search = discover_lyrics(song, [m for m in modules if m[0] in module_ids], durations.get(song.id))
             for module_id in search.missed:
                 record_miss(lyrics_session, song, module_id)
             unasked += bool(search.failed)
             match = search.match
+            if match is not None or not search.failed:
+                looked_at.append(song)
             if match is not None and not match.sure:
                 show(f"    [yellow]to check at the end:[/yellow] {escape(match.result.matched_artist or '')} - "
                      f"{escape(match.result.matched_title or '')}")
@@ -128,7 +138,7 @@ def _look_up(session, lyrics_session, modules, pending: list) -> list:
     if confirmed:
         show(f"Saved {confirmed} more.")
     _offer_instrumental(lyrics_session, wordless)
-    return looked_at
+    return looked_at, {song.id for song, _ in unsure} | {song.id for song, match in wordless if match is not None}
 
 
 def _offer_instrumental(lyrics_session, wordless: list) -> None:

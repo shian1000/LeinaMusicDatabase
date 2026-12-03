@@ -16,8 +16,7 @@ from difflib import SequenceMatcher
 from itertools import combinations
 
 from config.constants import (
-    SAME_ARTIST_SIMILARITY_THRESHOLD, SONGLESS_ARTIST_IGNORE_FILE, SPELLING_CHECK_THRESHOLD, SWAPPED_SONG_IGNORE_FILE)
-from utils.common.json_file import read_json, write_json
+    SAME_ARTIST_SIMILARITY_THRESHOLD, SPELLING_CHECK_THRESHOLD)
 from utils.common.normalizer import and_word_key, name_key, normalize
 from utils.common.script_utils import matching_key, scripts_in
 from utils.common.text_utils import resembles_across_scripts, similarity
@@ -154,7 +153,7 @@ def _name_keys(name: str) -> set[str]:
     return {key for key in (normalize(name), name_key(name)) if key}
 
 
-def find_swapped_in_catalog(session) -> list[tuple[Song, Artist, bool]]:
+def find_swapped_in_catalog(session, skip=frozenset()) -> list[tuple[Song, Artist, bool]]:
     """The whole catalog's songs that may be stored "Title - Artist": the
     title is another artist's name (or synonym, any spelling _names_match()'s
     exact keys catch) who has songs - a row left without any proves nothing -
@@ -162,8 +161,8 @@ def find_swapped_in_catalog(session) -> list[tuple[Song, Artist, bool]]:
     of may_be_swapped(), so "Ed Sheeran - Perfect" next to the band Perfect
     isn't asked about. Returns (song, the artist its title names, whether
     that artist already has a song titled like this song's artist - the
-    song entered both ways, nearly surely swapped). Songs remembered as not
-    swapped (SWAPPED_SONG_IGNORE_FILE) are left out. Exact keys only: fuzzy
+    song entered both ways, nearly surely swapped). The songs of `skip` (ids:
+    looked at already) are left out. Exact keys only: fuzzy
     matching every title against every artist is too slow for the catalog."""
     by_key = {}
     for artist in session.query(Artist).all():
@@ -172,12 +171,10 @@ def find_swapped_in_catalog(session) -> list[tuple[Song, Artist, bool]]:
                 by_key.setdefault(key, {})[artist.id] = artist
     credits = Counter(artist_id for artist_id, in session.query(Song.artist_id))
     credits.update(artist_id for artist_id, in session.query(AdditionalSongArtist.artist_id))
-    ignored = read_ids(SWAPPED_SONG_IGNORE_FILE)
-
     flagged = []
     for song in session.query(Song).order_by(Song.id).all():
         own = song.artist
-        if (own is None or song.id in ignored or credits[own.id] != 1 or song.additional_artist_links
+        if (own is None or song.id in skip or credits[own.id] != 1 or song.additional_artist_links
                 or normalize(song.title or "") == normalize(own.name or "")):
             continue
         named = {a.id: a for key in _name_keys(song.title) for a in by_key.get(key, {}).values()
@@ -190,20 +187,19 @@ def find_swapped_in_catalog(session) -> list[tuple[Song, Artist, bool]]:
     return flagged
 
 
-def find_songless_artists(session) -> list[tuple[Artist, Artist | None]]:
+def find_songless_artists(session, skip=frozenset()) -> list[tuple[Artist, Artist | None]]:
     """Artist rows nothing uses: no song credits them, none is a cover of
     them (those stay, is_unused()) and no song is on an album of theirs -
     leftovers of deleted songs, songs credited to another artist with the
     old row kept, and older fixes. Returns (artist, the artist with songs it
-    looks like - artists_look_same() - to merge it into, or None). Artists
-    remembered as kept (SONGLESS_ARTIST_IGNORE_FILE) are left out."""
+    looks like - artists_look_same() - to merge it into, or None). The
+    artists of `skip` (ids: kept by the owner already) are left out."""
     used = {artist_id for artist_id, in session.query(Song.artist_id)}
     used |= {artist_id for artist_id, in session.query(Song.covered_artist_id)}
     used |= {artist_id for artist_id, in session.query(AdditionalSongArtist.artist_id)}
     used |= {artist_id for artist_id, in session.query(Album.artist_id).join(Song, Song.album_id == Album.id)}
-    kept = read_ids(SONGLESS_ARTIST_IGNORE_FILE)
     artists = session.query(Artist).order_by(Artist.id).all()
-    songless = [a for a in artists if a.id not in used and a.id not in kept]
+    songless = [a for a in artists if a.id not in used and a.id not in skip]
     if not songless:
         return []
     rough = {a.id: _rough_names(a) for a in artists}
@@ -248,14 +244,6 @@ def remove_songless_artist(session, artist: Artist, heir: Artist | None) -> None
         session.flush()
 
 
-def read_ids(path) -> set[int]:
-    """The ids an ignore list (SWAPPED_SONG_IGNORE_FILE,
-    SONGLESS_ARTIST_IGNORE_FILE) holds."""
-    return {i for i in read_json(path, []) if isinstance(i, int)}
-
-
-def remember_ids(path, ids: list[int]) -> None:
-    write_json(path, sorted(read_ids(path) | set(ids)))
 
 
 def may_be_swapped(session, song: Song) -> bool:

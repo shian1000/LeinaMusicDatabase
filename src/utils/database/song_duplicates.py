@@ -13,7 +13,7 @@ songs whose titles only differ in spelling without asking. The same review
 also offers, unticked, one title credited to two main artists that share
 another artist or a link (find_cross_artist_groups()); the kept song's main
 artist stays, the dropped one's isn't carried over. Groups the owner left
-unticked there can be remembered (data/song_duplicate_ignore.json) and aren't
+unticked there can be remembered ("duplicated_songs" in checks.db) and aren't
 offered again until another song joins them."""
 
 import re
@@ -35,7 +35,6 @@ from config.constants import (
     MERGE_CANDIDATES_MAX,
     NO_VIDEO_SENTINEL,
     SINGLES_ALBUM,
-    SONG_DUPLICATE_IGNORE_FILE,
     TITLE_JUNK_SUFFIXES,
 )
 from utils.common.normalizer import normalize
@@ -52,13 +51,11 @@ from utils.database.song_artists import add_additional_artist, additional_artist
 from utils.database.song_references import record_song_merge
 from utils.common.version_names import read_version, title_with_version
 from utils.database.versions import move_versions
-from utils.common.json_file import read_json, write_json
 
 # Filled from the dropped song when the kept one has nothing there
 _FILLED_FIELDS = ("album", "year", "language", "youtube_video_id", "spotify_url", "music_video_youtube_id",
                   "track_number", "disc_number", "project_id", "covered_artist_id", "covered_title",
                   "cover_translated", "version_kind", "version_label", "version_of")
-_IGNORE_PATH = SONG_DUPLICATE_IGNORE_FILE
 _JUNK = {*TITLE_JUNK_SUFFIXES, *DUPLICATE_TITLE_EXTRA_JUNK}
 
 
@@ -247,24 +244,6 @@ def merge_candidates(session, song: Song, limit: int = MERGE_CANDIDATES_MAX) -> 
                     or (artist and artist == other_title) or (other_artist and other_artist == title)):
                 ranked.append((2, other.id, other))
     return [other for _, _, other in sorted(ranked, key=lambda r: r[:2])][:limit]
-
-
-def load_not_duplicates() -> list[frozenset[int]]:
-    """The groups of song ids the owner said aren't one song."""
-    return [frozenset(ids) for ids in read_json(_IGNORE_PATH, []) if isinstance(ids, list)]
-
-
-def remember_not_duplicates(groups: list) -> None:
-    """Remember these groups (lists of Song) as different songs."""
-    known = set(load_not_duplicates()) | {frozenset(s.id for s in g) for g in groups}
-    write_json(_IGNORE_PATH, sorted(sorted(ids) for ids in known))
-
-
-def is_remembered_not_duplicate(group: list, remembered: list) -> bool:
-    """Whether every song of `group` was in one remembered group - a group a
-    new song joined (or a merge changed) is asked about again."""
-    ids = {s.id for s in group}
-    return any(ids <= known for known in remembered)
 
 
 def merge_songs(session, kept: Song, dropped: Song) -> None:

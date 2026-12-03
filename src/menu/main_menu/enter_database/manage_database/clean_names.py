@@ -1,12 +1,12 @@
 from utils.common.output import RESET, YELLOW, review_header
 from utils.database.database_getter import get_songs_from_db_session
 from utils.common.text_utils import is_blacklisted_album, similarity
-from utils.ui.prompts import ask_yes_no, tick_items, unattended_now
+from utils.ui.prompts import ask_yes_no, decided, tick_items, unattended_now
 from utils.database.song_artists import song_artist_label
 from utils.database.artist_reassignment import credit_unknown_artist_song, split_title_artists
 from utils.database.database_management import edit_db_entry
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
-from utils.database.tags_management import add_tag_to_song, song_ids_with_tag
+from utils.database.done_checks import done_ids, fingerprint, forget_when_changed, mark_done
 from utils.common.text_utils import copy_to_clipboard
 from utils.common.sanitize import FEAT_TO_CREDITS, SOURCE_STORED, STEPS, is_enabled
 from config.constants import SANITIZE_SWITCH_LABELS
@@ -64,15 +64,16 @@ REVIEW_STEPS = {
 }
 
 
-def review_step(songs, step_name: str, held=None):
+def review_step(songs, step_name: str, held=None) -> set[int]:
     """A review step's fixes in one checkbox list (all ticked), applied after
     the scan. One entry per artist and per album text, however many songs
-    share it. An artist fix onto another artist's name is held."""
+    share it. An artist fix onto another artist's name is held. Returns the
+    ids of the songs whose fix nobody answered."""
     if not is_enabled(step_name, SOURCE_STORED):
-        return
+        return set()
     proposals = name_cleanup.review_step_proposals(songs, step_name)
     if not proposals:
-        return
+        return set()
 
     review_header(f"REVIEW: {len(proposals)} name(s) {REVIEW_STEPS[step_name]}")
     def label(proposal):
@@ -85,21 +86,29 @@ def review_step(songs, step_name: str, held=None):
                                            "similarity": round(similarity(p.old, p.new), 3)})
     if selected is None:
         print("Aborted, nothing fixed.")
-        return
+        return {song.id for proposal in proposals for song in proposal.songs}
     fixed = name_cleanup.apply_proposals(selected, held)
     print(f"Fixed {fixed} name(s).")
+    return _unanswered(proposals, selected, lambda proposal: proposal.songs)
 
-def move_feat_credits(songs):
+
+def _unanswered(items, picked, songs_of) -> set[int]:
+    """The ids of the songs of `items` nobody answered (unattended, not taken)."""
+    answered = decided(items, picked)
+    return {song.id for item in items if item not in answered for song in songs_of(item)}
+
+def move_feat_credits(songs) -> set[int]:
     """Titles crediting featured artists ("Firestone ft. Conrad Sewell"): the
     names move to the song's featured artists, the title loses them - in one
     checkbox list, all ticked but a name that looks like more than one. The
-    artists it creates are offered for splitting afterwards."""
+    artists it creates are offered for splitting afterwards. Returns the ids
+    of the songs nobody answered about."""
     if not is_enabled(FEAT_TO_CREDITS, SOURCE_STORED):
-        return
+        return set()
     session, _ = require_global_database_sessions()
     moves = name_cleanup.feat_move_proposals(session, songs)
     if not moves:
-        return
+        return set()
     review_header(f"REVIEW: {len(moves)} title(s) credit featured artists - move them to the songs' artists",
                   "(existing) = an artist the database has; unticked = a name that looks like more than one")
     def label(move):
@@ -111,15 +120,17 @@ def move_feat_credits(songs):
                                               "suspicious": move.suspicious})
     if selected is None:
         print("Aborted, nothing changed.")
-        return
+        return {move.song.id for move in moves}
+    waiting = _unanswered(moves, selected, lambda move: [move.song])
     created = name_cleanup.apply_feat_moves(session, selected)
     print(f"Moved the featured artists of {len(selected)} title(s), {len(created)} new artist(s).")
     if created:
         submit_global_database_session()
         review_artist_splits(created)
+    return waiting
 
 
-def seek_nonsense_names(songs):
+def seek_nonsense_names(songs) -> set[int]:
     # Blacklisted album/title values used to ask "do you wish to edit it?" right
     # away, per song. Now the scan just tags and queues them, and the questions
     # (plus the free-text replacement each "yes" needs) are asked in one batch
@@ -127,6 +138,7 @@ def seek_nonsense_names(songs):
     # the spell-check menu.
     pending_corrections = []
     auto_fixed_titles = []
+    waiting = set()
     strip_junk = is_enabled("junk_phrases_any_bracket", SOURCE_STORED)
     for song in songs:
         queued = len(pending_corrections)
@@ -150,15 +162,15 @@ def seek_nonsense_names(songs):
                 "old_value": song.title,
             })
         # Unattended, a junk field waits unmarked for someone to answer it
-        if not (unattended_now() and len(pending_corrections) > queued):
-            add_tag_to_song(song, "album_checked")
+        if unattended_now() and len(pending_corrections) > queued:
+            waiting.add(song.id)
 
     if auto_fixed_titles:
         review_header(f"Auto-stripped junk suffixes from {len(auto_fixed_titles)} title(s):",
                       *(f"  {change}" for change in auto_fixed_titles))
 
     if not pending_corrections or unattended_now():
-        return
+        return waiting
 
     review_header(f"REVIEW: {len(pending_corrections)} field(s) look like junk and need your review")
     for correction in pending_corrections:
@@ -199,6 +211,7 @@ def seek_nonsense_names(songs):
                 edit_db_entry(song, "title", new_name)
             else:
                 print("Can't delete title name entirely")
+    return waiting
 
 def resolve_unknown_artist(songs):
     """Songs by an unknown artist with an "Artist - Title" title are credited
@@ -237,33 +250,43 @@ def _load_songs():
 
 def clean_names():
     print("Cleaning names . . . . . ")
+    # Songs cleaned with other switches on are cleaned again (checks.db)
+    forget_when_changed("clean_names", fingerprint(sorted(
+        name for name in STEPS if is_enabled(name, SOURCE_STORED))))
     songs, _artists = _load_songs()
-    # Only songs without the "album_checked" marker get the unknown-artist and
-    # junk-name checks. Picked here, before the first commit: a commit
-    # expires every loaded row, and reading song.id afterwards reloads each
-    # song with a query of its own (~14 s for the whole catalog).
-    checked_ids = song_ids_with_tag("album_checked")
+    # Only the songs not cleaned yet. Picked here, before the first commit: a
+    # commit expires every loaded row, and reading song.id afterwards reloads
+    # each song with a query of its own (~14 s for the whole catalog).
+    checked_ids = done_ids("clean_names")
     unchecked = [song for song in songs if song.id not in checked_ids]
+    unchecked_ids = {song.id for song in unchecked}
+    if not unchecked:
+        print("Every song's names have been cleaned already.")
+        return
     held = {}
     # Every value step turned on for the database (Settings -> "Name cleanup"),
     # with the record-level repairs where "nfc" sits in the steps' order
     before, after = name_cleanup.stored_step_passes()
     for step_name in before:
-        _apply_step(songs, step_name, held)
-    repair_polish_mojibake(songs, held)
+        _apply_step(unchecked, step_name, held)
+    repair_polish_mojibake(unchecked, held)
     compose_decomposed_letters(held)
     for step_name in after:
-        _apply_step(songs, step_name, held)
+        _apply_step(unchecked, step_name, held)
     resolve_unknown_artist(unchecked)
-    split_artists_from_titles(songs)
+    split_artists_from_titles(unchecked)
     submit_global_database_session()
     # The commit expired every song: reload them all in two queries rather
     # than one per song (~20 s)
     songs, _artists = _load_songs()
+    unchecked = [song for song in songs if song.id in unchecked_ids]
+    waiting = set()
     for step_name in REVIEW_STEPS:
-        review_step(songs, step_name, held)
-    move_feat_credits(songs)
+        waiting |= review_step(unchecked, step_name, held)
+    waiting |= move_feat_credits(unchecked)
     submit_global_database_session()
-    seek_nonsense_names(unchecked)
+    waiting |= seek_nonsense_names(unchecked)
+    # A song with a question nobody answered is looked at again next time
+    mark_done("clean_names", unchecked_ids - waiting)
     submit_global_database_session()
     review_held_artist_renames(held)

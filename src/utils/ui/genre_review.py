@@ -14,6 +14,7 @@ module still asks every song once."""
 
 import questionary
 from utils.common.automation_settings import recent_misses, remember_misses
+from utils.database.done_checks import done_ids, mark_done
 from utils.common.json_file import read_json, write_json
 from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now, skips_recent_misses
 
@@ -78,8 +79,11 @@ def fill_missing_genres() -> None:
         return [module for module in modules if song.id not in misses.get(module[0], ())
                 and failures.get(module[0], 0) < GENRE_MODULE_MAX_FAILURES]
 
-    # The automation also leaves out the songs it left without a genre lately
-    left_lately = recent_misses("genres") if skips_recent_misses() else set()
+    # Not the songs looked up already, whatever was found (checks.db); the
+    # automation also leaves out the unsure genres nobody answered lately
+    left_lately = done_ids("genres", session=session)
+    if skips_recent_misses():
+        left_lately |= recent_misses("genres")
     skipped = [s for s in songs if not modules_for(s)]
     songs = [s for s in songs if modules_for(s) and s.id not in left_lately]
     show(f"{len(songs) + len(skipped)} song(s) without a genre.")
@@ -95,6 +99,7 @@ def fill_missing_genres() -> None:
     names = {module_id: name for module_id, name, _ in modules}
     MBStats.reset()
     saved, unsure, not_found = 0, [], []
+    looked_at = []  # the songs a lookup answered for (not one a module failed on, nor one a stop cut short)
     try:
         for position, song in enumerate(songs, 1):
             if stop_requested():  # the automation: its time is up, or the app waits
@@ -113,6 +118,8 @@ def fill_missing_genres() -> None:
                 elif module_id in search.missed or (search.match and search.match.module_id == module_id):
                     failures[module_id] = 0
             match = search.match
+            if match is not None or not search.failed:
+                looked_at.append(song)
             if match is None:
                 show("    nothing found")
                 not_found.append(song)
@@ -133,8 +140,11 @@ def fill_missing_genres() -> None:
     show(MBStats.format_summary())
 
     saved_unsure = _review_unsure_genres(session, unsure, known, names, misses)
-    if unattended_now():
-        remember_misses("genres", [song.id for song, _ in unsure if not song.genre])
+    # Done, found or not - but an unsure genre nobody answered waits for the owner
+    waiting = {song.id for song, _ in unsure if not song.genre} if unattended_now() else set()
+    if waiting:
+        remember_misses("genres", waiting)
+    mark_done("genres", [song.id for song in looked_at if song.id not in waiting], session=session)
     # Every enabled module has had nothing for these
     known_to_none = [song for song in missing if not song.genre
                      and all(song.id in misses.get(module_id, ()) for module_id, _, _ in modules)]
@@ -143,6 +153,7 @@ def fill_missing_genres() -> None:
     typed = _type_missing(session, not_found, known) if not_found else 0
     if saved_unsure or saved_artist or typed:
         show(f"Saved {saved_unsure + saved_artist + typed} more.")
+    submit_global_database_session()
 
 
 def _source(match, names: dict) -> str:

@@ -15,6 +15,7 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
 from utils.database import artist_splitting as split
+from utils.database import done_checks
 from utils.database.datatables import AdditionalSongArtist, Artist, Base, Song
 from utils.database.song_artists import add_additional_artist, song_artist_label
 from utils.ui import artist_split_review as review
@@ -70,13 +71,6 @@ def session():
     s = sessionmaker(bind=engine)()
     yield s
     s.close()
-
-
-@pytest.fixture(autouse=True)
-def ignore_file(tmp_path, monkeypatch):
-    path = tmp_path / "artist_split_ignore.json"
-    monkeypatch.setattr(split, "_IGNORE_PATH", path)
-    return path
 
 
 def _artist_with_song(session, name, title="Song", origin=None):
@@ -143,11 +137,13 @@ def test_a_new_name_joined_by_and_of_musicbrainz_artists_is_proposed_preselected
     assert asked == []
 
 
-def test_ignore_list_hides_names_case_insensitively(session, ignore_file):
-    _artist_with_song(session, "Simon & Garfunkel")
-    split.add_to_split_ignore_list(["simon & GARFUNKEL"])
-    assert ignore_file.exists()
-    assert split.find_split_candidates(session) == []
+def test_artists_looked_at_already_are_left_out(session):
+    simon = _artist_with_song(session, "Simon & Garfunkel")
+    plain = _artist_with_song(session, "Adele")
+    not_joined = []
+    assert [c.artist for c in split.find_split_candidates(session, not_joined=not_joined)] == [simon]
+    assert not_joined == [plain]
+    assert split.find_split_candidates(session, skip={simon.id}) == []
 
 
 def test_apply_moves_songs_creates_missing_parts_and_deletes_joined_row(session):
@@ -219,7 +215,8 @@ def test_review_applies_ticked_names_and_remembers_the_rest(session, monkeypatch
     assert seen["checked"] == {"Simon & Garfunkel": False, "Sw@da x Maxim": True}
     assert session.query(Song).filter_by(title="Bahato").one().artist.name == "Sw@da"
     assert session.query(Artist).filter_by(name="Simon & Garfunkel").count() == 1
-    assert "simon garfunkel" in split.load_split_ignore_list()
+    simon = session.query(Artist).filter_by(name="Simon & Garfunkel").one()
+    assert simon.id in done_checks.done_ids("split_artists", "artist")
 
 
 def test_apply_keeps_every_song_of_a_shared_album_linked():

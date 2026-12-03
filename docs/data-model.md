@@ -183,8 +183,8 @@ aliases       other spellings, comma-separated
   per artist (`utils/database/showcase.py`): Manage database → "Find artists to keep off Leina
   Radio's showcase" (also a Run all step, with no automation rule) offers every artist of a song
   whose `title` / `title_latin` holds a word of `src/config/showcase_words.txt`, none ticked; the
-  unticked are remembered with those songs in `data/showcase_ignore.json` (artist id, song id), so
-  only a new song asks again. "Artists kept off Leina Radio's showcase" unmarks them or marks one
+  songs asked about are marked done in checks.db once answered (`utils/database/done_checks.py`),
+  so only a new song - or a changed word list - asks again. "Artists kept off Leina Radio's showcase" unmarks them or marks one
   by hand. Merges keep it when either artist had it (`merge_artist_synonyms()`); dividing or
   splitting one gives the parts the flag and asks about each (`inherit_showcase_flag()`). Public.
   The app's hand-off: MusicDatabaseApp `docs/handoffs/musicdatabase-showcase-artists.md`.
@@ -351,7 +351,7 @@ aliases       other spellings, comma-separated
   album", pre-ticked), a library file or a YouTube video (Data API) at least
   `FULL_ALBUM_MIN_DURATION_S` (20 min — also mixes, so not pre-ticked; video lengths are kept in
   `youtube_video_durations`, below, so the API is asked only about new links); it offers taking the marker
-  out of the titles, and remembers unticked songs in `data/full_album_ignore.json`. An imported
+  out of the titles, and remembers unticked songs (checks.db, `done_checks.py`). An imported
   entry whose title has a marker becomes a full album at once (`create_song_entry()`). Matching
   keeps tracks and albums apart (`song_kinds.songs_for_entry()`, see
   `agent-notes/normalization-and-matching.md`); spellcheck skips full albums, duplicate removal

@@ -72,7 +72,7 @@ MUSIC_SPEC = DatabaseSpec("music.db", {
     "sqlite_sequence": TableSpec(("name", "seq")),
 })
 
-# Global moods only: the markers (spellchecked, album_checked, project_checked, cover_checked, version_checked, year_checked) are the owner's
+# Global moods only: markers are the owner's
 # work state, not catalog data
 TAG_SPEC = DatabaseSpec("tag.db", {
     "tags": TableSpec(("id", "name", "kind"), keep_rows="kind = 'mood'"),
@@ -112,11 +112,11 @@ def _columns(conn, table: str) -> list[tuple[str, bool]]:
 
 
 def _private_table_names() -> set[str]:
-    """Tables of users' user.db, of files.db and of lyrics.db (whose licence
-    forbids publishing them) - from their migrations, so a new one is caught
+    """Tables of users' user.db, of files.db, of lyrics.db (whose licence
+    forbids publishing them) and of checks.db - from their migrations, so a new one is caught
     without being listed here."""
     names = set()
-    for track in ("user", "files", "lyrics"):
+    for track in ("user", "files", "lyrics", "checks"):
         for path in sorted((MIGRATIONS_ROOT / track).glob("*.sql")):
             names.update(re.findall(r"CREATE TABLE(?: IF NOT EXISTS)?\s+\"?(\w+)", path.read_text(), re.IGNORECASE))
     return names
