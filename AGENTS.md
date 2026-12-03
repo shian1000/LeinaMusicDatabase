@@ -214,7 +214,10 @@ non-trivial work in that area.
   endpoints and their JSON, nor the folder endpoints, nor the permission names).
   `inbox_requests.py` reads that inbox and settles dead YouTube link reports (an answer reaches
   `decisions.json` only when the music session holding its change commits: `save_decision(...,
-  session)`, so a failed commit leaves the case open; ids in a phone file are checked to be numbers);
+  session)`, so a failed commit leaves the case open; ids in a phone file are checked to be numbers;
+  `check_link_cases()` keeps every checked video's YouTube title and channel - the snippet of its one
+  `videos_exist_via_api(details=)` call - in the case's `videos` and `auto_checks.json`, shown next
+  to every link in the review);
   `inbox_field_corrections.py` does the same for the phone's field corrections (title, year, an
   artist's origin, an album's title, a YouTube link or music video set by hand, ...; the song's
   artist, `songs.artist_id`, comes as a name and credits only that song to the artist of that name
@@ -308,7 +311,8 @@ non-trivial work in that area.
   `artists.name_latin`, `albums.title_latin`, migration 0011; "Кино" → "Kino"), which Leina Radio
   shows as "Кино (Kino)" and sends as field corrections. The owner writes them (song/artist
   editor, Manage database → "Fill in Latin forms of names in other alphabets" =
-  `utils/ui/latin_forms_review.py`, a Run all step after Languages, or a reviewed correction);
+  `utils/ui/latin_forms_review.py` - suggestions left unticked are remembered as having no Latin
+  form on a yes, a stylised name like "✻H+3+ЯД✻7luCJIo0T6..." (owner, 2026-12-03) -, a Run all step after Languages, or a reviewed correction);
   suggestions come from `utils/common/romanize.py`, each with what chose its system
   (`latin_basis()`: the alphabet, the song's language, letters only one language has, the artist's
   origin, or a guess). The first three are ticked at first and taken by the
@@ -372,7 +376,11 @@ non-trivial work in that area.
   `mark_bad_videos()` for a song drops its row. Look a video's song up with `song_for_video()`.
   `video_durations.py` — `youtube_video_durations` (migration 0017), YouTube videos' lengths by id,
   asked once (`video_durations_via_api()`, each batch stored as it comes); "Find full albums" reads
-  them, Leina Radio sums them for playlists. A live stream's 0 is never stored.
+  them, Leina Radio sums them for playlists. A live stream's 0 is never stored. Song requests
+  Leina Radio sent without a length get their video's (`inbox_song_requests.fill_video_lengths()`,
+  in `collect_song_request_cases()`, one batched API call for all, stored uncommitted in the
+  caller's session), so `SongRequestCase.duration_s` - the `video_minutes` fact, the full-album
+  offer - is known for them too; no API = unknown, never 0.
   `projects.py` — the `projects` dictionary and `songs.project_id` (migration 0019): the series a
   recording was made for (Tiny Desk, Like a Version). The artist stays the real one, shown "Project:
   Artist - Title". A project's recording and the studio song of that title are two rows:
@@ -400,7 +408,8 @@ non-trivial work in that area.
   cover is never asked nor matched as the original for lyrics; one that isn't takes its original's
   stored language in Languages before any module, unattended too (`languages.original_language()`,
   `covers.original_song()`), and the language rules go by the original's year and the covered
-  artist (`words_basis()`). Not in `MUSIC_SPEC` until the owner decides
+  artist (`words_basis()`; `words_artist()` names that artist, so the Serbian / Croatian / Bosnian
+  "origin isn't known" list says a cover waits for its covered artist's origin). Not in `MUSIC_SPEC` until the owner decides
   ([handoff](docs/handoffs/translated-covers-for-musicdatabaseapp.md)). No `ForeignKey`
   in the model (the migration has one): a second one onto `artists` makes every `join(Artist)`
   ambiguous. An artist only covered is kept (`is_unused()`); merges follow through
@@ -414,7 +423,8 @@ non-trivial work in that area.
   inside `title_with_cover()`, so in files too); `version_of` is the original when music.db has it, never
   another version. A marker is read by `utils/common/version_names.py` (`read_version()`; "Radio Edit",
   "Remastered", "Bonus track" name a release, not a version; "slowed + reverb", "sped up",
-  "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash): a new song gets it in `create_song_entry()`,
+  "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
+  "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
   stored ones through Manage database → "Find versions" (`utils/ui/version_review.py`, `version_checked`
   marker), Song actions → "Set version" by hand. A contest's or a radio's take ("Eurovision Song
   Contest 2011", "BBC Session") is live; of several dashed suffixes the shortest naming a version is
@@ -1278,7 +1288,8 @@ non-trivial work in that area.
   (the ticked items back, None on cancel); a test fakes it by patching `questionary.checkbox` on
   the `questionary` module itself, not on the review module. Filling a value in by hand after a
   lookup found none ("copied to the clipboard, empty = skip") is `prompts.ask_typed()`, typing a value
-  for each of several items in turn ("[3/12]", empty = skip, Ctrl+C = stop) is `prompts.type_each()`,
+  for each of several items in turn ("[3/12]", empty = skip, Ctrl+C = stop; `skip=` hears each empty answer,
+  never the Ctrl+C - Latin forms marks those done) is `prompts.type_each()`,
   and a pick from a list ending in "Back" is `prompts.choose()` (None for Back and for Esc / Ctrl+C alike).
 - The app's own small JSON files (settings, start-up state, ignore lists) are read and written
   with `utils/common/json_file.read_json(path, default, what)` / `write_json(path, value,

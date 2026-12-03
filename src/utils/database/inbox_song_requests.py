@@ -198,6 +198,9 @@ class SongRequestCase:
     # (Song, why) the request may be although nothing settled it - offered
     # first in the review, never taken by the automatic pass (possible_song())
     possible: tuple | None = None
+    # The length music.db / YouTube's Data API knows for one of its videos,
+    # when Leina Radio sent none (fill_video_lengths())
+    video_length_s: int | None = None
 
     @property
     def suggestions(self) -> list[tuple]:
@@ -237,9 +240,10 @@ class SongRequestCase:
 
     @property
     def duration_s(self) -> int | None:
-        """The video's length as Leina Radio sent it (since 2026-11-21), else None."""
+        """The video's length as Leina Radio sent it (since 2026-11-21), else
+        the one fill_video_lengths() found, else None (never 0)."""
         value = self._first("duration_s")
-        return int(value) if value else None
+        return int(value) if value else self.video_length_s
 
     @property
     def sources(self) -> list[str]:
@@ -270,7 +274,7 @@ class SongRequestCase:
             "origin": None,
             "youtube_video_id": self.youtube_video_ids[0] if self.youtube_video_ids else None,
             "spotify_url": spotify_track_url(self.spotify_track_ids[0]) if self.spotify_track_ids else None,
-            "duration_s": self._first("duration_s"),
+            "duration_s": self.duration_s,
         }, source=SOURCE_REQUEST, raw_text=latest.title, originals={
             field: value for field, value in (("artist", latest.artist), ("title", latest.title),
                                               ("album", latest.album)) if value is not None}), SOURCE_REQUEST)
@@ -1002,6 +1006,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
             cases.setdefault(key, SongRequestCase([])).reports.append(report)
     if not cases:
         return []
+    fill_video_lengths(session, cases.values(), ask_youtube=fetch)
 
     if matcher is None:
         from utils.discoveries.import_engine import LocalSongMatcher
@@ -1051,6 +1056,37 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
             (case.suggested, case.suggested_from), case.also_suggested = reading, []
             _settle(session, case, known, matcher)
     return list(cases.values())
+
+
+def fill_video_lengths(session, cases, ask_youtube: bool = True) -> None:
+    """Gives the cases whose length Leina Radio didn't send (140 of 341 added
+    requests by 2026-12-03) their video's length, so the owner's rules on
+    video_minutes can hold: music.db's youtube_video_durations first, then
+    YouTube's Data API for the rest, all cases' videos in one batched
+    videos.list (video_durations.video_durations(); what it gets is stored
+    in `session`, which the caller commits - or rolls back). Without the API
+    (no key or token, an error) the rest stays unknown; a live stream's 0
+    isn't a length. `ask_youtube` False reads only music.db."""
+    from utils.database.video_durations import stored_video_durations, video_durations
+
+    wanted = [c for c in cases if c.duration_s is None and c.youtube_video_ids]
+    ids = [v for c in wanted for v in c.youtube_video_ids]
+    if not ids:
+        return
+    lengths = None
+    if ask_youtube:
+        try:
+            lengths = video_durations(session, ids, commit=False)
+        except Exception as exc:
+            flog(f"Inbox song requests: the videos' lengths couldn't be asked: {exc}")
+    if lengths is None:  # what was stored before an error counts
+        try:
+            lengths = stored_video_durations(session, ids)
+        except Exception as exc:
+            flog(f"Inbox song requests: music.db's video lengths couldn't be read: {exc}")
+            return
+    for case in wanted:
+        case.video_length_s = next((lengths[v] for v in case.youtube_video_ids if (lengths.get(v) or 0) > 0), None)
 
 
 def _suggestion_source(case: SongRequestCase, matcher) -> str:

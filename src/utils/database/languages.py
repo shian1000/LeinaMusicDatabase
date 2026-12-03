@@ -62,18 +62,25 @@ def _languages_of(songs, but=None) -> list[str]:
             if song is not but and has_language(song) and song.language != LANGUAGE_INSTRUMENTAL]
 
 
+def words_artist(song):
+    """The artist whose words the song sings: a cover that isn't translated
+    sings its original's, so the covered artist; else the song's own."""
+    covered = getattr(song, "covered_artist", None)
+    return song.artist if covered is None or is_translated(song) else covered
+
+
 def words_basis(song) -> tuple[int | None, str | None, list[str]]:
     """(year, artist's origin, the artist's other songs' languages) that the
     language rules (language_names.song_language(), yugoslav_language()) go
-    by: a cover that isn't translated sings its original's words, so the
-    covered artist's, and the original's year when music.db has it - else the
-    cover's own, which the original's is no later than."""
-    covered = getattr(song, "covered_artist", None)
-    if covered is None or is_translated(song):
+    by: words_artist()'s - for a cover the covered artist's, and the
+    original's year when music.db has it, else the cover's own, which the
+    original's is no later than."""
+    artist = words_artist(song)
+    if artist is song.artist:
         return song.year, song.artist.origin, other_song_languages(song)
     original = original_song(song)
     year = original.year if original is not None and original.year else song.year
-    return year, covered.origin, _languages_of(covered.songs, song)
+    return year, artist.origin, _languages_of(artist.songs, song)
 
 
 def original_language(song) -> str | None:

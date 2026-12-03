@@ -123,3 +123,12 @@ def no_musicbrainz_release_group_lookup(monkeypatch):
     # (_release_group_first_year()): never the real one in tests
     from utils.discoveries.discovery_modules import music_brainz_fetcher
     monkeypatch.setattr(music_brainz_fetcher, "mb_get", lambda url, params, **kwargs: None)
+
+
+@pytest.fixture(autouse=True)
+def no_youtube_data_api(monkeypatch):
+    # The song requests ask the Data API for their videos' lengths
+    # (inbox_song_requests.fill_video_lengths()): without a key it would try
+    # the real OAuth token in .secrets/. A test wanting the API patches it in
+    from utils.youtube import manage_youtube_playlists
+    monkeypatch.setattr(manage_youtube_playlists, "_read_only_youtube_service", lambda: None)

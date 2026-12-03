@@ -143,7 +143,7 @@ def _unasked_version(case, video_id: str) -> str | None:
     """"a remix (Space Cat Remix)" when the video's title (as Leina Radio
     sent it) names a version the song isn't - 2026-11-25: "Nemreš Bolivit
     (Space Cat Remix)" was offered first for Renman's original; None
-    otherwise, also for our search's video (its title isn't kept; its
+    otherwise, also for our search's video (its
     matcher keeps a version's marker apart already)."""
     title = next((r.title for r in case.all_replacements() if r.video_id == video_id and r.title), None)
     reading = read_version(title)
@@ -163,16 +163,28 @@ def _offered_later(case, video_id: str) -> bool:
     return video_id in case.streams or _unasked_version(case, video_id) is not None
 
 
+def _about(case, video_id: str, replacement=None) -> str:
+    """'  "Full video title" - Channel': as YouTube lists the video (the
+    check's Data API call), else as the request sent it; "" when neither
+    knows."""
+    listed = case.videos.get(video_id) or {}
+    sent = (replacement.title, replacement.channel) if replacement else (None, None)
+    title, channel = listed.get("title") or sent[0], listed.get("channel") or sent[1]
+    parts = ([f'"{escape(title)}"'] if title else []) + ([f"[cyan]{escape(channel)}[/cyan]"] if channel else [])
+    return f"  {' - '.join(parts)}" if parts else ""
+
+
 def _show_bad(case) -> None:
     for r in case.bad_replacements:
-        show(f"    [dim]Found bad:    {_url(r.video_id)}  {escape(case.bad[r.video_id])}[/dim]")
+        show(f"    [dim]Found bad:    {_url(r.video_id)}  {escape(case.bad[r.video_id])}[/dim]{_about(case, r.video_id, r)}")
 
 
 def _show_ours(case) -> None:
     if case.our_video_id:
         same = " [green](same as Leina Radio's)[/green]" if any(
             r.video_id == case.our_video_id for r in case.replacements) else ""
-        show(f"    Our search:   {_url(case.our_video_id)}  {_plays_of(case, case.our_video_id)}{same}")
+        show(f"    Our search:   {_url(case.our_video_id)}  {_plays_of(case, case.our_video_id)}{same}"
+             f"{_about(case, case.our_video_id)}")
     else:
         show("    Our search:   [dim]found nothing[/dim]")
 
@@ -188,17 +200,17 @@ def _show_case(case, position: str) -> None:
         current = song.youtube_video_id or "none (cleared)"
         dead = "[red]gone (YouTube API)[/red]" if case.dead_still_plays is False else "[dim]reported dead[/dim]"
         show(f"    Dead link:    {_url(case.dead_video_id)}  {dead}"
-              + ("" if song.youtube_video_id == case.dead_video_id else f"  [dim](now in database: {current})[/dim]"))
+              + ("" if song.youtube_video_id == case.dead_video_id else f"  [dim](now in database: {current})[/dim]")
+              + _about(case, case.dead_video_id))
     else:
         show("    Now:          [dim]no YouTube link[/dim]")
     for i, r in enumerate(case.replacements):
-        about = " - ".join(escape(x) for x in (r.title, r.channel) if x)
         latest = ("  [dim](its latest pick)[/dim]" if not case.dead_video_id and i == 0
                   and len(case.replacements) > 1 else "")
         version = _unasked_version(case, r.video_id)
         warning = f"  [yellow]names {escape(version)}, the song isn't one[/yellow]" if version else ""
         show(f"    {'Suggested:  ' if case.dead_video_id else 'Leina Radio:'}  {_url(r.video_id)}  "
-             f"{_plays_of(case, r.video_id)}" + (f"  {about}" if about else "") + warning + latest)
+             f"{_plays_of(case, r.video_id)}" + _about(case, r.video_id, r) + warning + latest)
     _show_bad(case)
     _show_ours(case)
     files = escape(describe_files({r.file_name for r in case.reports}))

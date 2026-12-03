@@ -28,6 +28,9 @@ _BRACKET_RE = re.compile(r"\s*" + YOUTUBE_BRACKETED)
 # also set one off with halfwidth "ﾉ": "the less i know the better ﾉ slowed + reverb ﾉ"
 _SPACED_DASH_RE = re.compile(r"\s+[-–—ﾉ]\s+")
 _NO_BRACKETS_RE = re.compile(r"^[^()\[\]【】（）［］]+$")
+# Unbracketed and undashed, only a remix credited "by" someone: "Nice Day remix by Chris Cox".
+# Not "<title> <name> remix": "Hip Hop remix", "HELIKOPTER Remix" can't be told from a title
+_REMIX_BY_RE = re.compile(r"\s+((?:remix|rmx) by \S[^()\[\]【】（）［］]*)$", re.IGNORECASE)
 
 # First match wins: "na żywo, akustycznie" is live, "Extended Orchestral Version" extended
 _KIND_WORDS = (
@@ -86,7 +89,7 @@ def read_version(title: str | None) -> VersionReading | None:
     ("Song (Live) (Remastered)" is live), else a spaced-dash suffix ("Song -
     Acoustic Version"), the shortest naming one: "I Love Belarus - Eurovision
     Song Contest 2011 - BBC One" is live, "Eurovision Song Contest 2011 - BBC
-    One" its label; None when it says nothing."""
+    One" its label; else a trailing "remix by X"; None when it says nothing."""
     if not title:
         return None
     for bracket in reversed(list(_BRACKET_RE.finditer(title))):
@@ -101,6 +104,8 @@ def read_version(title: str | None) -> VersionReading | None:
         key = normalize(marker)
         if _SAME_RECORDING_RE.search(key) or _OTHER_CREDIT_RE.search(key):
             break  # "... - Radio Version" names the release: nothing further left is a marker
+    if remix := _REMIX_BY_RE.search(title):
+        return _reading(title, remix.start(), len(title), remix[1])
     return None
 
 

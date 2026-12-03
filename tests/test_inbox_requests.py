@@ -309,11 +309,13 @@ def youtube(monkeypatch):
     state = {"found": {}, "api": {}, "ytdlp": {}, "ytdlp_calls": [], "api_calls": []}
     monkeypatch.setattr(m, "search_video_ytdlp", lambda artist, title, **k: state["found"].get(title))
 
-    def api(ids, streams=None):
+    def api(ids, streams=None, details=None):
         ids = list(ids)
         state["api_calls"].append(ids)
         if streams is not None:
             streams.update(v for v in ids if v in state.get("streams", ()))
+        if details is not None:
+            details.update({v: about for v, about in state.get("details", {}).items() if v in ids})
         return None if state["api"] is None else {v: state["api"].get(v, True) for v in ids}
 
     def ytdlp(video_id, timeout=20):
@@ -346,6 +348,25 @@ def test_checks_ask_youtube_as_little_as_possible(env, youtube):
     assert first.plays == {"sugg0": True} and first.our_video_id == "sugg0"
     assert second.plays == {"gone1": False, "ours1": True}
     assert stats == {"api": True, "blocked": 0, "marked": 2}  # dead0 and gone1 gone
+
+
+def test_the_check_keeps_each_videos_youtube_title_and_channel_for_the_review(env, youtube):
+    # Crowded House - Dont Dream Its Over (song #1622): the review showed no
+    # title next to xwsaVHiiFQ8 - the request sends none, our search's isn't kept
+    _request(env["inbox"], "2026-10-12_23-44-05_001.db", [_row(replacement="sugg0")])
+    youtube["found"] = {"Chromatic": "ours0"}
+    youtube["details"] = {"sugg0": {"title": "Chromatic (Official Video)", "channel": "Band - Topic"},
+                          "ours0": {"title": "Chromatic", "channel": "BandVEVO"},
+                          "other": {"title": "Not this case's", "channel": "x"}}
+    _, [case] = _cases(env)
+
+    pr.check_link_cases([case])
+    pr.save_case_checks([case])
+    _, [again] = _cases(env)
+    pr.load_case_checks([again], 24)
+
+    assert again.videos == {"sugg0": {"title": "Chromatic (Official Video)", "channel": "Band - Topic"},
+                            "ours0": {"title": "Chromatic", "channel": "BandVEVO"}}
 
 
 def test_blocked_ytdlp_falls_back_to_the_api_listing(env, youtube):

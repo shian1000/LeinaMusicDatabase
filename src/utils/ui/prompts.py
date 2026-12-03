@@ -309,10 +309,12 @@ def tick_items(question: str, items: list, label, checked=False, rule: str | Non
     return [items[i] for i in picked]
 
 
-def type_each(items: list, describe, question: str, save, default=None) -> int:
+def type_each(items: list, describe, question: str, save, default=None, skip=None) -> int:
     """One text question per item, below `describe(item)` (rich markup) and
-    its position; `save(item, typed)` for each answer - empty skips that item,
-    Ctrl+C stops. Returns how many were saved. `default(item)` fills it in."""
+    its position; `save(item, typed)` for each answer - empty skips that item
+    (`skip(item)`, if given, is told so: an answer, unlike the Ctrl+C that
+    stops, which reaches neither). Returns how many were saved.
+    `default(item)` fills it in."""
     from utils.common.output import show
     if _unattended.get() is not None:
         script, kind, given = _given("type_each", question, None)
@@ -324,6 +326,8 @@ def type_each(items: list, describe, question: str, save, default=None) -> int:
             if isinstance(typed, str) and typed.strip():
                 save(item, typed)
                 saved += 1
+            elif skip and typed == "":
+                skip(item)
         script.record("type_each", kind, question, typed_all[:len(items)],
                       "answers" if given is not NOT_GIVEN else "default", items=len(items))
         return saved
@@ -336,6 +340,8 @@ def type_each(items: list, describe, question: str, save, default=None) -> int:
         if typed.strip():
             save(item, typed)
             saved += 1
+        elif skip:
+            skip(item)
     return saved
 
 

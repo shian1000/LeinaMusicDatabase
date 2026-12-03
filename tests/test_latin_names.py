@@ -392,3 +392,65 @@ def test_unattended_fill_latin_forms_saves_only_what_its_rule_is_sure_of(session
     assert (sure.title_latin, kana.title_latin) == ("Gruppa krovi", "Chotto")
     assert guessed.title_latin is None and arabic.title_latin is None
     assert len(taken) == 2
+
+
+@pytest.mark.parametrize("answer, marked", [("", True), (None, False)])
+def test_one_name_left_empty_is_done_but_not_the_one_ctrl_c_stopped_at(session, monkeypatch, answer, marked):
+    # Album #3718 "✻H+3+ЯД✻..." came back at every Run all: the last name
+    # reached was always dropped ("maybe Ctrl+C was there"), so with one
+    # name an empty answer could never mark it
+    from types import SimpleNamespace
+    import questionary
+    from utils.database.done_checks import done_ids
+    from utils.ui import latin_forms_review as review
+    song = _song(session, "Кукушка", _artist(session, "Latin Band"))
+    session.flush()
+    monkeypatch.setattr(review, "open_and_set_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(review, "submit_global_database_session", session.flush)
+    monkeypatch.setattr(review, "_pick_kinds", lambda s: (ln.SONG,))
+    monkeypatch.setattr(review, "_accept_suggestions", lambda candidates: set())
+    monkeypatch.setattr(review, "ask_yes_no", lambda *a, **k: True)
+    monkeypatch.setattr(questionary, "text", lambda *a, **k: SimpleNamespace(ask=lambda: answer))
+
+    review.fill_latin_forms()
+    session.commit()
+
+    assert (song.id in done_ids("latin_forms", ln.SONG, session)) is marked
+    assert song.title_latin is None
+
+
+def test_type_each_tells_an_empty_answer_from_ctrl_c(monkeypatch):
+    from types import SimpleNamespace
+    import questionary
+    from utils.ui import prompts
+    answers = iter(["x", "", None])
+    monkeypatch.setattr(questionary, "text", lambda *a, **k: SimpleNamespace(ask=lambda: next(answers)))
+    saved, skipped = [], []
+
+    assert prompts.type_each(["a", "b", "c", "d"], str, "?", lambda i, t: saved.append(i), skip=skipped.append) == 1
+    assert (saved, skipped) == (["a"], ["b"])
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_unticked_suggestions_are_remembered_as_having_no_latin_form_on_a_yes(session, monkeypatch, remember):
+    # The owner, 2026-12-03: a stylised name ("✻H+3+ЯД✻7luCJIo0T6...") left
+    # unticked came back at every Run all - the list now asks to remember it
+    from types import SimpleNamespace
+    import questionary
+    from utils.database.done_checks import done_ids
+    from utils.ui import latin_forms_review as review
+    song = _song(session, "Кукушка", _artist(session, "Кино"))
+    session.flush()
+    monkeypatch.setattr(review, "open_and_set_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(review, "submit_global_database_session", session.flush)
+    monkeypatch.setattr(review, "_pick_kinds", lambda s: (ln.SONG,))
+    monkeypatch.setattr(questionary, "checkbox", lambda *a, **k: SimpleNamespace(ask=lambda: []))
+    asked = []
+    monkeypatch.setattr(review, "ask_yes_no", lambda q, *a, **k: asked.append(q) or (remember and "Remember" in q))
+
+    review.fill_latin_forms()
+    session.commit()
+
+    assert any("Remember the 1 unticked" in q for q in asked)
+    assert (song.id in done_ids("latin_forms", ln.SONG, session)) is remember
+    assert song.title_latin is None

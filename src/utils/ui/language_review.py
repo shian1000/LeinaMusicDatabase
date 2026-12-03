@@ -34,7 +34,8 @@ from utils.common.output import escape, review_header, show
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.database.languages import (apply_spelling_fix, artist_languages, artist_share, has_language,
-                                      original_language, songs_missing_language, spelling_fixes, words_basis)
+                                      original_language, songs_missing_language, spelling_fixes, words_artist,
+                                      words_basis)
 from utils.discoveries.discoveries_manager import discover_language, load_discovery_modules
 from utils.discoveries.discovery_settings import LANGUAGES
 from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now, skips_recent_misses
@@ -282,10 +283,13 @@ def _ask_undecided(undecided: list) -> int:
         return 0
     review_header(f"{len(undecided)} song(s) in Serbian, Croatian or Bosnian whose artist's origin isn't known",
                   "Which of them it is goes by the artist's country and the song's year (before the country left "
-                  "Yugoslavia: Serbo-Croatian) - neither is known for these.")
+                  "Yugoslavia: Serbo-Croatian) - neither is known for these. A cover goes by the artist it "
+                  "covers, and by the original's year.")
     for song, match in undecided:
+        artist = words_artist(song)
+        cover = "" if artist is song.artist else f" - a cover of {escape(artist.name)}, whose origin isn't known"
         show(f"  {escape(song.artist.name)} - {escape(song.title)} ({song.year or 'year ?'}): read as "
-             f"{escape(language_label(match.result.language))}")
+             f"{escape(language_label(match.result.language))}{cover}")
     if not ask_yes_no("Type their languages by hand now? (no = look them up again later, once the artists' "
                       "origins are known - Artist actions -> Edit -> origin)"):
         show("Left without a language - looked up again next time.")

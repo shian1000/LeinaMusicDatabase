@@ -717,3 +717,25 @@ def test_fill_missing_languages_saves_the_originals_language_first(session, monk
 
     assert language_review.fill_missing_languages() == 1
     assert ceka.language == "hbs" and not lyrics.calls  # no module asked
+
+
+def test_a_cover_waiting_for_an_origin_names_the_covered_artist(session, monkeypatch, capsys):
+    # Nipplepeople - Frka (2015) was listed as "artist's origin isn't known"
+    # while Nipplepeople is from Zagreb: it's a cover of Zdenka Kovačiček,
+    # whose origin the rule goes by and which music.db doesn't have
+    from utils.database.languages import words_artist
+    original = Song(title="Frka", artist=Artist(name="Zdenka Kovačiček"))
+    session.add(original)
+    session.flush()
+    frka = _cover(session, original, "Nipplepeople", "Frka", year=2015)
+    frka.artist.origin = "Croatia - Zagreb"
+    session.delete(original)  # the original isn't in music.db, only its artist
+    session.flush()
+    assert words_artist(frka) is frka.covered_artist
+    from types import SimpleNamespace
+    match = SimpleNamespace(result=_result("hrv", 1.0, from_song=True))
+    monkeypatch.setattr(language_review, "ask_yes_no", lambda *a, **k: False)
+
+    language_review._ask_undecided([(frka, match)])
+
+    assert "a cover of Zdenka Kovačiček, whose origin isn't known" in capsys.readouterr().out

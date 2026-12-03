@@ -271,11 +271,13 @@ def youtube(monkeypatch):
     state = {"found": {}, "api": {}, "ytdlp": {}, "api_calls": []}
     monkeypatch.setattr(m, "search_video_ytdlp", lambda artist, title, **k: state["found"].get(title))
 
-    def api(ids, streams=None):
+    def api(ids, streams=None, details=None):
         ids = list(ids)
         state["api_calls"].append(ids)
         if streams is not None:
             streams.update(v for v in ids if v in state.get("streams", ()))
+        if details is not None:
+            details.update({v: about for v, about in state.get("details", {}).items() if v in ids})
         return {v: state["api"].get(v, True) for v in ids}
 
     monkeypatch.setattr(m, "videos_exist_via_api", api)

@@ -25,15 +25,17 @@ def stored_video_durations(session, video_ids) -> dict:
     return found
 
 
-def store_video_durations(session, durations: dict) -> None:
-    """Saves and commits the lengths (0 left out)."""
+def store_video_durations(session, durations: dict, commit: bool = True) -> None:
+    """Saves the lengths (0 left out) and commits them; `commit` False leaves
+    that to the caller (the inbox's song requests, whose caller commits)."""
     for video_id, seconds in durations.items():
         if video_id and seconds and seconds > 0:
             session.merge(YoutubeVideoDuration(video_id=video_id, duration_s=seconds))
-    session.commit()
+    if commit:
+        session.commit()
 
 
-def video_durations(session, video_ids) -> dict | None:
+def video_durations(session, video_ids, commit: bool = True) -> dict | None:
     """{video id: seconds}: music.db's lengths, the YouTube API asked only
     about the rest (and those stored). None when some are unknown and the API
     can't be used or failed - what it gave before failing is still stored."""
@@ -42,7 +44,7 @@ def video_durations(session, video_ids) -> dict | None:
     missing = [v for v in ids if v not in known]
     if not missing:
         return known
-    fetched = video_durations_via_api(missing, on_found=lambda batch: store_video_durations(session, batch))
+    fetched = video_durations_via_api(missing, on_found=lambda batch: store_video_durations(session, batch, commit))
     if fetched is None:
         return None
     return {**known, **fetched}

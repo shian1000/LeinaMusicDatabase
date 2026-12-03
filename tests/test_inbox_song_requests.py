@@ -1909,3 +1909,82 @@ def test_a_starred_quality_tag_leaves_no_title_and_the_request_reads_swapped(env
 ])
 def test_no_title_left_counts_upload_junk_as_none(title, none_left):
     assert sr._no_title_left(title) == none_left
+
+
+# ==================== The videos' lengths for the owner's rules (video_minutes) ====================
+
+def _lengths_api(monkeypatch, found=None, error=None):
+    """Fakes video_durations_via_api(); returns the list of id lists asked."""
+    from utils.database import video_durations as vd
+    asked = []
+
+    def api(ids, on_found=None):
+        asked.append(list(ids))
+        if error:
+            raise error
+        if found is None:
+            return None
+        if on_found:
+            on_found(found)
+        return found
+    monkeypatch.setattr(vd, "video_durations_via_api", api)
+    return asked
+
+
+def test_a_requests_missing_length_comes_from_music_db_then_one_api_call(env, monkeypatch):
+    from utils.database import video_durations as vd
+    from utils.database.datatables import YoutubeVideoDuration
+    session = env["session"]
+    vd.store_video_durations(session, {"storedvid01": 250})
+    asked = _lengths_api(monkeypatch, {"xLtIlfvTEfg": 263, "livestream1": 0})
+    _request(env["inbox"], "a.db", [
+        {"title": "Legends", "artist": "Komak The Maid", "youtube_video_id": "xLtIlfvTEfg"},
+        {"title": "Stored", "artist": "Somebody New", "youtube_video_id": "storedvid01"},
+        {"title": "Live", "artist": "Streamer", "youtube_video_id": "livestream1"},
+        {"title": "Gone", "artist": "Nobody", "youtube_video_id": "gonevideo01"},
+        {"title": "Sent", "artist": "Phone Sent", "youtube_video_id": "sentvideo01", "duration_s": 199},
+    ])
+    _, cases = _cases(env)
+    by_title = {c.latest.title: c for c in cases}
+
+    # One batched call for every video music.db didn't know, none for a sent length
+    assert asked == [["xLtIlfvTEfg", "livestream1", "gonevideo01"]]
+    assert by_title["Legends"].duration_s == 263
+    assert by_title["Legends"].metadata()["duration_s"] == 263
+    assert by_title["Stored"].duration_s == 250
+    assert by_title["Live"].duration_s is None  # a live stream's 0 is no length
+    assert by_title["Gone"].duration_s is None
+    assert by_title["Sent"].duration_s == 199
+    # Stored in the caller's session, which commits (or rolls back)
+    session.rollback()
+    assert dict(session.query(YoutubeVideoDuration.video_id, YoutubeVideoDuration.duration_s)) == {
+        "storedvid01": 250}
+
+
+@pytest.mark.parametrize("found, error", [(None, None), ({}, RuntimeError("quota"))])
+def test_without_the_api_a_length_stays_unknown_and_stored_ones_count(env, monkeypatch, found, error):
+    from utils.database import video_durations as vd
+    vd.store_video_durations(env["session"], {"storedvid01": 250})
+    asked = _lengths_api(monkeypatch, found, error)
+    _request(env["inbox"], "a.db", [
+        {"title": "Legends", "artist": "Komak The Maid", "youtube_video_id": "xLtIlfvTEfg"},
+        {"title": "Stored", "artist": "Somebody New", "youtube_video_id": "storedvid01"},
+    ])
+    _, cases = _cases(env)
+    by_title = {c.latest.title: c for c in cases}
+
+    assert asked == [["xLtIlfvTEfg"]]
+    assert by_title["Legends"].duration_s is None
+    assert by_title["Stored"].duration_s == 250
+
+
+def test_no_youtube_lookups_read_only_music_db(env, monkeypatch):
+    from utils.database import video_durations as vd
+    vd.store_video_durations(env["session"], {"storedvid01": 250})
+    monkeypatch.setattr(vd, "video_durations_via_api", lambda *a, **k: pytest.fail("API asked"))
+    _request(env["inbox"], "a.db", [
+        {"title": "Legends", "artist": "Komak The Maid", "youtube_video_id": "xLtIlfvTEfg"},
+        {"title": "Stored", "artist": "Somebody New", "youtube_video_id": "storedvid01"},
+    ])
+    cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), env["matcher"], fetch=False)
+    assert {c.latest.title: c.duration_s for c in cases} == {"Legends": None, "Stored": 250}

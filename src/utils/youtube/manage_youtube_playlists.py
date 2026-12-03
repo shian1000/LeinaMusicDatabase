@@ -1556,7 +1556,7 @@ def _videos_list(video_ids, part: str, what: str):
     return batches()
 
 
-def videos_exist_via_api(video_ids, streams: set | None = None) -> dict | None:
+def videos_exist_via_api(video_ids, streams: set | None = None, details: dict | None = None) -> dict | None:
     """{video id: False if YouTube's Data API says the video is gone (not
     listed at all = deleted, private or channel terminated; private; upload
     deleted/failed/rejected) or region-blocked in YOUTUBE_REGION, True if
@@ -1570,9 +1570,11 @@ def videos_exist_via_api(video_ids, streams: set | None = None) -> dict | None:
     `streams`, when given, gets the listed videos that are a live stream, an
     upcoming one or 0 seconds long - an ended stream with no recording
     (2026-11-25: 02eMuzRAapY, "Offline" in yt-dlp) is listed as fine too.
+    `details`, when given, gets {video id: {"title": ..., "channel": ...}}
+    of every listed video, gone or not (the review shows them).
     The snippet costs no more quota (a call is 1 unit whatever its parts)."""
-    batches = _videos_list(video_ids, "status,contentDetails" + (",snippet" if streams is not None else ""),
-                           "status")
+    snippet = streams is not None or details is not None
+    batches = _videos_list(video_ids, "status,contentDetails" + (",snippet" if snippet else ""), "status")
     if batches is None:
         return None
     result = {}
@@ -1591,6 +1593,9 @@ def videos_exist_via_api(video_ids, streams: set | None = None) -> dict | None:
                 )
                 if streams is not None and result[video_id] and _is_stream(item):
                     streams.add(video_id)
+                if details is not None and item is not None:
+                    about = item.get("snippet", {})
+                    details[video_id] = {"title": about.get("title"), "channel": about.get("channelTitle")}
     except Exception as exc:
         flog(f"[YouTube API] videos.list failed: {exc}")
         return None

@@ -8,6 +8,7 @@ suggestion and need typing. Nothing is stored that the owner didn't tick
 or type, or a rule took."""
 
 import questionary
+from sqlalchemy.orm import object_session
 from utils.ui.prompts import ask_yes_no, tick_items, type_each, unattended_now
 
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
@@ -65,7 +66,9 @@ def _pick_kinds(session) -> tuple | None:
 
 
 def _accept_suggestions(candidates: list[LatinCandidate]) -> set:
-    """One checkbox list of the suggestions; returns the indexes saved."""
+    """One checkbox list of the suggestions; returns the indexes settled -
+    saved, or left unticked and remembered as having no Latin form (a
+    stylised name: "✻H+3+ЯД✻7luCJIo0T6...")."""
     offered = [i for i, c in enumerate(candidates) if c.suggestion]
     if not offered:
         return set()
@@ -75,33 +78,42 @@ def _accept_suggestions(candidates: list[LatinCandidate]) -> set:
     selected = tick_items("Save these Latin forms:", offered, lambda i: _describe(candidates[i]),
                           checked=lambda i: _sure(candidates[i]),
                           rule="latin_forms", facts=lambda i: _facts(candidates[i]))
-    if not selected:
+    if selected is None:
         return set()
     for i in selected:
         set_latin_form(candidates[i].row, candidates[i].suggestion)
+    unticked = [i for i in offered if i not in selected]
+    if unticked and ask_yes_no(f"Remember the {len(unticked)} unticked name(s) as having no Latin form "
+                               f"(not asked again)?"):
+        session = object_session(candidates[unticked[0]].row)
+        for kind in _KIND_LABELS:
+            mark_done("latin_forms", [candidates[i].row.id for i in unticked if candidates[i].kind == kind],
+                      kind, session)
+    else:
+        unticked = []
     submit_global_database_session()
-    show(f"Saved {len(selected)} Latin form(s).")
-    return set(selected)
+    if selected:
+        show(f"Saved {len(selected)} Latin form(s).")
+    return set(selected) | set(unticked)
 
 
 def _type_the_rest(candidates: list[LatinCandidate]) -> tuple[int, list]:
     """One by one, each saved as soon as it's typed. Returns how many, and
-    the candidates shown."""
+    the candidates answered - typed or left empty, not the one Ctrl+C
+    stopped at."""
     show("Type each Latin form (the suggestion, if any, is filled in). "
-          "Leave it empty to skip that one, Ctrl+C to stop.")
+          "Leave it empty to skip that one for good, Ctrl+C to stop.")
+    answered = []
 
     def save(candidate, typed):
         set_latin_form(candidate.row, typed)
         submit_global_database_session()
+        answered.append(candidate)
 
-    reached = []
-
-    def describe(candidate) -> str:
-        reached.append(candidate)
-        return f"[yellow]{escape(candidate.name)}[/yellow]  [dim]({candidate.kind}, {escape(candidate.context)})[/dim]"
-
-    saved = type_each(candidates, describe, "Latin form:", save, default=lambda c: c.suggestion or "")
-    return saved, reached
+    saved = type_each(candidates, lambda c: f"[yellow]{escape(c.name)}[/yellow]  "
+                                            f"[dim]({c.kind}, {escape(c.context)})[/dim]",
+                      "Latin form:", save, default=lambda c: c.suggestion or "", skip=answered.append)
+    return saved, answered
 
 
 def fill_latin_forms() -> None:
@@ -124,13 +136,11 @@ def fill_latin_forms() -> None:
     without = sum(1 for c in rest if not c.suggestion)
     if not ask_yes_no(f"Go through the other {len(rest)} one by one ({without} without a suggestion)?"):
         return
-    saved, reached = _type_the_rest(rest)
-    # Left empty one by one: done without a Latin form. The last one reached
-    # may be where Ctrl+C stopped, so it's asked again.
-    if reached and not latin_of(reached[-1].row):
-        reached.pop()
+    saved, answered = _type_the_rest(rest)
+    # Left empty one by one: done without a Latin form (the one Ctrl+C
+    # stopped at isn't answered, so it's asked again)
     for kind in _KIND_LABELS:
-        mark_done("latin_forms", [c.row.id for c in reached if c.kind == kind], kind, session)
+        mark_done("latin_forms", [c.row.id for c in answered if c.kind == kind], kind, session)
     submit_global_database_session()
     show(f"Saved {saved} Latin form(s).")
 

@@ -342,13 +342,14 @@ def test_after_the_dead_links_the_found_links_are_asked(env):
 
 # ==================== several links correct ====================
 
-def _checked_as(monkeypatch, our_video, plays=None, dead_gone=True, streams=()):
+def _checked_as(monkeypatch, our_video, plays=None, dead_gone=True, streams=(), videos=None):
     def check(cases, on_case=None):
         for case in cases:
             case.our_video_id = our_video
             case.dead_still_plays = False if dead_gone else None
             case.plays = plays or {}
             case.streams = list(streams)
+            case.videos = videos or {}
             case.checked_at = WHEN
         return {"api": True, "blocked": 0}
     monkeypatch.setattr(review, "check_link_cases", check)
@@ -381,6 +382,33 @@ def test_a_remix_stays_first_for_a_song_that_is_one(env, monkeypatch):
     review.resolve_new_requests()
 
     assert env["answers"].selects[-1][1][0] == "Use Leina Radio's link (remix1)"
+
+
+def test_every_link_shows_its_youtube_title_and_channel(env, monkeypatch, capsys):
+    # Owner, 2026-12-03: next to Leina Radio's link only the request's title,
+    # next to our search's nothing
+    _checked_as(monkeypatch, "ours1", plays={"theirs1": True, "ours1": True},
+                videos={"theirs1": {"title": "Losing Sleep (Lyric Video)", "channel": "Band - Topic"},
+                        "ours1": {"title": "Losing Sleep [Official]", "channel": "BandVEVO"}})
+    _request(env["inbox"], "2026-10-14_09-00-00_001.db", found=[(4602, "Losing Sleep", "theirs1", "As sent")])
+    env["answers"].add(REVIEW_LABEL, review._SKIP)
+
+    review.resolve_new_requests()
+
+    out = capsys.readouterr().out
+    theirs, ours = out.split("Leina Radio:")[1].split("\n")[0], out.split("Our search:")[1].split("\n")[0]
+    assert '"Losing Sleep (Lyric Video)" - Band - Topic' in theirs and "As sent" not in theirs
+    assert '"Losing Sleep [Official]" - BandVEVO' in ours
+
+
+def test_without_youtube_details_the_requests_title_is_shown(env, monkeypatch, capsys):
+    _checked_as(monkeypatch, None, plays={"theirs1": True})
+    _request(env["inbox"], "2026-10-14_09-00-00_001.db", found=[(4602, "Losing Sleep", "theirs1", "As sent")])
+    env["answers"].add(REVIEW_LABEL, review._SKIP)
+
+    review.resolve_new_requests()
+
+    assert '"As sent"' in capsys.readouterr().out.split("Leina Radio:")[1].split("\n")[0]
 
 
 def test_a_live_stream_isnt_shown_playing_nor_offered_first(env, monkeypatch, capsys):

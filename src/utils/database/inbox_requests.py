@@ -295,6 +295,8 @@ class LinkCase:
     # Those the Data API lists as a live / upcoming stream or 0 s long: never "plays"
     streams: list = field(default_factory=list)
     our_video_id: str | None = None
+    # Every checked video's {"title", "channel"} as YouTube's Data API lists them (none without it)
+    videos: dict = field(default_factory=dict)
     checked_at: str | None = None  # when the above was filled; None = not checked
     auto_note: str | None = None  # why the automatic pass left it to the owner
     # The phone's videos found bad before (bad_youtube_videos): video id -> why
@@ -753,7 +755,7 @@ def save_case_checks(cases: list, merge: bool = False) -> None:
             entry.update(checked_at=case.checked_at, plays=case.plays)
         if isinstance(case, LinkCase) and case.checked_at:
             entry.update(our_video_id=case.our_video_id, dead_still_plays=case.dead_still_plays,
-                         streams=case.streams)
+                         streams=case.streams, videos=case.videos)
         checks[case.key] = entry
     _save_json(CHECKS_FILE, checks)
 
@@ -778,6 +780,7 @@ def load_case_checks(cases: list, max_age_hours: float) -> None:
             case.our_video_id = entry.get("our_video_id")
             case.dead_still_plays = entry.get("dead_still_plays")
             case.streams = entry.get("streams") or []
+            case.videos = entry.get("videos") or {}
 
 
 def add_auto_report(entries: list[dict], shown: bool = False) -> None:
@@ -1001,7 +1004,8 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
     or not playing goes to bad_youtube_videos - committed here, so the
     phones learn it with the next copy of music.db.
     `on_case(i, case)` is called before each search, for progress. Fills
-    checked_at, so save_case_checks() can keep it for the review.
+    checked_at, and `videos` (each video's YouTube title and channel, from
+    the same API call), so save_case_checks() can keep them for the review.
     Returns counts for the screen: {"api": bool, "blocked": n, "marked": n}
     (n videos newly found bad)."""
     from utils.youtube.manage_youtube_playlists import (
@@ -1032,13 +1036,16 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
 
     candidates = [[r.video_id for r in case.replacements] + ([case.our_video_id] if case.our_video_id else [])
                   for case in cases]
-    streams = set()
-    api = videos_exist_via_api(
-        [case.dead_video_id for case in cases if case.dead_video_id] + [v for ids in candidates for v in ids],
-        streams=streams)
+    streams, details = set(), {}
+    checked = [case.dead_video_id for case in cases if case.dead_video_id] + [v for ids in candidates for v in ids]
+    # Videos found bad before only for their titles: not marked again
+    api = videos_exist_via_api(checked + [r.video_id for case in cases for r in case.bad_replacements],
+                               streams=streams, details=details)
     known = {}
     blocked = 0
     for case, ids in zip(cases, candidates):
+        case.videos = {v: details[v] for v in [case.dead_video_id, *ids, *(r.video_id for r in case.bad_replacements)]
+                       if v in details}
         if api is not None and api.get(case.dead_video_id) is False:
             case.dead_still_plays = False
         case.streams = [v for v in ids if v in streams]
@@ -1058,7 +1065,7 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
             case.plays[video_id] = known[video_id]
         case.checked_at = now_iso()
 
-    removed = [v for v, exists in (api or {}).items() if exists is False]
+    removed = [v for v, exists in (api or {}).items() if exists is False and v in checked]
     marked = mark_bad_videos(session, removed, BAD_VIDEO_REMOVED)
     marked += mark_bad_videos(session, [v for v, plays in known.items() if plays is False and v not in removed],
                               BAD_VIDEO_UNPLAYABLE)

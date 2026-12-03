@@ -37,6 +37,8 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     # Sung along to: the original's words, not an instrumental's none
     ("Zanim zrozumiesz (Karaoke)", ("Zanim zrozumiesz", "karaoke", None)),
     ("Song (Karaoke Instrumental)", ("Song", "karaoke", "Karaoke Instrumental")),
+    # Unbracketed, credited "by": Persephone's Bees' song #7774 stayed a plain song
+    ("Nice Day remix by Chris Cox", ("Nice Day", "remix", "remix by Chris Cox")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)
@@ -49,6 +51,9 @@ def test_read_version(title, expected):
     "Mix Tape", "Rasputin (Boney M cover - acoustic / live)", "Song (feat. Live)", "(Live)", None,
     # "Radio Version" names the release: nothing left of it is read as a marker
     "Dreamland - One and One - Radio Version",
+    # A name before an unbracketed "remix" can't be told from the title; a
+    # language alone names no kind of version (#1093, the owner's to decide)
+    "Hip Hop remix", "HELIKOPTER Remix", "Remix by Someone", "Nice Day (Russian)",
 ])
 def test_not_a_version(title):
     assert read_version(title) is None

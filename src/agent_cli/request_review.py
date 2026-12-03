@@ -112,14 +112,16 @@ def _videos(case) -> list[dict]:
     videos = []
     for r in case.replacements:
         videos.append({"video_id": r.video_id, "from": "leina_radio", "title": r.title, "channel": r.channel,
+                       "youtube": case.videos.get(r.video_id),
                        "plays": case.plays.get(r.video_id), "stream": r.video_id in case.streams,
                        "also_our_search": r.video_id == case.our_video_id,
                        "names_version_song_isnt": review._unasked_version(case, r.video_id)})
     if case.our_video_id and not any(r.video_id == case.our_video_id for r in case.replacements):
         videos.append({"video_id": case.our_video_id, "from": "our_search", "plays": case.plays.get(case.our_video_id),
-                       "stream": case.our_video_id in case.streams})
+                       "stream": case.our_video_id in case.streams, "youtube": case.videos.get(case.our_video_id)})
     for r in case.bad_replacements:
         videos.append({"video_id": r.video_id, "from": "leina_radio", "title": r.title, "channel": r.channel,
+                       "youtube": case.videos.get(r.video_id),
                        "found_bad_before": case.bad[r.video_id]})
     return videos
 
