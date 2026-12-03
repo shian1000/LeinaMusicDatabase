@@ -1852,3 +1852,60 @@ def test_block_letters_are_cut_from_a_requests_title(env):
     [case] = _real_cases(env, [{"title": "█▬█ █ ▀█▀ MIX DO ROBIENIA WSTYDU NA WSI", "artist": "JACU97_Skibidi",
                                 "duration_s": 861}])
     assert case.metadata(full_album=True).title == "MIX DO ROBIENIA WSTYDU NA WSI"
+
+
+# ==================== Leina Radio's requests, 2026-12-03 ====================
+
+def test_a_plain_version_isnt_settled_as_the_original(env):
+    session = env["session"]
+    original = _add(session, "The Beatles", "While My Guitar Gently Weeps", "Help!")
+
+    love, plain = _real_cases(env, [
+        {"title": "- While My Guitar Gently Weeps [Love Version]", "artist": "The Beatles",
+         "youtube_video_id": "VJDJs9dumZI"},
+        {"title": "While My Guitar Gently Weeps", "artist": "The Beatles"}])
+
+    assert love.pending and love.existing is None
+    assert original.youtube_video_id is None
+    # The original itself is still settled
+    assert plain.status == sr.ALREADY_IN_DATABASE and plain.existing.id == original.id
+
+
+def test_a_swapped_request_with_a_dropped_g_is_the_song_already_there(env):
+    session = env["session"]
+    song = _add(session, "Led Zeppelin", "Since I've Been Loving You", "Kashmir")
+
+    [case] = _real_cases(env, [{"title": "Led Zeppelin", "artist": "Since I've Been Lovin' You"}])
+
+    assert case.suggested == ("Led Zeppelin", "Since I've Been Lovin' You")
+    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+
+
+def test_a_slashed_subtitle_with_lyrics_junk_is_the_bracketed_song(env):
+    session = env["session"]
+    song = _add(session, "Dream Theater", "Losing Time (Grand Finale)", "Pull Me Under")
+
+    [case] = _real_cases(env, [{"title": "Losing Time / Grande Finale + Lyrics", "artist": "Dream Theater"}])
+
+    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+
+
+def test_a_starred_quality_tag_leaves_no_title_and_the_request_reads_swapped(env):
+    session = env["session"]
+    _add(session, "Archive", "Again")
+
+    [case] = _real_cases(env, [{"title": "Archive (Controlling Crowds) *CD Quality*", "artist": "Bullets",
+                                "youtube_video_id": "bullets01"}])
+
+    assert case.pending
+    assert case.suggested == ("Archive", "Bullets")
+    from utils.ui import inbox_request_review as review
+    assert review._song_request_choices(case)[0].value == (review._ADD_SUGGESTED, ("Archive", "Bullets"))
+
+
+@pytest.mark.parametrize("title, none_left", [
+    ("(Controlling Crowds) *CD Quality*", True), ("(Live) HD", True), ("*HQ*", True),
+    ("Bullets", False), ("Audio", False),
+])
+def test_no_title_left_counts_upload_junk_as_none(title, none_left):
+    assert sr._no_title_left(title) == none_left

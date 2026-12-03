@@ -767,6 +767,25 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
     alphabet more ("ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺" for "Zbigniew Stonoga") is asked about after the
     batch ("Do you wish to use the artist already in the database?", rule `import_existing_artist`),
     never taken silently; unattended it's a new artist unless a rule says so.
+  **Checked on a request of 2026-12-03** (fixes of that day):
+  - *A plain "<word> Version" isn't the original.* Matching keeps a plain "version" (kind `other`,
+    `song_kinds.sure_version()` false: "Best Version Ever" may be a title; "URM version" is offered
+    unticked by Find versions) with the originals, so "The Beatles" / "While My Guitar Gently Weeps
+    [Love Version]" was settled as the 1968 song and its video saved there. A request whose title (as
+    asked or read) names any version the song found by its names isn't one of is no longer settled
+    (`inbox_song_requests._names_another_version()`; a video already the song's link still settles
+    it): it goes to the owner. `sure_version()` itself is unchanged.
+  - *Found although spelt otherwise* (`find_song_loosely()`, one artist only, the one song fitting):
+    a dropped g on either side ("Since I've Been Lovin' You" = "... Loving You", `_dropped_g_twin()`),
+    and "A / B" as a stored "A (B)" with B about the same (`FILE_TITLE_SIMILARITY_THRESHOLD`: "Losing
+    Time / Grande Finale" = "Losing Time (Grand Finale)", `_slash_as_bracket()`) - never a stored title
+    without that bracket ("Penny Lane / Strawberry Fields Forever" isn't "Penny Lane").
+  - *Readings*: a starred quality tag at the end of a title ("*CD Quality*", "*HQ*") is cut before
+    reading (`without_label_parts()`), and a reading whose title is brackets plus upload junk only
+    (a starred tag, a `TITLE_JUNK_SUFFIXES` phrase) is no reading (`_no_title_left()`): "Bullets" /
+    "Archive (Controlling Crowds) *CD Quality*" reads Archive / "Bullets" (the album bracket dropped
+    as in any swap), not Archive / "(Controlling Crowds) *CD Quality*". A request whose title after
+    its own dash is junk only ("Glow - Lyric Video (...)", no artist) still gets the channel reading.
 - A file moves to `Inbox/processed/` once every row is settled. It stays in `review/` while a row is
   skipped, while it has a table this version doesn't know (a future request type), or while its
   `request.format` isn't 1. An unreadable file goes to `Inbox/rejected/`.

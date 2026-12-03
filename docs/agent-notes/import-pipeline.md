@@ -341,6 +341,13 @@ Found U" -> "Found U", "VILLAIN" -> "Villain Da"), and a different word only fro
 punctuation added to the same normalized name stay proposals ("Eslabon Armado" -> "Eslabón Armado",
 "Alex C" -> "Alex C.", "Bavarija" -> "B'avarija"; also "Kastytis" -> "Kąstytis", for the owner to
 turn down). An artist rename onto another artist's name is always asked (a merge), case only too.
+2026-12-03 also never: case changed with punctuation added ("WALCZ" -> "Walcz!"), the same words in
+another order ("... coś się dzieje" -> "... coś dzieje się"), a word of `SPELL_CHECK_WORD_LISTS`
+(the system's `/usr/share/dict/words`; missing = this check is off) changed into a non-word
+("Starvation" -> "Starvartion"; two non-words "Feilds" -> "Fields" or two words still pass). A title
+correction that fixes a word's letters is proposed without the punctuation / case it changes in the
+other words (`spelling_correction_to_propose()`: "... nudno ale ... szcześliwi" -> "... nudno ale ...
+szczęśliwi", not MusicBrainz's "nudno, ale"); artist names are taken as MusicBrainz has them.
 
 Two queues, not one, because of a data-model difference from the import path:
 `pending_title_corrections` is a plain list (`{"song", "old_title",

@@ -113,6 +113,7 @@ from config.constants import (
     SONG_REQUEST_MUSICBRAINZ_MAX_LOOKUPS,
     SONG_REQUEST_MUSICBRAINZ_MIN_SIMILARITY,
     SONG_REQUEST_TITLE_ARTIST_MAX_WORDS,
+    TITLE_JUNK_SUFFIXES,
 )
 from utils.common.debug import flog, mlog
 from utils.common.normalizer import fold_diacritics, name_key, normalize, normalize_apostrophes
@@ -373,11 +374,13 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
 # "1979" alone is a title)
 _PUNCTUATION_RE = re.compile(r"[\W_]+")
 _YEAR_WORD_RE = re.compile(r"\b(?:19|20)\d\d\b")
+_JUNK_ONLY_KEYS = {normalize(p) for p in TITLE_JUNK_SUFFIXES}
 
 
 def _no_title_left(title: str | None) -> bool:
-    bare = _BRACKETED.sub("", title or "")
-    if not _PUNCTUATION_RE.sub("", bare):
+    # Upload junk counts as none: "(Controlling Crowds) *CD Quality*", "(Live) HD"
+    bare = _STARRED_UPLOAD_TAG_RE.sub("", _BRACKETED.sub("", title or ""))
+    if not _PUNCTUATION_RE.sub("", bare) or normalize(bare) in _JUNK_ONLY_KEYS:
         return True
     return bare != (title or "") and not _PUNCTUATION_RE.sub("", _YEAR_WORD_RE.sub("", bare))
 
@@ -586,14 +589,21 @@ _EDGE_PUNCTUATION_RE = re.compile(r"^[\s\-–—|:•·]+|[\s\-–—|:•·]+$"
 _LABEL = r"[^\s\-–—|][^\-–—|]{0,40}?\s(?:records|recordings)\s*[(\[]?(?:19|20)\d\d[)\]]?"
 _TRAILING_LABEL_RE = re.compile(r"\s+[-–—|]\s+" + _LABEL + r"$", re.IGNORECASE)
 _LEADING_LABEL_RE = re.compile(r"^" + _LABEL + r"\s+[-–—|]\s+", re.IGNORECASE)
+# An upload's quality tag between stars at the end: "Bullets - Archive
+# (Controlling Crowds) *CD Quality*" (2026-12-03: read as the title "(Controlling
+# Crowds) *CD Quality*")
+_STARRED_UPLOAD_TAG_RE = re.compile(
+    r"(?:\s*\*+\s*(?:cd quality|high quality|best quality|hq|hd|4k|flac|lossless|320\s*kbps|new|official)\s*\*+)+\s*$",
+    re.IGNORECASE)
 
 
 def without_label_parts(title: str) -> str:
-    """`title` without the punctuation at its ends and a first or last
+    """`title` without the punctuation at its ends, a starred quality tag
+    at its end ("*CD Quality*") and a first or last
     " - " part that only names a record label and a year: "- Eslabon Armado y Peso
     Pluma - DEL Records 2023" -> "Eslabon Armado y Peso Pluma". `title`
     itself when nothing would be left."""
-    cut = _EDGE_PUNCTUATION_RE.sub("", title or "")
+    cut = _EDGE_PUNCTUATION_RE.sub("", _STARRED_UPLOAD_TAG_RE.sub("", title or ""))
     cut = _LEADING_LABEL_RE.sub("", _TRAILING_LABEL_RE.sub("", cut))
     cut = _EDGE_PUNCTUATION_RE.sub("", cut)
     return cut or title
@@ -786,9 +796,12 @@ def fetch_video_info(video_id: str) -> dict | None:
 
 def _junk_only_request(case: SongRequestCase) -> bool:
     """Whether the case's title (or the title its suggestion split off) is
-    only an upload annotation ("Lyric Video (English / French)")."""
+    only an upload annotation ("Lyric Video (English / French)"); the part
+    after the request title's own dash too, a reading of junk only being
+    no suggestion (_no_title_left())."""
     from utils.youtube.import_from_playlist import is_junk_only_title
-    titles = [case.latest.title, *(s[1] for s in case.suggestions)]
+    split = _split_title(case.latest.title or "", colon=False)
+    titles = [case.latest.title, *(s[1] for s in case.suggestions), *(split[1:] if split else ())]
     return any(is_junk_only_title(t) for t in titles)
 
 
@@ -914,6 +927,23 @@ def _song_in_database(session, case: SongRequestCase, matcher) -> Song | None:
         song = song_for_video(session, video_id)
         if song is not None:
             return song
+    song = _song_by_names(case, matcher)
+    return None if song is not None and _names_another_version(case, song) else song
+
+
+def _names_another_version(case: SongRequestCase, song: Song) -> bool:
+    """Whether the request's title (as asked or read) names a version
+    (read_version()) the song found by its names isn't one of. Matching
+    keeps a plain "<word> Version" with the originals (song_kinds.sure_version():
+    "Best Version Ever" may be a title), so "While My Guitar Gently Weeps
+    [Love Version]" found the 1968 song and got its video (2026-12-03) - such
+    a request goes to the owner instead."""
+    if getattr(song, "version_kind", None) or read_version(song.title):
+        return False
+    return any(read_version(title) for title in (case.latest.title, *(s[1] for s in case.suggestions)) if title)
+
+
+def _song_by_names(case: SongRequestCase, matcher) -> Song | None:
     metadata = case.metadata()
     readings = [case.metadata(*suggestion) for suggestion in case.suggestions]
     for reading in readings:

@@ -11,7 +11,8 @@ from menu.main_menu.enter_database.manage_database.resolve_duplicates import (
     remove_duplicate_artists, remove_duplicate_songs, resolve_duplicated_artists)
 from menu.main_menu.enter_database.manage_database.merge_divide_menu import merge_artists_menu, divide_artists_menu
 from menu.main_menu.enter_database.manage_database.clean_names import clean_names
-from utils.common.text_utils import check_spelling, similarity, spelling_change_worth_asking, spelling_lookup_failed
+from utils.common.text_utils import (check_spelling, similarity, spelling_change_worth_asking,
+                                     spelling_correction_to_propose, spelling_lookup_failed)
 from utils.database.database_getter import get_songs_from_db_session
 from utils.ui.artist_split_review import review_artist_splits
 from utils.ui.swapped_song_review import review_swapped_songs
@@ -152,7 +153,8 @@ def check_spelling_menu():
                 _MENU_SPELLCHECK_CACHE[cache_key] = spell_check_results
 
         new_artist = spell_check_results["corrected_artist"]
-        new_title = spell_check_results["corrected_title"]
+        # A real fix without the punctuation / case it brings to other words
+        new_title = spelling_correction_to_propose(song.title, spell_check_results["corrected_title"])
 
         if new_artist != song.artist.name:
             print(f"{RED}{song.artist.name}{RESET} -> {GREEN}{new_artist}{RESET}")

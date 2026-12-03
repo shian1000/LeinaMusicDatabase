@@ -235,7 +235,7 @@ non-trivial work in that area.
   `feat_to_credits`, "ft. A and B" as two guests when they're known artists, `split_joined_feat_names()`;
   a request that may be a song nothing settled is offered as it first, `possible_song()` / `settle_as_song()`;
   the pass never adds an unknown artist's title another artist has unless the taking rule names
-  `same_title_other_artist`; runbook → "Checked on a 59-song request of 2026-12-02";
+  `same_title_other_artist`; runbook → "Checked on a 59-song request of 2026-12-02" and "... of 2026-12-03";
   a request as long as a mix (or titled a mix and 10 min+) is offered "as a full album / mix", `full_album_offer()` → the entry's
   `full_album` → `songs.kind`; an artist "A feat. B" is looked up as A's song crediting B before any artist
   is made, `import_engine.find_song_of_main_artist()` - sanitize never splits an artist field,

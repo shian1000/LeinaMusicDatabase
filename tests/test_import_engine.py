@@ -774,3 +774,21 @@ def test_find_song_loosely_spaces_and_stars(env, title, songs, found):
     artist = _artist(env["session"], "Someone", *songs)
     result = ie.find_song_loosely(title, list(artist.songs))
     assert (result.title if result else None) == (songs[found] if found is not None else None)
+
+
+@pytest.mark.parametrize("title, songs, found", [
+    # A dropped g, either side (a Leina Radio request, 2026-12-03)
+    ("Since I've Been Lovin' You", ["Since I've Been Loving You", "Kashmir"], 0),
+    ("Since I’ve Been Loving You", ["Since I've Been Lovin' You"], 0),
+    ("Lovin' You", ["Loving You", "Lovin You Baby"], 0),
+    ("Rock 'n' Roll", ["Rocking Roll"], None),
+    # "A / B" as the stored "A (B)", B spelt about the same
+    ("Losing Time / Grande Finale", ["Losing Time (Grand Finale)", "Pull Me Under"], 0),
+    ("Losing Time / Grande Finale + Lyrics", ["Losing Time (Grand Finale)"], 0),
+    ("Penny Lane / Strawberry Fields Forever", ["Penny Lane"], None),   # two songs, no bracket
+    ("Losing Time / Something Else", ["Losing Time (Grand Finale)"], None),
+])
+def test_find_song_loosely_dropped_g_and_slash(env, title, songs, found):
+    artist = _artist(env["session"], "Someone", *songs)
+    result = ie.find_song_loosely(title, list(artist.songs))
+    assert (result.title if result else None) == (songs[found] if found is not None else None)

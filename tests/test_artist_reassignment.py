@@ -674,9 +674,62 @@ def test_songs_loaded_before_a_merge_follow_it(session, monkeypatch):
     ("Alex C", "Alex C.", True), ("Eslabon Armado", "Eslabón Armado", True), ("Bavarija", "B'avarija", True),
     ("Stingg", "Sting", True), ("Feilds of Gold", "Fields of Gold", True),
 ])
-def test_spelling_change_worth_asking(old, new, asked):
-    from utils.common.text_utils import spelling_change_worth_asking
-    assert spelling_change_worth_asking(old, new) is asked
+def test_spelling_change_worth_asking(old, new, asked, monkeypatch):
+    from utils.common import text_utils
+    monkeypatch.setattr(text_utils, "_dictionary_cache", frozenset({"fields", "of", "gold", "sting", "found"}))
+    assert text_utils.spelling_change_worth_asking(old, new) is asked
+
+
+# ==================== spell check proposals, 2026-12-03 ====================
+
+@pytest.mark.parametrize("old, new, asked", [
+    # A dictionary word into a non-word (AURORA); two non-words or two words still asked
+    ("Starvation", "Starvartion", False), ("Feilds of Gold", "Fields of Gold", True), ("Stingg", "Sting", True),
+    # The same words in another order
+    ("Czekam i wiem (jeśli coś się dzieje)", "Czekam i wiem (jeśli coś dzieje się)", False),
+    # Case with punctuation added
+    ("WALCZ", "Walcz!", False), ("Walcz", "WALCZ!", False),
+    # Still right
+    ("Alex C", "Alex C.", True), ("Eslabon Armado", "Eslabón Armado", True), ("Bavarija", "B'avarija", True),
+])
+def test_spelling_change_worth_asking_2026_12_03(old, new, asked, monkeypatch):
+    from utils.common import text_utils
+    monkeypatch.setattr(text_utils, "_dictionary_cache",
+                        frozenset({"starvation", "fields", "of", "gold", "sting", "alex", "c"}))
+    assert text_utils.spelling_change_worth_asking(old, new) is asked
+
+
+def test_without_a_word_list_a_word_into_a_non_word_is_still_asked(monkeypatch):
+    from utils.common import text_utils
+    monkeypatch.setattr(text_utils, "_dictionary_cache", frozenset())
+    assert text_utils.spelling_change_worth_asking("Starvation", "Starvartion") is True
+
+
+def test_dictionary_words_read_from_the_word_lists(tmp_path, monkeypatch):
+    from config import constants
+    from utils.common import text_utils
+    words = tmp_path / "words"
+    words.write_text("Starvation\naurora\n", encoding="utf-8")
+    monkeypatch.setattr(constants, "SPELL_CHECK_WORD_LISTS", (str(tmp_path / "missing"), str(words)))
+    monkeypatch.setattr(text_utils, "_dictionary_cache", None)
+    assert text_utils._dictionary_words() == {"starvation", "aurora"}
+
+
+@pytest.mark.parametrize("old, new, proposed", [
+    # Only the real fix, the original punctuation kept (The Dumplings)
+    ("Tam gdzie jest nudno ale gdzie będziemy szcześliwi", "Tam gdzie jest nudno, ale gdzie będziemy szczęśliwi",
+     "Tam gdzie jest nudno ale gdzie będziemy szczęśliwi"),
+    ("feilds of gold", "Fields of Gold", "Fields of gold"),
+    # Nothing but punctuation / case: as MusicBrainz has it (the filter decides)
+    ("Alex C", "Alex C.", "Alex C."), ("WALCZ", "Walcz!", "Walcz!"),
+    # Words not paired one to one
+    ("I Found U", "Found U", "Found U"),
+])
+def test_spelling_correction_to_propose(old, new, proposed):
+    from utils.common.text_utils import spelling_change_worth_asking, spelling_correction_to_propose
+    assert spelling_correction_to_propose(old, new) == proposed
+    if old.startswith("Tam"):
+        assert spelling_change_worth_asking(old, proposed)
 
 
 def test_spell_check_doesnt_propose_a_case_only_change(session, monkeypatch):
@@ -704,3 +757,29 @@ def test_spell_check_doesnt_propose_a_case_only_change(session, monkeypatch):
     assert script.log == []  # nothing asked
     assert (song.title, song.artist.name) == ("Pif-Paf", "Đurđevdan Band")
     assert tagged == [song.id]  # checked: nothing left to ask
+
+
+def test_spell_check_proposes_only_the_real_fix_of_a_title(session, monkeypatch):
+    # The Dumplings, 2026-12-03: the diacritic fix taken, MusicBrainz's added comma not
+    import menu.main_menu  # noqa: F401
+    import importlib
+    from utils.ui import prompts
+    md = importlib.import_module("menu.main_menu.enter_database.manage_database")
+    song = _song(session, "Tam gdzie jest nudno ale gdzie będziemy szcześliwi", _artist(session, "The Dumplings"))
+    monkeypatch.setattr(md, "get_songs_from_db_session", lambda *a: [song])
+    monkeypatch.setattr(md, "done_ids", lambda step: set())
+    monkeypatch.setattr(md, "mark_done", lambda step, ids: None)
+    monkeypatch.setattr(md, "_find_local_spellcheck_match", lambda s: None)
+    monkeypatch.setattr(md, "is_full_album", lambda s: False)
+    monkeypatch.setattr(md, "submit_global_database_session", session.flush)
+    monkeypatch.setattr(md, "check_spelling", lambda a, t: {
+        "corrected_artist": a, "corrected_title": "Tam gdzie jest nudno, ale gdzie będziemy szczęśliwi"})
+    monkeypatch.setattr(md, "_MENU_SPELLCHECK_CACHE", {})
+    monkeypatch.setattr(prompts, "rule_on", lambda key: key == "spell_check_title")
+    from utils.database import database_sessions
+    monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", (session, None))
+
+    with prompts.unattended():
+        md.check_spelling_menu()
+
+    assert song.title == "Tam gdzie jest nudno ale gdzie będziemy szczęśliwi"

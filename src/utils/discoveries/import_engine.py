@@ -753,7 +753,9 @@ def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = N
     Last, the one song whose title differs only in its spaces ("Igra
     rokenrol cela Jugoslavija" is "Igra rok en rol cela Jugoslavija"), or
     that a title censored with "*" stands for ("Bułgarskie centrum hu***y" -
-    "... Hujozy") - long titles only (_spaceless_or_censored())."""
+    "... Hujozy") - long titles only (_spaceless_or_censored()), then the
+    one whose title differs in a dropped g ("Lovin'" / "Loving",
+    _dropped_g_twin()), or is "A (B)" for an "A / B" (_slash_as_bracket())."""
     if credited := _with_feats(artist_songs, feat_artists):
         if (song := find_song_loosely(title, credited, duration_s, project=project, cover=cover)) is not None:
             return song
@@ -764,7 +766,56 @@ def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = N
             if song is None and (core := _title_core(title, drop_feat, drop_the)):
                 song = next((s for s in artist_songs
                              if core in (_title_core(t, drop_feat, drop_the) for t in song_titles(s))), None)
-    return song or _spaceless_or_censored(title, artist_songs)
+    return (song or _spaceless_or_censored(title, artist_songs) or _dropped_g_twin(title, artist_songs)
+            or _slash_as_bracket(title, artist_songs))
+
+
+# "Lovin'" for "Loving": a word's "-ing" with its g dropped
+_DROPPED_G_RE = re.compile(r"(?<=\w)in['’`](?!\w)", re.IGNORECASE)
+
+
+def _with_ing(title: str) -> str:
+    return _DROPPED_G_RE.sub("ing", title or "")
+
+
+def _dropped_g_twin(title: str, artist_songs: list) -> Song | None:
+    """The one song whose title is `title` with a "-in'" written "-ing" on
+    either side: "Since I've Been Lovin' You" is Led Zeppelin's "Since I've
+    Been Loving You" (a Leina Radio request would have added it again,
+    2026-12-03). None for none or several."""
+    key = _title_core(_with_ing(title), drop_feat=False, drop_the=False)
+    if not key:
+        return None
+    found = [s for s in artist_songs
+             if any(_title_core(_with_ing(t), drop_feat=False, drop_the=False) == key for t in song_titles(s))]
+    return found[0] if len(found) == 1 else None
+
+
+_SLASH_RE = re.compile(r"\s+/\s+")
+_TRAILING_BRACKET_RE = re.compile(r"^(.*\S)\s*[(\[]([^()\[\]]+)[)\]]\s*$")
+
+
+def _slash_as_bracket(title: str, artist_songs: list) -> Song | None:
+    """The one song titled "A (B)" for a `title` "A / B", B spelt about the
+    same (FILE_TITLE_SIMILARITY_THRESHOLD): Dream Theater's "Losing Time /
+    Grande Finale" is their "Losing Time (Grand Finale)" (a Leina Radio
+    request, 2026-12-03). Only a stored bracket: "Penny Lane / Strawberry
+    Fields Forever" is no "Penny Lane". None for none or several."""
+    parts = _SLASH_RE.split(title or "")
+    if len(parts) != 2:
+        return None
+    head, tail = (_title_core(p, drop_feat=False, drop_the=False) for p in parts)
+    if not head or not tail:
+        return None
+    found = []
+    for song in artist_songs:
+        for stored in song_titles(song):
+            m = _TRAILING_BRACKET_RE.match(stored or "")
+            if (m and _title_core(m[1], drop_feat=False, drop_the=False) == head
+                    and similarity(normalize(m[2]), tail) >= FILE_TITLE_SIMILARITY_THRESHOLD):
+                found.append(song)
+                break
+    return found[0] if len(found) == 1 else None
 
 
 # A censored word: stars inside or at the end of a word ("hu***y", "k***a", "f**")

@@ -33,6 +33,10 @@ database for sharing** and **Publish now** (GitHub), as commands answering in JS
   first, `systemctl --user stop musicdatabase-inbox.timer` (a running pass finishes on its own),
   `start` it when done. The same pass does the daily GitHub publish: while the timer is off,
   nothing is published unless `share publish` is run.
+- **Check with `song show`, not `sqlite3`:** the `music.db` in the sharing directory
+  (`/media/shianman/T7/Shared/Music/Database/`) is the sharing copy, refreshed only by `share submit`
+  / the automatic pass - a write made since then isn't in it (on 2026-12-03 Run all's added album
+  tracks looked lost there).
 - Never run it against the real databases from tests: tests use temp copies
   (`tests/test_agent_cli.py`).
 

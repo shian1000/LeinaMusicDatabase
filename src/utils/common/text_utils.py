@@ -388,13 +388,20 @@ def spelling_change_worth_asking(old: str, new: str) -> bool:
     below SPELL_CHECK_PROPOSAL_MIN_SIMILARITY ("Voras" -> "Horas"). Yes:
     accents or punctuation added to the same normalized name ("Eslabon
     Armado" -> "Eslabón Armado", "Alex C" -> "Alex C.", "Bavarija" ->
-    "B'avarija"), and a close misspelling ("Stingg" -> "Sting")."""
+    "B'avarija"), and a close misspelling ("Stingg" -> "Sting").
+    2026-12-03 also not: a change of case with punctuation added ("WALCZ" ->
+    "Walcz!"); the same words in another order ("... coś się dzieje" -> "...
+    coś dzieje się"); a word of the dictionary (_dictionary_words()) changed
+    into one that isn't ("Starvation" -> "Starvartion")."""
     from collections import Counter
     from config.constants import SPELL_CHECK_PROPOSAL_MIN_SIMILARITY
 
     old, new = old or "", new or ""
     if not new.strip() or old == new or old.casefold() == new.casefold():
         return False
+    old_letters, new_letters = _letters(old), _letters(new)
+    if old_letters != new_letters and old_letters.casefold() == new_letters.casefold():
+        return False  # the case changed, the rest is punctuation
     if _non_ascii_letters(new) < _non_ascii_letters(old):
         return False
     if Counter(_punctuation(old)) - Counter(_punctuation(new)):
@@ -404,9 +411,70 @@ def spelling_change_worth_asking(old: str, new: str) -> bool:
     a, b = normalize(old), normalize(new)
     if a == b:
         return True
-    if len(a.split()) != len(b.split()):
+    if len(a.split()) != len(b.split()) or Counter(a.split()) == Counter(b.split()):
+        return False
+    if _breaks_a_dictionary_word(a.split(), b.split()):
         return False
     return SequenceMatcher(None, a, b).ratio() >= SPELL_CHECK_PROPOSAL_MIN_SIMILARITY
+
+
+def _letters(text: str) -> str:
+    return "".join(ch for ch in text if ch.isalnum())
+
+
+_dictionary_cache: frozenset | None = None
+
+
+def _dictionary_words() -> frozenset:
+    """The words of SPELL_CHECK_WORD_LISTS (the system's English word list),
+    casefolded - empty when none is there: spell check then can't tell a
+    real word, and only the other checks hold. Read once."""
+    global _dictionary_cache
+    if _dictionary_cache is None:
+        from config.constants import SPELL_CHECK_WORD_LISTS
+        words = set()
+        for path in SPELL_CHECK_WORD_LISTS:
+            try:
+                with open(path, encoding="utf-8", errors="ignore") as handle:
+                    words.update(line.strip().casefold() for line in handle if line.strip())
+            except OSError:
+                continue
+        _dictionary_cache = frozenset(words)
+    return _dictionary_cache
+
+
+def _breaks_a_dictionary_word(old_words: list[str], new_words: list[str]) -> bool:
+    """Whether a changed word (normalized, in place) was a dictionary word
+    and its replacement isn't: MusicBrainz's "Starvartion" for AURORA's
+    "Starvation" (2026-12-03). Two non-words ("Feilds" -> "Fields") or two
+    words pass."""
+    words = _dictionary_words()
+    return bool(words) and any(o != n and o in words and n not in words for o, n in zip(old_words, new_words))
+
+
+_WORD_OR_SPACE_RE = re.compile(r"(\s+)")
+
+
+def spelling_correction_to_propose(old: str, new: str) -> str:
+    """`new` with the words it only re-punctuates or re-cases left as `old`
+    has them, when it also fixes the letters of another word: The Dumplings'
+    "... nudno ale gdzie będziemy szcześliwi" -> "... nudno, ale gdzie
+    będziemy szczęśliwi" is proposed as "... nudno ale gdzie będziemy
+    szczęśliwi" (2026-12-03: the comma nobody asked for). `new` itself
+    when the words don't pair up one to one, or when nothing but
+    punctuation / case changes ("Alex C" -> "Alex C.")."""
+    if not old or not new:
+        return new
+    old_parts, new_words = _WORD_OR_SPACE_RE.split(old.strip()), new.split()
+    old_words = old_parts[::2]
+    if len(old_words) != len(new_words):
+        return new
+    same = [_letters(o).casefold() == _letters(n).casefold() for o, n in zip(old_words, new_words)]
+    if all(same):
+        return new
+    words = [o if kept else n for o, n, kept in zip(old_words, new_words, same)]
+    old_parts[::2] = words
+    return "".join(old_parts)
 
 
 def similarity(a: str, b: str) -> float:

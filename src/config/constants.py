@@ -646,6 +646,10 @@ SPELLING_CHECK_THRESHOLD = 0.7  # Decimal (0-1)
 # alike and have as many words - "Voras" -> "Horas" (0.8) was proposed, as
 # were 40 other wrong ones of one run (2026-12-02; text_utils.spelling_change_worth_asking())
 SPELL_CHECK_PROPOSAL_MIN_SIMILARITY = 0.85
+# ... and never one turning a word of these lists (one word a line; a missing
+# file is skipped) into a word that isn't in them: "Starvation" -> "Starvartion"
+# (2026-12-03). The system's English list (Ubuntu's wamerican package)
+SPELL_CHECK_WORD_LISTS = ("/usr/share/dict/words",)
 # Two artist rows offered for merging as one spelt differently ("Man I Trust" /
 # "Men I Trust" 0.91) - stricter than the lookup threshold, since a merge
 # moves every song: "Persona 5 OST" / "Persona 5 Strikers OST" is 0.74
