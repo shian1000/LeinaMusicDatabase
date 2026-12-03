@@ -19,7 +19,8 @@ answered for it, and a new module asks every song once. A miss holds the name
 the song was asked by (lyrics_key()): a song renamed since is asked again. A module that failed
 (no network, LRCLIB's 429) records nothing. Songs without words
 (songs.language LANGUAGE_INSTRUMENTAL, an instrumental version) are never
-looked up. `lyrics_latin` holds the lyrics in Latin letters (the usual
+looked up. `lyrics_offsets` / `waiting_lyrics_offsets` are Leina Radio's
+timing per recording (utils/database/lyrics_offsets.py). `lyrics_latin` holds the lyrics in Latin letters (the usual
 rules and per-language alternatives, utils/common/lyrics_latin.py), worked
 out by refresh_lyrics_latin() before each copy for the phone. song_id is a plain integer
 pointing into music.db, so merges and deletions reach it through
@@ -94,6 +95,37 @@ class LyricsLatin(LyricsBase):
     source = Column(String, nullable=False)
     made_from = Column(String)
     made_at = Column(String, nullable=False)
+
+
+class LyricsOffset(LyricsBase):
+    """A recording's lyrics timing (utils/database/lyrics_offsets.py)."""
+    __tablename__ = "lyrics_offsets"
+
+    song_id = Column(Integer, primary_key=True, autoincrement=False)
+    recording_kind = Column(String, primary_key=True)
+    recording_id = Column(String, primary_key=True)
+    offset_ms = Column(Integer, nullable=False)
+    synced_hash = Column(String, nullable=False)
+    set_by = Column(String)
+    set_at = Column(String, nullable=False)
+    request_file = Column(String)
+
+
+class WaitingLyricsOffset(LyricsBase):
+    __tablename__ = "waiting_lyrics_offsets"
+
+    request_file = Column(String, primary_key=True)
+    recording_kind = Column(String, primary_key=True)
+    recording_id = Column(String, primary_key=True)
+    song_id = Column(Integer)
+    title = Column(String)
+    artist = Column(String)
+    offset_ms = Column(Integer, nullable=False)
+    synced_hash = Column(String, nullable=False)
+    lrclib_id = Column(Integer)
+    set_by = Column(String)
+    set_at = Column(String, nullable=False)
+    received_at = Column(String, nullable=False)
 
 
 @dataclass(frozen=True)

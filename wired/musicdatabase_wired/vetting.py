@@ -24,6 +24,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
+from musicdatabase_core.lyrics_timing import MAX_OFFSET_MS, RECORDING_KINDS
 from musicdatabase_core.request_format import CORRECTABLE_FIELDS, REQUEST_NAME_RE
 
 REQUEST_FORMAT = 1
@@ -121,6 +122,18 @@ class AlbumRequest(_Row):
     requested_at: Stamp
 
 
+class LyricsOffset(_Row):
+    song_id: RowId | None = None
+    title: Text
+    artist: Text | None = None
+    recording_kind: Annotated[StrictStr, Field(min_length=1, max_length=32), AfterValidator(_no_nul)]
+    recording_id: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    offset_ms: Annotated[StrictInt, Field(ge=-MAX_OFFSET_MS, le=MAX_OFFSET_MS)]
+    synced_hash: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
+    lrclib_id: RowId | None = None
+    set_at: Stamp
+
+
 # The app's schemas (outbox.dart): MDHS reads these tables by name
 _REQUEST_SCHEMA = """CREATE TABLE request (format INTEGER NOT NULL, created_at TEXT NOT NULL, user_name TEXT,
     app TEXT NOT NULL)"""
@@ -142,6 +155,10 @@ REPORT_TABLES = {
     "album_requests": (AlbumRequest, """CREATE TABLE album_requests (artist TEXT NOT NULL, album TEXT NOT NULL,
         year INTEGER, spotify_album_id TEXT, youtube_playlist_id TEXT, source TEXT NOT NULL,
         requested_at TEXT NOT NULL)"""),
+    "lyrics_offsets": (LyricsOffset, """CREATE TABLE lyrics_offsets (song_id INTEGER, title TEXT NOT NULL,
+        artist TEXT, recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, offset_ms INTEGER NOT NULL,
+        synced_hash TEXT NOT NULL, lrclib_id INTEGER, set_at TEXT NOT NULL,
+        PRIMARY KEY (recording_kind, recording_id))"""),
 }
 _ALLOWED_PRAGMAS = {"table_xinfo", "quick_check", "trusted_schema"}
 _AUTOINDEX_RE = re.compile(r"^sqlite_autoindex_[A-Za-z_]+_[0-9]+$")
@@ -231,6 +248,8 @@ def _check_kinds(table: str, rows: list[_Row]) -> None:
             raise _Hold("a song request source this version doesn't know")
         if table == "album_requests" and row.source not in ALBUM_REQUEST_SOURCES:
             raise _Hold("an album request source this version doesn't know")
+        if table == "lyrics_offsets" and row.recording_kind not in RECORDING_KINDS:
+            raise _Hold("a kind of recording this version doesn't know")
         if table == "field_corrections" and (row.table_name, row.column_name) not in CORRECTABLE_FIELDS:
             raise _Hold("a corrected field this version doesn't know")
 

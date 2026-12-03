@@ -162,7 +162,11 @@ with every path passed on the command line.
   with the Latin text when lyrics_latin has one: "plain_latin" /
   "synced_latin" (line for line, the same time stamps), "latin_source", and
   "latin_alternatives" {method ("uk-slavic"): {"plain", "synced", "source"}},
-  which is never served whole (not in SHARED_FILES). An id merged since the
+  which is never served whole (not in SHARED_FILES). With synced lines also
+  "synced_hash" (musicdatabase_core.lyrics_timing.synced_hash()) and
+  "offsets" {"youtube:<video id>" / "server:<files.id>": ms} - Leina Radio's
+  lyrics timing per recording set against these lines
+  (utils/database/lyrics_offsets.py). An id merged since the
   phone's music.db is answered for the kept song ("song_id" says which).
   No token, like the databases. 404: no lyrics, no lyrics.db or not an id -
   the phone then looks them up itself; 503 drive not mounted or lyrics.db
@@ -197,7 +201,7 @@ _SRC = str(Path(__file__).resolve().parents[2])
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from musicdatabase_core import (account_auth, global_mood_log, inbox_files, listen_sync,  # noqa: E402
+from musicdatabase_core import (account_auth, global_mood_log, inbox_files, listen_sync, lyrics_timing,  # noqa: E402
                                 mood_sync, playlist_sync, server_rules, sync_collections, user_covers)
 from musicdatabase_core.file_tools import connect_read_only  # noqa: E402
 from musicdatabase_core.certificates import (TLS_CERT_FILE, TLS_KEY_FILE, certificate_code,  # noqa: E402
@@ -348,7 +352,9 @@ def song_lyrics(lyrics_db: str, music_db: str, song_id: int) -> dict | None:
         row = conn.execute("SELECT plain, synced, instrumental, source FROM lyrics WHERE song_id = ?",
                            (song_id,)).fetchone()
         latin = []
+        offsets = {}
         if row is not None:
+            offsets = lyrics_timing.served_offsets(conn, song_id, row[1])
             try:
                 latin = conn.execute("SELECT method, plain, synced, source FROM lyrics_latin WHERE song_id = ?",
                                      (song_id,)).fetchall()
@@ -361,6 +367,9 @@ def song_lyrics(lyrics_db: str, music_db: str, song_id: int) -> dict | None:
     plain, synced, instrumental, source = row
     answer = {"song_id": song_id, "plain": plain or None, "synced": synced or None,
               "instrumental": bool(instrumental), "source": source}
+    if answer["synced"]:
+        answer["synced_hash"] = lyrics_timing.synced_hash(synced)
+        answer["offsets"] = offsets
     alternatives = {}
     for method, latin_plain, latin_synced, latin_source in latin:
         # never a Latin text without the one it stands for

@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from config.constants import LYRICS_LATIN_DEFAULT, LYRICS_LATIN_UK_SLAVIC
-from musicdatabase_core import song_id_replay
+from musicdatabase_core import lyrics_timing, song_id_replay
 from utils.common.lyrics_latin import transliterate_lyrics
 from utils.common.romanize import ukrainian_slavic
 from utils.database import lyrics_store as store
@@ -135,6 +135,7 @@ def test_the_server_sends_the_latin_text_and_its_alternatives(tmp_path, lyrics_d
     music = str(tmp_path / "none.db")
     assert sharing_server.song_lyrics(str(lyrics_db), music, 4) == {
         "song_id": 4, "plain": "Люди", "synced": "[00:01.00] Люди", "instrumental": False, "source": "lrclib_fetcher",
+        "synced_hash": lyrics_timing.synced_hash("[00:01.00] Люди"), "offsets": {},
         "plain_latin": "Liudy", "synced_latin": "[00:01.00] Liudy", "latin_source": "romanize",
         "latin_alternatives": {"uk-slavic": {"plain": "Liudy", "synced": "[00:01.00] Liudy", "source": "romanize"}},
     }

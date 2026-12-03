@@ -43,7 +43,8 @@ table per request type (app ADR 0005; format described in the app's
 docs/handoffs/musicdatabase-outbox.md). Known types: dead_youtube_links,
 field_corrections (handled in inbox_field_corrections.py),
 found_youtube_links (inbox_found_links.py), song_requests
-(inbox_song_requests.py) and album_requests (inbox_album_requests.py). A file with a
+(inbox_song_requests.py), album_requests (inbox_album_requests.py) and
+lyrics_offsets (lyrics_offsets.py, taken into lyrics.db as they come). A file with a
 table this version doesn't know stays in new/, so a later version can still
 handle that part.
 
@@ -94,6 +95,7 @@ from utils.database.playlist_sync import follow_song_id_changes
 from utils.database.song_kinds import is_full_album
 from config.constants import NO_VIDEO_SENTINEL
 from musicdatabase_core.file_tools import connect_read_only
+from musicdatabase_core.lyrics_timing import MAX_OFFSET_MS, RECORDING_KINDS
 
 INBOX_DIR = Path(str(Settings.phone_inbox_dir)) if Settings.phone_inbox_dir else None
 INBOX_DRIVE_MOUNT = Path(str(Settings.sharing_drive_mount)) if Settings.sharing_drive_mount else None
@@ -118,8 +120,9 @@ FIELD_CORRECTIONS_TABLE = "field_corrections"
 FOUND_LINKS_TABLE = "found_youtube_links"
 SONG_REQUESTS_TABLE = "song_requests"
 ALBUM_REQUESTS_TABLE = "album_requests"
+LYRICS_OFFSETS_TABLE = "lyrics_offsets"
 KNOWN_TABLES = {"request", DEAD_LINKS_TABLE, FIELD_CORRECTIONS_TABLE, FOUND_LINKS_TABLE, SONG_REQUESTS_TABLE,
-                ALBUM_REQUESTS_TABLE}
+                ALBUM_REQUESTS_TABLE, LYRICS_OFFSETS_TABLE}
 # Android's SQLiteDatabase adds this to every file it creates (just the locale) -
 # not a request, so it never keeps a file in the inbox
 PLATFORM_TABLES = {"android_metadata"}
@@ -216,6 +219,22 @@ class AlbumRequestReport:
 
 
 @dataclass
+class LyricsOffsetReport:
+    """How far Leina Radio's user shifted a song's synced lines for one
+    recording (docs/handoffs/lyrics-offsets-for-musicdatabaseapp.md)."""
+    file_name: str
+    song_id: int | None  # None = the song isn't in music.db (a song request names it)
+    title: str
+    artist: str | None
+    recording_kind: str  # lyrics_timing.RECORDING_KINDS
+    recording_id: str
+    offset_ms: int
+    synced_hash: str
+    lrclib_id: int | None  # None = the lines came from the server
+    set_at: str
+
+
+@dataclass
 class RequestFile:
     path: Path
     format: int | None = None
@@ -227,6 +246,7 @@ class RequestFile:
     found_links: list[FoundLinkReport] = field(default_factory=list)
     song_requests: list[SongRequestReport] = field(default_factory=list)
     album_requests: list[AlbumRequestReport] = field(default_factory=list)
+    lyrics_offsets: list[LyricsOffsetReport] = field(default_factory=list)
     unknown_tables: list[str] = field(default_factory=list)
     error: str | None = None  # not a readable request file
     package: dict | None = None  # packages.json's entry: imported from a request package
@@ -412,6 +432,19 @@ def _with_ids(row, positions, table: str, columns) -> tuple:
     return tuple(row)
 
 
+def offset_report_readable(report: LyricsOffsetReport) -> bool:
+    """The row's values have the types and sizes the hand-off names (a kind
+    of recording this version doesn't know is still readable)."""
+    def text(value, longest=1000):
+        return isinstance(value, str) and 0 < len(value) <= longest
+    return (text(report.title) and (report.artist is None or text(report.artist))
+            and text(report.recording_kind, 32) and text(report.recording_id, 64) and text(report.set_at, 64)
+            and isinstance(report.offset_ms, int) and abs(report.offset_ms) <= MAX_OFFSET_MS
+            and text(report.synced_hash, 64) and re.fullmatch(r"[0-9a-f]{64}", report.synced_hash) is not None
+            and (report.song_id is None or report.song_id > 0)
+            and (report.lrclib_id is None or report.lrclib_id > 0))
+
+
 def read_request_file(path: Path) -> RequestFile:
     """Read one request file without changing it. Never raises for a bad file:
     RequestFile.error says what's wrong."""
@@ -494,6 +527,24 @@ def read_request_file(path: Path) -> RequestFile:
             select = ", ".join(c if c in have else "NULL" for c in wanted)
             for row in conn.execute(f"SELECT {select} FROM {ALBUM_REQUESTS_TABLE}"):
                 request.album_requests.append(AlbumRequestReport(path.name, *row))
+        if LYRICS_OFFSETS_TABLE in tables:
+            wanted = ["song_id", "title", "artist", "recording_kind", "recording_id", "offset_ms", "synced_hash",
+                      "lrclib_id", "set_at"]
+            have = _columns(conn, LYRICS_OFFSETS_TABLE)
+            missing = [c for c in wanted if c not in have and c not in ("song_id", "artist", "lrclib_id")]
+            if missing:
+                request.error = f"{LYRICS_OFFSETS_TABLE} lacks {', '.join(missing)}"
+                return request
+            select = ", ".join(c if c in have else "NULL" for c in wanted)
+            for row in conn.execute(f"SELECT {select} FROM {LYRICS_OFFSETS_TABLE}"):
+                report = LyricsOffsetReport(path.name, *_with_ids(row, [0, 5, 7], LYRICS_OFFSETS_TABLE, wanted))
+                if not offset_report_readable(report):
+                    request.error = f"{LYRICS_OFFSETS_TABLE} has an unreadable row"
+                    return request
+                if report.recording_kind not in RECORDING_KINDS:
+                    # A later kind of recording: kept for the version that knows it
+                    request.unknown_tables.append(f"{LYRICS_OFFSETS_TABLE} ({report.recording_kind})")
+                request.lyrics_offsets.append(report)
     except sqlite3.Error as exc:
         request.error = f"unreadable: {exc}"
     except ValueError as exc:
@@ -1099,7 +1150,8 @@ def finish_request_files(requests: list[RequestFile], cases: list,
         done = (request.supported and not request.unknown_tables
                 and not any(id(report) in open_reports
                             for report in request.dead_links + request.field_corrections
-                            + request.found_links + request.song_requests + request.album_requests))
+                            + request.found_links + request.song_requests + request.album_requests
+                            + request.lyrics_offsets))
         if done:
             request.path = _move(request.path, PROCESSED)
             moved.append(request)

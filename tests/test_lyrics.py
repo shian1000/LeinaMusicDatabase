@@ -19,7 +19,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from config.constants import LYRICS_MISS_REJECTED, LYRICS_RETRY_DAYS, SONG_KIND_FULL_ALBUM, VERSION_INSTRUMENTAL
-from musicdatabase_core import song_id_replay
+from musicdatabase_core import lyrics_timing, song_id_replay
 from utils.database import lyrics_store as store
 from utils.database import public_export, sharing_server
 from utils.database.datatables import Artist, Base, Song
@@ -809,7 +809,7 @@ def test_the_server_answers_one_song_following_merges(tmp_path, lyrics_db):
         store.save_lyrics(session, 5, store.Lyrics(instrumental=True, source="lrclib_fetcher"))
         session.commit()
     expected = {"song_id": 4, "plain": "a", "synced": "[00:01.00] a", "instrumental": False,
-                "source": "lrclib_fetcher"}
+                "source": "lrclib_fetcher", "synced_hash": lyrics_timing.synced_hash("[00:01.00] a"), "offsets": {}}
     assert sharing_server.song_lyrics(str(lyrics_db), str(music), 4) == expected
     assert sharing_server.song_lyrics(str(lyrics_db), str(music), 2) == expected
     assert sharing_server.song_lyrics(str(lyrics_db), str(music), 5) is None  # deleted since

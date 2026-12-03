@@ -183,6 +183,10 @@ what would be written now) and lingering, and a summary with the phone's address
   the lyrics up on LRCLIB itself, as before; 503 data drive not mounted or `lyrics.db` unreadable.
   No token, like the databases. Filled by Fetch database data → Fill missing data → "Lyrics"
   (`docs/data-model.md` → `lyrics.db`). Never published on GitHub (the lyrics' licence).
+  Since 2026-12-03 an answer with synced lines also has `"synced_hash"` and `"offsets"`
+  `{"youtube:<video id>" / "server:<files.id>": ms}`: Leina Radio's lyrics timing per recording,
+  sent in requests' `lyrics_offsets` table and settled by the automatic pass without review
+  (`utils/database/lyrics_offsets.py`, below; [handoff](../handoffs/lyrics-offsets-for-musicdatabaseapp.md)).
 - It listens on the addresses below, one socket each, with the same handler and port
   (`SHARING_PORT` in `.env`, default 8002, passed as `--port`):
   - **VPN** (`SHARING_VPN`, 2026-10-22, any provider): `tailscale` — the address from
@@ -293,6 +297,14 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
 - Anyone on the home network can send a request, the same trust as downloading. That's why the
   name, size and header checks are there, and why a request only ever reaches the database through
   the review below, or through the automatic pass in the narrow cases it may settle.
+- **Lyrics timing (2026-12-03):** a file's `lyrics_offsets` rows are taken into lyrics.db's
+  `waiting_lyrics_offsets` by the automatic pass and settled there at every pass, never asked
+  about: stored per (song, recording) when the song's synced lines are the ones the offset was set
+  against, LRCLIB's record fetched and stored first when Leina Radio's lines came from LRCLIB and
+  MusicDatabase has no lyrics of its own (the Lyrics step's checks), else dropped; a song not in
+  music.db yet waits for its song request (90 days at most). Each stored offset is a line of
+  `auto_report.json`; dropped ones are only in `debug.log`'s `mlog()` lines. The timer skips its
+  run while lyrics.db, like music.db, waits for a migration. Rules: `utils/database/lyrics_offsets.py`.
 - **Automatic pass (2026-10-14)** — `utils/database/inbox_auto.py`, run by the `musicdatabase-inbox`
   systemd user timer (`auto_resolve_requests.py` at the repo root, the venv's python with
   `venv/bin` on PATH for yt-dlp/deno; installed with the sharing service by

@@ -224,8 +224,12 @@ def test_only_an_indexed_audio_file_inside_the_library_is_served(server, path):
 def test_a_songs_lyrics(server, path):
     answer = server.call("GET", path)
     assert answer.status == 200 and answer.headers["Content-Type"].startswith("application/json")
+    # synced_hash: sha256 of the synced lines (line ends "\n", no trailing space); offsets
+    # only those set against these lines, by "<recording kind>:<id>"
     assert answer.json == {"song_id": 4, "plain": "Raz", "synced": "[00:01.00] Raz", "instrumental": False,
-                           "source": "lrclib_fetcher"}
+                           "source": "lrclib_fetcher",
+                           "synced_hash": hashlib.sha256(b"[00:01.00] Raz").hexdigest(),
+                           "offsets": {"youtube:abcdefghijk": 1500, "server:1": -500}}
 
 
 @pytest.mark.requires("lyrics")

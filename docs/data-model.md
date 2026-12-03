@@ -540,6 +540,16 @@ public copy either (the lyrics' licence; `public_export` refuses its tables); Le
   the text, `songs.language` and the artist's origin - no longer matches; raise the version when
   the rules change). Leina Radio gets them with the song's lyrics
   ([handoff](handoffs/lyrics-latin-for-musicdatabaseapp.md)). A merged song's rows go.
+- `lyrics_offsets` (migration 0005): Leina Radio's lyrics timing per recording - (song,
+  `recording_kind` `server` = a library file by `files.id` / `youtube` = a video id, `recording_id`)
+  → `offset_ms` (+ = lines later), set against the synced lines of `synced_hash`
+  (`musicdatabase_core/lyrics_timing.synced_hash()`: sha256 of the LRC text, line ends "\n", no
+  trailing space) and served with `GET /lyrics/<id>` only while `lyrics.synced` still has that
+  hash; the latest `set_at` wins. `waiting_lyrics_offsets`: the requests' rows until their song
+  and lines are settled (a song request not settled yet, LRCLIB's lines still to fetch), at most
+  `LYRICS_OFFSET_WAIT_DAYS`. Rules: `utils/database/lyrics_offsets.py`;
+  [handoff](handoffs/lyrics-offsets-for-musicdatabaseapp.md). Both follow merges (the kept song's
+  own offset wins) and go with a deleted song.
 - Songs without words are `songs.language` = "zxx" (`LANGUAGE_INSTRUMENTAL`) or an
   instrumental version: never looked up. A source's `instrumental` answer is stored as a row with
   `instrumental` = 1 only when the owner confirms it (the end of "Lyrics").

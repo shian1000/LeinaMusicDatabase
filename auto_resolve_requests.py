@@ -132,8 +132,11 @@ def _main() -> int:
         return 0
     try:
         from utils.database.migrations import has_pending_migrations
-        if has_pending_migrations("music"):
-            print("music.db waits for a migration - start MusicDatabase once first; skipped.")
+        # lyrics.db: the pass takes Leina Radio's lyrics timing into it
+        waiting = [name for name in ("music", "lyrics") if has_pending_migrations(name)]
+        if waiting:
+            print(f"{' and '.join(f'{name}.db' for name in waiting)} wait(s) for a migration - "
+                  f"start MusicDatabase once first; skipped.")
             return 0
         databases = {path: path.stat().st_mtime_ns if path.exists() else None for path in DB_FILES.values()}
         if requests:

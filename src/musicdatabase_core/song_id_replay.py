@@ -55,6 +55,10 @@ def replay(conn, changes: list, has_playlists: bool = False, has_tags: bool = Tr
                     "UPDATE OR IGNORE lyrics SET song_id = :new WHERE song_id = :old", params).rowcount
                 conn.execute("UPDATE OR IGNORE lyrics_module_misses SET song_id = :new WHERE song_id = :old",
                              params)
+                # Timing per recording likewise; one set against the dropped song's lines
+                # is only served if the kept song has those lines (lyrics_timing.served_offsets())
+                conn.execute("UPDATE OR IGNORE lyrics_offsets SET song_id = :new WHERE song_id = :old", params)
+                conn.execute("UPDATE waiting_lyrics_offsets SET song_id = :new WHERE song_id = :old", params)
         else:
             if has_tags:
                 touched += conn.execute("DELETE FROM song_tags WHERE song_id = :old", params).rowcount
@@ -69,6 +73,8 @@ def replay(conn, changes: list, has_playlists: bool = False, has_tags: bool = Tr
             conn.execute("DELETE FROM lyrics_module_misses WHERE song_id = :old", params)
             # Worked out again for the kept song by lyrics_store.refresh_lyrics_latin()
             conn.execute("DELETE FROM lyrics_latin WHERE song_id = :old", params)
+            conn.execute("DELETE FROM lyrics_offsets WHERE song_id = :old", params)
+            conn.execute("DELETE FROM waiting_lyrics_offsets WHERE song_id = :old", params)
         last = change_id
     set_cursor(conn, last)
     return touched

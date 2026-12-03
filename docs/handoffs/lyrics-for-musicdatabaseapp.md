@@ -45,6 +45,9 @@ databases, **no token**:
   server has no `lyrics.db` yet) -> **fall back to `LyricsFinder`** as today.
 - 503 / no answer / no server configured -> the same fallback.
 
+Since 2026-12-03 an answer with synced lines also carries `synced_hash` and `offsets` (lyrics
+timing per recording): [lyrics-offsets-for-musicdatabaseapp.md](lyrics-offsets-for-musicdatabaseapp.md).
+
 ## What the app could do
 
 1. In the full player's lyrics card: ask the server first (when one is set),

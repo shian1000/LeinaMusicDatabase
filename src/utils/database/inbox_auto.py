@@ -32,6 +32,8 @@ What it does with the files in new/:
 - a song Leina Radio asked to have added is never added here (the owner
   approves each one); only one already in the database or rejected before is
   settled;
+- Leina Radio's lyrics timing per recording is taken into lyrics.db and
+  settled there (lyrics_offsets.py), never left to the owner;
 - every case left over gets an auto_note (why), and its YouTube check is
   kept in auto_checks.json, so the review shows both without searching
   YouTube again;
@@ -89,6 +91,7 @@ from utils.database.inbox_requests import (
     save_case_checks,
 )
 from utils.database.inbox_album_requests import collect_album_request_cases
+from utils.database.lyrics_offsets import settle_lyrics_offsets
 from utils.database.inbox_song_requests import (
     TitleIndex,
     artist_as_musicbrainz_spells,
@@ -457,6 +460,9 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
 
     # Whole albums are always the owner's to fetch (inbox_album_requests.py)
     album_cases = collect_album_request_cases(session, requests)
+    # Lyrics timing: into lyrics.db, never the owner's (lyrics_offsets.py) -
+    # after the songs added above, which waiting offsets may be for
+    result.changes += settle_lyrics_offsets(session, requests)
     cases = dead_cases + found_cases + field_cases + song_cases + album_cases
     left_cases = [c for c in cases if c.pending]
     result.to_review = len(left_cases)

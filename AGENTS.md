@@ -161,7 +161,15 @@ non-trivial work in that area.
   the length - ±3 s of ours - only decides whether the synced lines are kept).
   Not a music.db table on purpose: ~25 MB that Leina Radio would download whole; the server
   answers one song at `GET /lyrics/<songs.id>` and the phone falls back to its own LRCLIB lookup
-  ([handoff](docs/handoffs/lyrics-for-musicdatabaseapp.md)). Its `lyrics_latin` holds the lyrics in Latin
+  ([handoff](docs/handoffs/lyrics-for-musicdatabaseapp.md)). Its `lyrics_offsets` (migration 0005)
+  hold Leina Radio's lyrics timing per recording (a library file by `files.id`, a YouTube video),
+  sent as requests' `lyrics_offsets` table and served in that answer's `"offsets"` while the song's
+  synced lines keep the `synced_hash` they were set against (`musicdatabase_core/lyrics_timing.py`,
+  the hash the phone computes too); `utils/database/lyrics_offsets.py` takes them in the automatic
+  pass (`waiting_lyrics_offsets` until the song / LRCLIB's lines are settled) - no review, the one
+  kind of phone value that lands without it (a timing, no catalog data; the lyrics a case fetches
+  from LRCLIB pass the Lyrics step's checks, `discoveries_manager.check_lyrics()`)
+  ([handoff](docs/handoffs/lyrics-offsets-for-musicdatabaseapp.md)). Its `lyrics_latin` holds the lyrics in Latin
   letters (`utils/common/lyrics_latin.py`: romanize's rules per line, Ukrainian also in the
   owner's Slavic alphabet, `romanize.ukrainian_slavic()`), refreshed by `share_databases()` before
   the copy and sent with the lyrics ([handoff](docs/handoffs/lyrics-latin-for-musicdatabaseapp.md)). **Never public** (the lyrics'
@@ -263,7 +271,8 @@ non-trivial work in that area.
   an artist name several database artists go by, `import_engine.same_name_artists()` - which the
   import itself always asks about, never picking one unattended), which no rule
   overrides. A user's `add_songs` permission is only such a fact. The rest goes to `Inbox/review/` with
-  a note why. Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
+  a note why. Lyrics timing (`lyrics_offsets`) is never reviewed: taken into lyrics.db
+  (`lyrics_offsets.py`, the lyrics.db entry above). Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
   same pass, then asks about `review/`. Otherwise a phone's value never lands without review or a
   rule the owner made. The
   pass never runs while the app is open (`app_lock.py`: `main.py` holds an flock shared, the pass

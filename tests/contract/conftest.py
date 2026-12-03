@@ -117,6 +117,12 @@ def _make_share(folder: Path) -> None:
                              source TEXT);
         INSERT INTO lyrics VALUES (4, 'Raz', '[00:01.00] Raz', 0, 'lrclib_fetcher'),
                                   (5, NULL, NULL, 1, 'lrclib_fetcher');
+        -- Leina Radio's timing per recording: the last one was set against other lines
+        CREATE TABLE lyrics_offsets (song_id INTEGER, recording_kind TEXT, recording_id TEXT, offset_ms INTEGER,
+                                     synced_hash TEXT);
+        INSERT INTO lyrics_offsets VALUES (4, 'youtube', 'abcdefghijk', 1500, '16a34fa74fe5cac957dba91f8e3797055851c236059419048bd0aced7adf0725'),
+                                          (4, 'server', '1', -500, '16a34fa74fe5cac957dba91f8e3797055851c236059419048bd0aced7adf0725'),
+                                          (4, 'server', '2', 3000, '0000000000000000000000000000000000000000000000000000000000000000');
     """)
     lyrics.close()
     (folder / "secret.txt").write_text("not for the phone")

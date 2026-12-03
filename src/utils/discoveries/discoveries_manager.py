@@ -884,6 +884,14 @@ def _lyrics_match(result: LyricsDiscoveryResult, song, queried_artist: str, modu
     return LyricsMatch(result, module_id, exact and not other_script, duration_s, result.duration_s, fits, other_script)
 
 
+def check_lyrics(result: LyricsDiscoveryResult, song, module_id: str, module_name: str,
+                 duration_s: float | None = None) -> LyricsMatch | None:
+    """One text a source holds checked against `song` by discover_lyrics()'s
+    rules (a record named outright, as Leina Radio's LRCLIB id - not searched for)."""
+    credited, _ = _multi_artist_query(song)
+    return _lyrics_match(result, song, song.artist.name, module_id, module_name, duration_s, credited)
+
+
 def _match_rank(match: LyricsMatch) -> tuple:
     """Higher is better: sure, then words over a claim of none (LRCLIB holds "Jump Up" both
     with its text and as "instrumental"), then synced lines that fit, then the closest length."""

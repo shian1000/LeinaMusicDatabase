@@ -34,6 +34,11 @@ ALBUMS = """CREATE TABLE album_requests (artist TEXT NOT NULL, album TEXT NOT NU
     spotify_album_id TEXT, youtube_playlist_id TEXT, source TEXT NOT NULL, requested_at TEXT NOT NULL);"""
 GOOD_ALBUM = ("INSERT INTO album_requests VALUES ('Fleetwood Mac', 'Rumours', 1977, NULL, "
               "'OLAK5uy_kXyZ0123456789abcdefghijklmnopq', 'song_list_file', 'now');")
+OFFSETS = """CREATE TABLE lyrics_offsets (song_id INTEGER, title TEXT NOT NULL, artist TEXT,
+    recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, offset_ms INTEGER NOT NULL, synced_hash TEXT NOT NULL,
+    lrclib_id INTEGER, set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id));"""
+GOOD_OFFSET = (f"INSERT INTO lyrics_offsets VALUES (NULL, 'Tytuł', 'Ktoś', 'youtube', 'abcdefghijk', -1500, "
+               f"'{'ab' * 32}', 4567, 'now');")
 CORRECTIONS = """CREATE TABLE field_corrections (table_name TEXT NOT NULL, row_id INTEGER NOT NULL,
     column_name TEXT NOT NULL, old_value, new_value, song_id INTEGER NOT NULL, title TEXT NOT NULL,
     artist TEXT NOT NULL, corrected_at TEXT NOT NULL, PRIMARY KEY (table_name, row_id, column_name));"""
@@ -133,6 +138,7 @@ def test_a_damaged_file_is_refused(server, tmp_path):
     REQUEST + SONGS.replace("requested_at TEXT NOT NULL", "requested_at TEXT NOT NULL, mood TEXT") + GOOD_SONG.replace("'now')", "'now', NULL)"),
     REQUEST + SONGS + GOOD_SONG.replace("'youtube'", "'tidal'"),
     REQUEST + ALBUMS + GOOD_ALBUM.replace("'song_list_file'", "'radio'"),
+    REQUEST + OFFSETS + GOOD_OFFSET.replace("'youtube'", "'spotify'"),
     REQUEST + CORRECTIONS + "INSERT INTO field_corrections VALUES ('songs', 1, 'mood_color', NULL, 'x', 1, 't', 'a', 'now');",
 ])
 def test_what_a_newer_app_sends_is_held_not_lost(server, tmp_path, script):
@@ -232,6 +238,15 @@ def test_album_requests_are_handed_on_but_not_the_rejected_ones(server, tmp_path
     assert report.error is None and report.unknown_tables == []
     assert [(r.artist, r.album, r.year, r.source) for r in report.album_requests] == [
         ("Fleetwood Mac", "Rumours", 1977, "song_list_file")]
+
+
+def test_lyrics_offsets_are_handed_on_as_sent(server, tmp_path):
+    put, inbox = server
+    assert put(request_bytes(tmp_path, REQUEST + SONGS + GOOD_SONG + OFFSETS + GOOD_OFFSET)) == 201
+    report = inbox_requests.read_request_file(_stored(inbox))
+    assert report.error is None and report.unknown_tables == []
+    assert [(r.song_id, r.recording_kind, r.recording_id, r.offset_ms, r.lrclib_id)
+            for r in report.lyrics_offsets] == [(None, "youtube", VIDEO, -1500, 4567)]
 
 
 def test_a_file_with_only_rejected_songs_counts_as_sent(server, tmp_path):

@@ -1126,6 +1126,10 @@ LYRICS_DB_FILENAME = "lyrics.db"
 LYRICS_MISS_NOT_FOUND = "not_found"
 LYRICS_MISS_REJECTED = "rejected"
 LYRICS_RETRY_DAYS = 180
+# Leina Radio's lyrics timing per recording (utils/database/lyrics_offsets.py)
+# waiting for its song (a song request the owner hasn't settled) or for
+# LRCLIB is dropped after this many days
+LYRICS_OFFSET_WAIT_DAYS = 90
 # lyrics.source of text not from a discovery module (those store their module id)
 LYRICS_SOURCE_ORIGINAL = "original"  # a version's lyrics, the plain text of its original
 LYRICS_SOURCE_MANUAL = "manual"  # pasted by the owner (Song actions -> "Lyrics")
