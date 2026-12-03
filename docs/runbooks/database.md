@@ -319,8 +319,8 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   cleanup settings changed since their last run, `files_changed()`; ~10 s on the catalog), and
   the lookups (spell check, albums, years, genres, lyrics; their own interval, default 15 min,
   skipped while musicbrainz.org can't be reached; at most "Max songs to process per fetch" songs
-  and Settings → "Automation"'s minutes per step - 3 by default -, a song left without a value
-  not looked up by the timer for 14 days); an app starting during a run waits only for the song
+  and Settings → "Automation"'s minutes per step - 3 by default -, a proposal no rule took waits
+  in Manage database → "Pending questions" and isn't looked up again until it is answered there); an app starting during a run waits only for the song
   a step is on (it holds `.musicdatabase.waiting` while it waits, the steps ask
   `app_lock.app_waiting()` per song and stop, the GitHub publish is left to the app);
   the copy for Leina Radio when a database file changed during the run; then `publish_if_due()`; everything skipped while the app is open (the app

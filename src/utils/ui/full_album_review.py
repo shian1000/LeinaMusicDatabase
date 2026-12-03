@@ -3,7 +3,7 @@ really be whole albums (utils/database/full_album_candidates.py), then one
 question about taking "(Full Album)" out of the marked titles, then one about
 remembering the unticked ones."""
 
-from utils.ui.prompts import ask_yes_no, tick_items
+from utils.ui.prompts import ask_yes_no, leave_for_later, tick_items
 
 from config.constants import FULL_ALBUM_MIN_DURATION_S, SONG_KIND_FULL_ALBUM
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
@@ -12,7 +12,7 @@ from utils.database.full_album_candidates import FullAlbumCandidate, find_full_a
 from utils.database.song_artists import song_artist_label
 from utils.database.song_kinds import set_song_kind
 from utils.database.datatables import Song
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.database.video_durations import video_durations
 from utils.common.output import escape, review_header, show
 
@@ -53,7 +53,11 @@ def review_full_albums() -> int:
                         facts=lambda c: {"title_says_so": c.title_says_so,
                                          "minutes": round(max(c.file_duration_s or 0, c.video_duration_s or 0) / 60, 1)
                                          if c.file_duration_s or c.video_duration_s else None})
+    def later(c):  # left for the owner's pending questions, asked again by this step from there
+        return Question("full_albums", [c.song.id], _describe(c), "Is it a whole album in one recording?")
+
     if marked is None:
+        leave_for_later(map(later, candidates))
         submit_global_database_session()
         show("Aborted, nothing marked.")
         return 0
@@ -75,10 +79,11 @@ def review_full_albums() -> int:
               f'filed under "{escape(song.album)}".')
 
     skipped = [c.song.id for c in candidates if c not in marked]
-    if skipped and ask_yes_no(f"Remember the {len(skipped)} unselected song(s) as not albums, so they aren't proposed again?"):
+    if skipped and ask_yes_no(f"Remember the {len(skipped)} unselected song(s) as not albums, so they aren't proposed again?",
+                              later=[later(c) for c in candidates if c not in marked]):
         mark_done("full_albums", skipped)
-        submit_global_database_session()
         show(f"Remembered {len(skipped)} song(s).")
+    submit_global_database_session()
 
     show(f"Marked {len(marked)} song(s) as full albums.")
     return len(marked)

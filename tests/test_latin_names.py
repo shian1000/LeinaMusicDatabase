@@ -394,14 +394,13 @@ def test_unattended_fill_latin_forms_saves_only_what_its_rule_is_sure_of(session
     assert len(taken) == 2
 
 
-@pytest.mark.parametrize("answer, marked", [("", True), (None, False)])
-def test_one_name_left_empty_is_done_but_not_the_one_ctrl_c_stopped_at(session, monkeypatch, answer, marked):
-    # Album #3718 "✻H+3+ЯД✻..." came back at every Run all: the last name
-    # reached was always dropped ("maybe Ctrl+C was there"), so with one
-    # name an empty answer could never mark it
+@pytest.mark.parametrize("answer", ["", None])
+def test_a_name_left_empty_or_not_reached_waits_in_the_pending_questions(session, monkeypatch, answer):
+    # Owner, 2026-12-03: an empty answer isn't an answer - the name waits for
+    # Manage database -> "Pending questions", and the step doesn't ask it again
     from types import SimpleNamespace
     import questionary
-    from utils.database.done_checks import done_ids
+    from utils.database.done_checks import pending_questions
     from utils.ui import latin_forms_review as review
     song = _song(session, "Кукушка", _artist(session, "Latin Band"))
     session.flush()
@@ -415,20 +414,41 @@ def test_one_name_left_empty_is_done_but_not_the_one_ctrl_c_stopped_at(session, 
     review.fill_latin_forms()
     session.commit()
 
-    assert (song.id in done_ids("latin_forms", ln.SONG, session)) is marked
+    question, = pending_questions("latin_forms")
+    assert (question.kind, question.ids, question.saves, question.proposals[0][1]) == \
+        (ln.SONG, [song.id], "latin", "Kukushka")
     assert song.title_latin is None
 
 
-def test_type_each_tells_an_empty_answer_from_ctrl_c(monkeypatch):
+def test_type_each_leaves_what_nothing_was_typed_for(monkeypatch):
     from types import SimpleNamespace
     import questionary
     from utils.ui import prompts
     answers = iter(["x", "", None])
     monkeypatch.setattr(questionary, "text", lambda *a, **k: SimpleNamespace(ask=lambda: next(answers)))
-    saved, skipped = [], []
+    left = []
+    monkeypatch.setattr(prompts, "leave_for_later", lambda questions: left.extend(questions))
+    saved = []
 
-    assert prompts.type_each(["a", "b", "c", "d"], str, "?", lambda i, t: saved.append(i), skip=skipped.append) == 1
-    assert (saved, skipped) == (["a"], ["b"])
+    assert prompts.type_each(["a", "b", "c", "d"], str, "?", lambda i, t: saved.append(i), later=str.upper) == 1
+    assert (saved, left) == (["a"], ["B", "C", "D"])
+
+
+def test_a_song_without_a_language_goes_by_its_artists_songs(session):
+    # Монеточка's songs added by Fill incomplete albums had "und" while her 7
+    # other songs were Russian: "Заново" was guessed, unticked (2026-12-03)
+    from utils.ui import latin_forms_review as review
+    artist = _artist(session, "Монеточка")
+    for title in ("Каждый раз", "Нимфоманка", "Последняя дискотека"):
+        _song(session, title, artist, language="rus", title_latin="x")
+    song = _song(session, "Заново", artist, language="und")
+    lone = _song(session, "Кукушка", _artist(session, "Latin Band"))
+
+    found = {c.row.id: c for c in ln.missing_latin_forms(session, (ln.SONG,))}
+
+    assert found[song.id].basis == ("Russian", "artist_songs") and found[song.id].suggestion == "Zanovo"
+    assert review._sure(found[song.id]) and "artist's songs" in review._describe(found[song.id])
+    assert found[lone.id].basis == ("Russian", "guess") and not review._sure(found[lone.id])
 
 
 @pytest.mark.parametrize("remember", [True, False])
@@ -445,12 +465,21 @@ def test_unticked_suggestions_are_remembered_as_having_no_latin_form_on_a_yes(se
     monkeypatch.setattr(review, "submit_global_database_session", session.flush)
     monkeypatch.setattr(review, "_pick_kinds", lambda s: (ln.SONG,))
     monkeypatch.setattr(questionary, "checkbox", lambda *a, **k: SimpleNamespace(ask=lambda: []))
+    from utils.database.done_checks import pending_questions
+    from utils.ui import prompts
     asked = []
-    monkeypatch.setattr(review, "ask_yes_no", lambda q, *a, **k: asked.append(q) or (remember and "Remember" in q))
+
+    def ask(q, *a, later=None, **k):
+        asked.append(q)
+        if not (remember and "Remember" in q):
+            prompts.leave_for_later(later)
+        return remember and "Remember" in q
+    monkeypatch.setattr(review, "ask_yes_no", ask)
 
     review.fill_latin_forms()
     session.commit()
 
     assert any("Remember the 1 unticked" in q for q in asked)
-    assert (song.id in done_ids("latin_forms", ln.SONG, session)) is remember
+    assert song.id in done_ids("latin_forms", ln.SONG, session)  # done, or waiting for the owner
+    assert [q.ids for q in pending_questions("latin_forms")] == ([] if remember else [[song.id]])
     assert song.title_latin is None

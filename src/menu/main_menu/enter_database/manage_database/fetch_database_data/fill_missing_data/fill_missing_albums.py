@@ -2,9 +2,8 @@ from utils.common.project_names import song_project_name
 from utils.common.version_names import lookup_fits_version, version_needing_own_release
 from utils.database.database_getter import get_songs_with_empty_category
 from utils.database.database_management import edit_db_entry
-from utils.common.automation_settings import recent_misses, remember_misses
-from utils.database.done_checks import done_ids, mark_done
-from utils.ui.prompts import ask_typed, ask_yes_no, stop_requested, unattended_now, skips_recent_misses
+from utils.database.done_checks import Question, done_ids, mark_done
+from utils.ui.prompts import ask_typed, ask_yes_no, leave_for_later, stop_requested, unattended_now
 from menu.song_actions import edit_songs_menu
 from utils.database.artist_identity import may_be_swapped
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
@@ -87,10 +86,9 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
         songs_objects = [song for song in songs if not song.album]
     # A project's recording isn't on the studio song's album the fetchers would find
     songs_objects = [song for song in songs_objects if not song_project_name(song)]
-    # Not the songs looked up already, whatever was found (checks.db)
+    # Not the songs looked up already, whatever was found, nor those with a
+    # question waiting for the owner (checks.db)
     missed = done_ids("albums")
-    if skips_recent_misses():  # the automation: not the guesses nobody answered lately
-        missed |= recent_misses("albums")
     songs_objects = [song for song in songs_objects if song.id not in missed]
 
     if not songs_objects:
@@ -195,19 +193,27 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
         list_album_work(require_global_database_sessions()[0], [album])
     _save_album_details(saved, discovery_modules)
 
+    # Not typed in (a no, an empty answer, the automation): left for the
+    # owner's pending questions rather than forgotten
+    # (a guess left unticked waits already, with what was guessed)
+    guessed = [song for song, _ in [*album_guesses, *swapped_finds, *version_finds, *soundtrack_guesses]]
     missing = [song for song, album, _ in found.values() if album is None]
-    if missing and ask_yes_no(f"Unable to find {len(missing)} album names. Would you like to fill them up manually?"):
+    questions = {song.id: Question("albums", [song.id], f"{song.artist.name} - {song.title}",
+                                   "No source found its album - what is it?", saves="album", typed=True)
+                 for song in missing if not any(song is other for other in guessed)}
+    if missing and ask_yes_no(f"Unable to find {len(missing)} album names. Would you like to fill them up manually?",
+                              later=list(questions.values())):
         for song in missing:
             album = ask_typed(f"{song.artist.name} - {song.title}", "New album name (Put nothing to cancel): ")
             if album:
                 edit_db_entry(song, "album", album)
                 saved.append((song, None))
+            else:
+                leave_for_later([questions.get(song.id)])
 
     # Done, found or not - but a guess nobody answered waits for the owner
-    guessed = [song for song, _ in [*album_guesses, *swapped_finds, *version_finds, *soundtrack_guesses]]
+    # (the lists left it in the pending questions)
     waiting = {song.id for song in guessed if not song.album} if unattended_now() else set()
-    if waiting:
-        remember_misses("albums", waiting)
     mark_done("albums", [song.id for song in looked_at if song.id not in waiting])
     # Only the songs that got an album: a run that saved nothing asked about "the changes" too
     changed = list({id(song): song for song, _ in saved}.values())

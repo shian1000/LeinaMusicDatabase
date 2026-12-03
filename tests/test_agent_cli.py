@@ -770,3 +770,57 @@ def test_run_all_runs_the_steps_in_order_and_logs_each_ones_questions(env, monke
 
     code, result = _run("run-all", "--steps", "genres,nonsense")
     assert code == 1 and result["code"] == "bad_arguments"
+
+
+# ==================== pending questions ====================
+
+def test_pending_list_and_answer_go_through_the_menus_answers(env):
+    from utils.database.done_checks import Question, ask_later, done_ids, pending_questions
+    ask_later([Question("albums", [4602], "Elise Trouw - Losing Sleep", "Album?", saves="album", typed=True,
+                        proposals=[("Losing Sleep EP (Google)", "Losing Sleep EP")]),
+               Question("stored_years", [4603], "Solo One - Obsession", "Change to 1999?", saves="year_change",
+                        typed=True, proposals=[("1999", 1999)]),
+               Question("years", [4602], "Elise Trouw - Losing Sleep", "Year?", saves="year"),  # it has one now
+               Question("swapped_songs", [4601], "Elise Trouw - Chromatic", "Swapped?"),
+               Question("genres", [9999], "Gone - Song", "Genre?", saves="genre")])  # its song is gone
+
+    code, listed = _run("pending", "list")
+    assert code == 0 and listed["count"] == 3, listed
+    ids = {q["step"]: q["id"] for q in listed["questions"]}
+    swapped = next(q for q in listed["questions"] if q["step"] == "swapped_songs")
+    assert swapped["answers"] == ["dismiss", "again"] and not swapped["typed"]
+
+    bad = env["tmp"] / "bad.json"
+    for answers in ([{"id": ids["stored_years"], "answer": {"value": "nineteen"}}],
+                    [{"id": ids["swapped_songs"], "answer": {"value": "x"}}],
+                    [{"id": 12345, "answer": "dismiss"}]):
+        bad.write_text(json.dumps(answers))
+        code, result = _run("pending", "answer", bad)
+        assert code == 1 and result["code"] == "bad_answer", result
+    assert len(pending_questions()) == 5  # nothing applied
+
+    good = env["tmp"] / "good.json"
+    good.write_text(json.dumps([{"id": ids["albums"], "answer": {"pick": "EP"}},
+                                {"id": ids["stored_years"], "answer": {"value": "1999"}},
+                                {"id": ids["swapped_songs"], "answer": "dismiss"}]))
+    code, result = _run("pending", "answer", good)
+    assert code == 0 and [r["done"] for r in result["answered"]] == ["saved", "saved", "dismissed"]
+
+    session = env["factory"]()
+    assert (session.get(Song, 4602).album, session.get(Song, 4603).year) == ("Losing Sleep EP", 1999)
+    assert pending_questions() == []  # the gone song's and the filled year's settled on their own
+    assert 4602 in done_ids("albums", session=session) and 4601 in done_ids("swapped_songs", session=session)
+
+
+def test_pending_again_lets_the_step_ask_once_more(env):
+    from utils.database.done_checks import Question, ask_later, done_ids, mark_done
+    mark_done("covers", [4601])
+    ask_later([Question("covers", [4601], "Elise Trouw - Chromatic", "Mark it as a cover?")])
+    code, listed = _run("pending", "list")
+    answers = env["tmp"] / "again.json"
+    answers.write_text(json.dumps({"answers": [{"id": listed["questions"][0]["id"], "answer": "again"}]}))
+
+    code, result = _run("pending", "answer", answers)
+
+    assert code == 0 and result["answered"][0]["done"].startswith("asked again")
+    assert 4601 not in done_ids("covers", session=env["factory"]())

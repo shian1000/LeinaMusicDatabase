@@ -8,8 +8,8 @@ A checkbox list then takes the items it would tick at first when its built-in
 the owner's own rules for that question (`rule`) holds for; a yes/no question
 is answered yes the same two ways, else no; typing and picking ask nothing.
 The facts also go into the decision log with the owner's answers.
-A step marking proposals as looked at marks only decided() ones, so the rest
-is still asked the next time someone runs it. A long loop (a lookup song by
+A step marking proposals as looked at marks only decided() ones; the rest
+wait in the owner's pending questions (`later=`, below). A long loop (a lookup song by
 song) asks stop_requested() before each item and stops, keeping what it has,
 once its time_limit() is up or MusicDatabase is waiting to start.
 
@@ -173,13 +173,12 @@ def scripted_now() -> bool:
     return _script.get() is not None
 
 
-def skips_recent_misses() -> bool:
-    """Whether a lookup leaves out the songs the automation left without a
-    value lately (automation_settings.recent_misses()): only the timer, never
-    the owner's runs nor mdcli's (scripted()) - 2026-12-02, a run's second
-    pass with answers got no genre / language list again, the first pass's
-    unanswered proposals remembered as looked up."""
-    return unattended_now() and not scripted_now()
+def leave_for_later(questions) -> None:
+    """done_checks.ask_later() of these Questions (None ones left out)."""
+    questions = [q for q in questions or () if q is not None]
+    if questions:
+        from utils.database.done_checks import ask_later
+        ask_later(questions)
 
 
 @contextmanager
@@ -230,11 +229,19 @@ def _report(label: str, by: str) -> tuple:
 
 
 def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
-               facts: dict | None = None) -> bool | None:
+               facts: dict | None = None, later=None) -> bool | None:
     """Ask a yes/no question; Enter alone answers yes. None when cancelled
     (Ctrl+C), which callers treat like no. Unattended: yes when the built-in
     `rule` is on or one of the owner's rules holds for `facts`, reported as
-    `about` (what it changes; else the question)."""
+    `about` (what it changes; else the question). `later`: the Questions
+    (done_checks) kept for the owner unless the answer is yes."""
+    answer = _yes_no(message, rule, about, facts)
+    if answer is not True:
+        leave_for_later(later)
+    return answer
+
+
+def _yes_no(message, rule, about, facts) -> bool | None:
     taken = _unattended.get()
     if taken is not None:
         script, kind, given = _given("yes_no", message, rule, about)
@@ -260,14 +267,23 @@ def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
 
 
 def tick_items(question: str, items: list, label, checked=False, rule: str | None = None,
-               facts=None) -> list | None:
+               facts=None, later=None) -> list | None:
     """One checkbox list of `items`, each shown as `label(item)` (text or
     prompt_toolkit tokens) and ticked at first when `checked` - a bool, or a
     function of the item. Returns the ticked items in their order, None when
     cancelled (Ctrl+C). Unattended: those ticked at first when the built-in
     automation rule `rule` is on, and those `facts(item)` (a dict of
     constants.AUTOMATION_QUESTIONS[rule]'s facts) make one of the owner's
-    rules hold for."""
+    rules hold for. `later(item)`: the Question (done_checks) kept for the
+    owner about an item not picked (all of them on a cancel)."""
+    picked = _tick(question, items, label, checked, rule, facts)
+    if later is not None:
+        chosen = {id(item) for item in picked or ()}
+        leave_for_later(later(item) for item in items if id(item) not in chosen)
+    return picked
+
+
+def _tick(question, items, label, checked, rule, facts) -> list | None:
     is_checked = checked if callable(checked) else lambda _item: checked
     taken = _unattended.get()
     if taken is not None:
@@ -309,12 +325,26 @@ def tick_items(question: str, items: list, label, checked=False, rule: str | Non
     return [items[i] for i in picked]
 
 
-def type_each(items: list, describe, question: str, save, default=None, skip=None) -> int:
+def type_each(items: list, describe, question: str, save, default=None, later=None) -> int:
     """One text question per item, below `describe(item)` (rich markup) and
-    its position; `save(item, typed)` for each answer - empty skips that item
-    (`skip(item)`, if given, is told so: an answer, unlike the Ctrl+C that
-    stops, which reaches neither). Returns how many were saved.
-    `default(item)` fills it in."""
+    its position; `save(item, typed)` for each answer - empty skips that
+    item, Ctrl+C stops. Returns how many were saved.
+    `default(item)` fills it in. `later(item)`: the Question (done_checks)
+    kept for the owner about an item nothing was typed for (empty, not
+    reached after a Ctrl+C, or unattended)."""
+    saved = []
+
+    def keep(item, typed):
+        save(item, typed)
+        saved.append(id(item))
+
+    count = _type_each(items, describe, question, keep, default)
+    if later is not None:
+        leave_for_later(later(item) for item in items if id(item) not in saved)
+    return count
+
+
+def _type_each(items, describe, question, save, default) -> int:
     from utils.common.output import show
     if _unattended.get() is not None:
         script, kind, given = _given("type_each", question, None)
@@ -326,8 +356,6 @@ def type_each(items: list, describe, question: str, save, default=None, skip=Non
             if isinstance(typed, str) and typed.strip():
                 save(item, typed)
                 saved += 1
-            elif skip and typed == "":
-                skip(item)
         script.record("type_each", kind, question, typed_all[:len(items)],
                       "answers" if given is not NOT_GIVEN else "default", items=len(items))
         return saved
@@ -340,8 +368,6 @@ def type_each(items: list, describe, question: str, save, default=None, skip=Non
         if typed.strip():
             save(item, typed)
             saved += 1
-        elif skip:
-            skip(item)
     return saved
 
 

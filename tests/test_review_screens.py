@@ -72,7 +72,7 @@ def test_genres_found_for_the_song_or_album_are_saved_at_once(session, genres, m
     a, b, c = _songs(session, "Teksański", "Cisza", "Nowy")
     genres.results = {"Teksański": ("rock, Alternative Rock", GENRE_LEVEL_SONG),
                       "Cisza": ("rock", GENRE_LEVEL_ALBUM)}
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)  # don't type the rest
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)  # don't type the rest
     monkeypatch.setattr(questionary, "checkbox", lambda message, choices: _answer(None))  # the artist's genres
 
     gr.fill_missing_genres()
@@ -84,7 +84,7 @@ def test_genres_found_for_the_song_or_album_are_saved_at_once(session, genres, m
 def test_each_module_skips_the_songs_it_had_nothing_for(session, genres, monkeypatch, capsys):
     a, b, c = _songs(session, "Teksański", "Cisza", "Nowy")
     genres.misses = {"mb": {b.id, c.id}, "wiki": {c.id}}
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)
 
     gr.fill_missing_genres()
     # Nowy: every module had nothing; Cisza: only Wikipedia is asked
@@ -100,7 +100,7 @@ def test_a_module_failing_three_times_in_a_row_is_dropped_for_the_run(session, g
         asked.append([m[0] for m in modules])
         return SimpleNamespace(match=None, missed=["mb"], failed=["wiki"])
     monkeypatch.setattr(gr, "discover_genre", discover)
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)
 
     gr.fill_missing_genres()
     assert asked == [["mb", "wiki"]] * 3 + [["mb"]] * 2
@@ -126,7 +126,7 @@ def test_no_genre_modules_on(session, genres, monkeypatch, capsys):
 def test_only_max_songs_per_fetch_are_looked_up(session, genres, monkeypatch):
     _songs(session, "A", "B", "C")
     genres.max_songs = 2
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)
 
     gr.fill_missing_genres()
     assert [title for title, _ in genres.asked] == ["A", "B"]
@@ -139,7 +139,7 @@ def test_unsure_genres_ticked_only_for_musicbrainzs_artist_level(session, genres
     lists = []
     monkeypatch.setattr(questionary, "checkbox",
                         lambda message, choices: lists.append([c.checked for c in choices]) or _answer([1, 2]))
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)
 
     gr.fill_missing_genres()
     # by artist, then title: Cisza, Nowy, Teksański; Wikipedia's not ticked
@@ -157,7 +157,7 @@ def test_songs_no_module_knows_get_their_artists_genres_from_the_database(sessio
     lists = []
     monkeypatch.setattr(questionary, "checkbox",
                         lambda message, choices: lists.append([(c.title, c.checked) for c in choices]) or _answer([]))
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)
 
     gr.fill_missing_genres()
     assert len(lists) == 1 and lists[0][0][1] is True  # 3/3 songs: ticked
@@ -171,7 +171,7 @@ def test_the_artists_genres_saved_when_ticked(session, genres, monkeypatch):
     session.commit()
     genres.misses = {"mb": {d.id}, "wiki": {d.id}}
     monkeypatch.setattr(questionary, "checkbox", lambda message, choices: _answer([0]))
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: False)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: False)
 
     gr.fill_missing_genres()
     assert d.genre == "rock, punk"
@@ -189,7 +189,7 @@ def test_a_cancelled_list_remembers_nothing(session, genres, monkeypatch):
 def test_genres_typed_by_hand_for_what_musicbrainz_didnt_know(session, genres, monkeypatch):
     a, b, c = _songs(session, "A", "B", "C")
     typed = iter(["Synth-Pop", "", None])  # a genre, skip one, Ctrl+C
-    monkeypatch.setattr(gr, "ask_yes_no", lambda q: True)
+    monkeypatch.setattr(gr, "ask_yes_no", lambda q, **k: True)
     monkeypatch.setattr(questionary, "text", lambda message, **k: _answer(next(typed)))
 
     gr.fill_missing_genres()
@@ -295,7 +295,7 @@ def package(tmp_path, monkeypatch):
         return state.result
     monkeypatch.setattr(rpi, "import_package", fake_import)
     monkeypatch.setattr(rpi, "resolve_new_requests", lambda after_import=None: state.resolved.append(True))
-    monkeypatch.setattr(rpi, "ask_yes_no", lambda q: state.answers.pop(0))
+    monkeypatch.setattr(rpi, "ask_yes_no", lambda q, **k: state.answers.pop(0))
     state.downloads = downloads
     return state
 
@@ -365,8 +365,10 @@ def test_unsure_years_start_ticked_and_ticked_ones_are_saved(monkeypatch, capsys
     # The package's fill_missing_years() function shadows the module of that name
     fmy = importlib.import_module(
         "menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_years")
-    songs = {name: SimpleNamespace(title=name, project_id=None) for name in ("a", "b", "c")}
+    songs = {name: SimpleNamespace(id=name, title=name, project_id=None) for name in ("a", "b", "c")}
     written = []
+    left = []
+    monkeypatch.setattr(fmy, "leave_for_later", lambda questions: left.extend(questions))
     monkeypatch.setattr(fmy, "edit_db_entry", lambda song, field, value: written.append((song.title, value)))
     monkeypatch.setattr("utils.common.text_utils.copy_to_clipboard", lambda text: None)
     shown = []
@@ -383,6 +385,7 @@ def test_unsure_years_start_ticked_and_ticked_ones_are_saved(monkeypatch, capsys
     assert written == [("a", "2016"), ("c", "1987")]   # B: "20245" isn't a year, left without one
     assert [s.title for s in touched] == ["a", "c"]
     assert "'20245' is not a year between 1900" in capsys.readouterr().out
+    assert [(q.ids, q.proposals) for q in left] == [(["b"], [("2020", 2020)])]  # for the owner's pending questions
 
 
 # ==================== Clean names: junk album ====================
@@ -396,7 +399,7 @@ def test_an_empty_answer_keeps_a_junk_album_and_a_dash_clears_it(monkeypatch, ty
     song = SimpleNamespace(id=1, title="Teksański", album="Unknown Album", artist=SimpleNamespace(name="Hey"))
     monkeypatch.setattr(cn, "is_blacklisted_album", lambda value, *a: value == "Unknown Album")
     monkeypatch.setattr(cn, "copy_to_clipboard", lambda text: None)
-    monkeypatch.setattr(cn, "ask_yes_no", lambda q: True)
+    monkeypatch.setattr(cn, "ask_yes_no", lambda q, **k: True)
     monkeypatch.setattr(cn, "edit_db_entry", lambda s, field, value: setattr(s, field, value))
     monkeypatch.setattr("builtins.input", lambda prompt="": typed)
 
@@ -449,7 +452,7 @@ def test_album_review_lists_read_artist_then_title(monkeypatch):
     song = SimpleNamespace(title="The Last Time", artist=SimpleNamespace(name="The Rolling Stones"))
     labels = []
     monkeypatch.setattr(agr, "review_header", lambda *notes: None)
-    monkeypatch.setattr(agr, "tick_items", lambda question, items, label: labels.extend(label(i) for i in items) or [])
+    monkeypatch.setattr(agr, "tick_items", lambda question, items, label, **k: labels.extend(label(i) for i in items) or [])
     monkeypatch.setattr(agr, "say", lambda text: None)
     agr.tick_album_pairs([(song, SimpleNamespace(album="The Last Time"))], ["note"], "Which?", "None.")
     text = "".join(part for _, part in labels[0])

@@ -66,7 +66,6 @@ from utils.common import automation_settings, decision_log  # noqa: E402
 
 automation_settings.CONFIG_PATH = _ISOLATED_DIR / "automation_config.json"
 automation_settings.STATE_PATH = _ISOLATED_DIR / "automation_state.json"
-automation_settings.MISSES_PATH = _ISOLATED_DIR / "automation_misses.json"
 decision_log.LOG_PATH = _ISOLATED_DIR / "decision_log.jsonl"
 
 # Settings -> Discovery modules and the Statistics counters, every kind: a

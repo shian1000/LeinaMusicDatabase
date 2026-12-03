@@ -339,7 +339,7 @@ def run_fill(monkeypatch, session):
         monkeypatch.setattr(fill_albums, "review_swapped_albums", lambda found: [])
         questions = []
 
-        def ask_yes_no(question):
+        def ask_yes_no(question, **kwargs):
             questions.append(question)
             return False
 

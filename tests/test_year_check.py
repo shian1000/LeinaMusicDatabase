@@ -145,8 +145,6 @@ def test_whole_groups_fit_in_what_step_one_left(session, monkeypatch):
 def test_unattended_only_the_owners_rule_changes_a_stored_year(session, monkeypatch):
     from utils.ui import prompts
     songs = _songs(session)
-    monkeypatch.setattr(years, "remember_misses", lambda kind, ids: None)
-    monkeypatch.setattr(years, "recent_misses", lambda kind: set())
     with prompts.unattended():
         changed, _, tagged, _ = _run(session, monkeypatch)
     assert changed == [] and songs["reissue"].year == 2013 and songs["reissue"].id not in tagged

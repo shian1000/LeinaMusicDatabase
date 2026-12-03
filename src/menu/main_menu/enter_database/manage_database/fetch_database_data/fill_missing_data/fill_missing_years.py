@@ -5,13 +5,13 @@ from dataclasses import replace
 from utils.common.title_patterns import FEAT_WORD, YEAR
 from datetime import date
 from utils.common.output import RESET, YELLOW, review_header
-from utils.common.automation_settings import recent_misses, remember_misses
 from utils.common.debug import flog
-from utils.ui.prompts import ask_typed, ask_yes_no, decided, stop_requested, tick_items, unattended_now, skips_recent_misses
+from utils.ui.prompts import (ask_typed, ask_yes_no, decided, leave_for_later, stop_requested, tick_items,
+                              unattended_now)
 from utils.database.database_getter import get_known_album_year, get_songs_missing_year
 from utils.database.database_management import edit_db_entry
 from utils.database.datatables import Artist, Song
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.debug import slog
 from menu.song_actions import edit_songs_menu
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
@@ -69,10 +69,9 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
     # its songs gets that year, before the per-fetch cap so it never uses
     # up a slot meant for a network lookup.
     touched_songs = _fill_years_known_in_database(songs_objects)
-    # Not the songs looked up already, whatever was found (checks.db)
+    # Not the songs looked up already, whatever was found, nor those with a
+    # question waiting for the owner (checks.db)
     missed = done_ids("years")
-    if skips_recent_misses():  # the automation: not the years no rule took lately
-        missed |= recent_misses("years")
     songs_objects = [song for song in songs_objects if song.year is None and song.id not in missed]
     if not songs_objects:
         return touched_songs, 0
@@ -196,23 +195,34 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
 
     if no_year_entries:
         total_missing_songs = sum(len(songs) for _, songs in no_year_entries)
+        # Not typed in: left for the owner's pending questions
+        questions = [_year_question(label + _sample_titles(label, songs), songs, "No source found its year - "
+                                    "what is it?") for label, songs in no_year_entries]
         confirmation = ask_yes_no(f"Unable to find {total_missing_songs} release year(s) across {len(no_year_entries)} album/single group(s). "
-            f"Would you like to fill them up manually?")
+            f"Would you like to fill them up manually?", later=questions)
         if confirmation:
-            for label, songs in no_year_entries:
-                year = _ask_year(label, "New year (put nothing to cancel): ", label + _sample_titles(label, songs))
-                if year is not None:
-                    for song in songs:
-                        edit_db_entry(song, "year", str(year))
-                        touched_songs.append(song)
+            for (label, songs), question in zip(no_year_entries, questions):
+                year = _ask_year(label, "New year (put nothing to cancel): ", question.label)
+                if year is None:
+                    leave_for_later([question])
+                    continue
+                for song in songs:
+                    edit_db_entry(song, "year", str(year))
+                    touched_songs.append(song)
 
-    # Done, found or not - but an unsure year nobody answered waits for the owner
+    # Done, found or not - but an unsure year nobody answered waits for the
+    # owner (in the pending questions)
     waiting = {song.id for _, _, songs, _, _ in review_results for song in songs
                if song.year is None} if unattended_now() else set()
-    if waiting:
-        remember_misses("years", waiting)
     mark_done("years", [song.id for song in looked_at if song.id not in waiting])
     return touched_songs, len(looked_at)
+
+
+def _year_question(label: str, songs, question: str, proposed: int | None = None, step: str = "years",
+                   saves: str = "year") -> Question:
+    """The question about these songs' year left for the owner (done_checks.ask_later())."""
+    return Question(step, [song.id for song in songs], label, question, saves=saves,
+                    proposals=[(str(proposed), proposed)] if proposed is not None else [], typed=True)
 
 
 def _sample_titles(label: str, songs) -> str:
@@ -379,17 +389,25 @@ def _review_unsure_years(review_results) -> list:
                                                "from_title": str(found[3] or "").startswith("the title"),
                                                "from_youtube": "youtu" in str(found[3] or "").lower(),
                                                "project": found[2][0].project_id is not None})
+    def later(found):
+        label, year, songs, source, _ = found
+        return _year_question(f"{label} (found {year}{f', {source}' if source else ''})", songs,
+                              "An unsure year - is it right?", year)
+
     if selected is None:
         print("Aborted, none of these years saved.")
+        leave_for_later(map(later, review_results))
         return []
 
     touched = []
     for found in review_results:
         label, year, songs, _, _ = found
-        # Unattended, nothing is typed: an untaken year leaves the song without one
+        # Unattended, nothing is typed: an untaken year leaves the song
+        # without one, the question for the owner's pending ones
         if not any(found is s for s in selected):
             year = _ask_year(label, "Right year (put nothing to leave it empty): ", f"{label} (found {year})")
             if year is None:
+                leave_for_later([later(found)])
                 continue
         for song in songs:
             edit_db_entry(song, "year", str(year))
@@ -429,8 +447,6 @@ def _check_stored_years(room: int, skip: set) -> list:
         return []
     session, _ = require_global_database_sessions()
     checked = done_ids(_STORED_YEARS) | skip
-    if skips_recent_misses():  # the automation: not the changes no rule took lately
-        checked |= recent_misses(_STORED_YEARS)
     groups = defaultdict(list)
     for song in (session.query(Song).join(Song.artist).filter(Song.year.isnot(None))
                  .order_by(Artist.name, Song.album, Song.title)):
@@ -477,9 +493,12 @@ def _check_stored_years(room: int, skip: set) -> list:
                       "MusicBrainz knows these songs from an earlier release: the stored year is most likely "
                       "a reissue's or a compilation's. An album's songs sharing one year are changed together.",
                       "None ticked: MusicBrainz is often wrong too - tick the ones to change; songs left "
-                      "unticked aren't offered again.")
+                      "unticked wait in Manage database -> \"Pending questions\".")
         picked = tick_items("Tick the years to change (space toggles, enter confirms):", proposals, _stored_label,
-                            checked=False, rule=_STORED_YEARS, facts=_stored_facts)
+                            checked=False, rule=_STORED_YEARS, facts=_stored_facts,
+                            later=lambda proposal: _year_question(
+                                _stored_label(proposal), proposal[0], "Change the stored year to MusicBrainz's "
+                                "first release?", proposal[1], _STORED_YEARS, "year_change"))
         if picked is None:
             print("Aborted, no stored year changed; the songs without a question are marked as checked.")
             picked, proposals = [], []
@@ -489,8 +508,6 @@ def _check_stored_years(room: int, skip: set) -> list:
             edit_db_entry(song, "year", str(first))
             changed.append(song)
     answered = decided(proposals, picked)
-    if unattended_now():
-        remember_misses(_STORED_YEARS, asked - {song.id for group, _ in answered for song in group})
     mark_done(_STORED_YEARS, [song.id for song in looked_at if song.id not in asked]
               + [song.id for group, _ in answered for song in group])
     print(f"Checked {len(looked_at)} stored year(s), changed {len(changed)}.")

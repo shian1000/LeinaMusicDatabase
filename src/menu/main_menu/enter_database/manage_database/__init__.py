@@ -29,6 +29,7 @@ from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_miss
 from utils.ui.genre_review import fill_missing_genres
 from utils.ui.album_tracks_review import fetch_albums, fill_incomplete_albums
 from utils.ui.lyrics_review import fill_missing_lyrics
+from utils.ui.pending_review import count_pending, review_pending_questions
 from utils.ui.project_review import review_project_proposals
 from utils.ui.latin_forms_review import fill_latin_forms
 from utils.ui.synonym_duplicate_review import review_duplicate_synonyms
@@ -46,7 +47,7 @@ from utils.ui.artist_change import has_artist_twin, rename_artist
 from utils.database.database_sessions import (
     DatabaseCommitError, get_global_database_sessions, submit_global_database_session)
 from utils.common.normalizer import rule_apostrophe_and_common_word_diff, rule_all_caps_correction, normalize
-from utils.database.done_checks import done_ids, forget_step, mark_done
+from utils.database.done_checks import Question, done_ids, forget_step, mark_done
 from config.constants import DONE_CHECK_LABELS, RUN_ALL_STEP_LABELS, SPELLING_CHECK_THRESHOLD
 from utils.common.run_all_settings import steps_turned_off
 
@@ -106,6 +107,14 @@ def _find_local_spellcheck_match(song):
 def _spelling_facts(old: str, new: str) -> dict:
     """What the owner's rules for a spell check correction compare (constants.AUTOMATION_QUESTIONS)."""
     return {"similarity": round(similarity(old, new), 3), "same_when_normalized": normalize(old) == normalize(new)}
+
+
+def _spelling_question(song, saves: str, old: str, new: str) -> Question:
+    """A spell check correction not taken, left for the owner's pending questions."""
+    what = "artist name" if saves == "artist_name" else "title"
+    return Question("spell_check", [song.id], f"{song.artist.name} - {song.title}",
+                    f"Correct the {what} '{old}' to MusicBrainz's spelling?", saves=saves,
+                    proposals=[(new, new)], typed=True, facts=_spelling_facts(old, new))
 
 
 def check_spelling_menu():
@@ -211,7 +220,9 @@ def check_spelling_menu():
             print(f"{RED}{correction['old_name']}{RESET} -> {GREEN}{correction['new_name']}{RESET}")
             if ask_yes_no("Do you wish to correct this artist name?", rule="spell_check_artist",
                           about=f"{correction['old_name']} -> {correction['new_name']}",
-                          facts=_spelling_facts(correction["old_name"], correction["new_name"])):
+                          facts=_spelling_facts(correction["old_name"], correction["new_name"]),
+                          later=[_spelling_question(correction["song"], "artist_name", correction["old_name"],
+                                                    correction["new_name"])]):
                 # An artist with that name already: merge into it instead
                 if not rename_artist(correction["artist"], correction["new_name"]):
                     print("Confirmed")
@@ -227,7 +238,9 @@ def check_spelling_menu():
             print(f"{RED}{correction['old_title']}{RESET} -> {GREEN}{correction['new_title']}{RESET}")
             if ask_yes_no("Do you wish to correct this song title?", rule="spell_check_title",
                           about=f"{song.artist.name} - {correction['old_title']} -> {correction['new_title']}",
-                          facts=_spelling_facts(correction["old_title"], correction["new_title"])):
+                          facts=_spelling_facts(correction["old_title"], correction["new_title"]),
+                          later=[_spelling_question(song, "set_title", correction["old_title"],
+                                                    correction["new_title"])]):
                 print("Confirmed")
                 song.title = correction["new_title"]
                 answered.append(correction)
@@ -341,6 +354,8 @@ def run_all_steps():
             if position < len(picked) and not ask_yes_no("Go on with the next step?"):
                 return
     say("All picked steps done.")
+    if pending := count_pending():
+        say(f'{pending} question(s) wait for you in Manage database -> "Pending questions".')
 
 
 # The steps the automation timer runs with nobody to ask (prompts.unattended()),
@@ -397,7 +412,7 @@ def run_unattended_steps(keys) -> list[tuple[str, str]]:
 def forget_done_steps():
     """Every step keeps which songs, artists and albums it is done with
     (checks.db) and never looks at them again; the ticked steps here forget
-    all of theirs - after a new lookup module, say."""
+    all of theirs, and their pending questions - after a new lookup module, say."""
     picked = tick_items("Which steps should look at everything again? (space toggles, enter confirms)",
                         list(DONE_CHECK_LABELS), DONE_CHECK_LABELS.get)
     if not picked:
@@ -410,11 +425,15 @@ def forget_done_steps():
 
 def _manage_database_actions() -> dict:
     waiting = count_new_requests()
+    pending = count_pending()
     return {
         "Run all clean-ups and lookups in order": run_all_steps,
         # Songs added from the requests: offered their missing data right after
         f"Resolve new requests{f' ({waiting})' if waiting else ''}":
             lambda: resolve_new_requests(after_import=fill_missing_for_import),
+        # What the steps asked and nobody answered (checks.db)
+        f"Pending questions{f' ({pending})' if pending else ''}":
+            lambda: review_pending_questions(run_step=lambda key: RUN_ALL_STEPS[key]()),
         "Import a request package": lambda: import_request_package(after_import=fill_missing_for_import),
         "Fetch database data": fetch_database_data,
         "Fetch albums": fetch_albums,
@@ -445,5 +464,5 @@ def _manage_database_actions() -> dict:
 
 
 def manage_database():
-    # Built again each time: the count of new requests changes under it
+    # Built again each time: the counts of new requests and pending questions change under it
     execute_menu_item("Manage database", _manage_database_actions(), refresh=_manage_database_actions)

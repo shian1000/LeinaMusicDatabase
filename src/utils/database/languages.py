@@ -15,7 +15,8 @@ from collections import Counter
 
 from sqlalchemy import func, or_
 
-from config.constants import LANGUAGE_INSTRUMENTAL, LANGUAGE_SEPARATOR, LANGUAGE_UNKNOWN
+from config.constants import (LANGUAGE_ARTIST_MIN_SHARE, LANGUAGE_ARTIST_MIN_SONGS, LANGUAGE_INSTRUMENTAL,
+                              LANGUAGE_SEPARATOR, LANGUAGE_UNKNOWN)
 from utils.common.language_names import clean_language, may_be_translation
 from utils.common.text_utils import title_resembles
 from utils.common.origin_names import clean_origin
@@ -129,3 +130,18 @@ def artist_share(counts: Counter | None, language: str) -> tuple[float, int]:
     if not songs:
         return 0.0, 0
     return min(counts[part] for part in language.split(LANGUAGE_SEPARATOR)) / songs, songs
+
+
+def artist_main_language(counts: Counter | None) -> tuple[str, float, int] | None:
+    """The language nearly all the artist's songs with one have - at least
+    LANGUAGE_ARTIST_MIN_SONGS of them, LANGUAGE_ARTIST_MIN_SHARE in it - as
+    (language, share, songs with a language); else None. `counts`: one
+    artist's artist_languages() Counter. Languages' proposal for a song no
+    module found, and the Latin forms' basis for a song with no language."""
+    languages = [(name, count) for name, count in (counts or {}).items() if name != "songs"]
+    if not languages:
+        return None
+    language = max(languages, key=lambda pair: pair[1])[0]
+    share, known = artist_share(counts, language)
+    return (language, share, known) if known >= LANGUAGE_ARTIST_MIN_SONGS and share >= LANGUAGE_ARTIST_MIN_SHARE \
+        else None

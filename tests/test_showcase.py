@@ -120,16 +120,18 @@ def test_ticked_artists_are_marked_unticked_remembered(session, monkeypatch):
     assert brooks_song.id in done_checks.done_ids("showcase_artists")
 
 
-def test_nobody_answering_marks_nothing_and_remembers_no_no(session, monkeypatch):
+def test_nobody_answering_marks_nothing_and_leaves_the_question_for_the_owner(session, monkeypatch):
     artist = _artist(session, "The Prodigy")
-    _song(session, "Smack My Bitch Up", artist)
+    song = _song(session, "Smack My Bitch Up", artist)
     _patch_sessions(monkeypatch, session)
 
     with prompts.unattended() as taken:
         assert review.review_showcase_artists() == 0
 
     assert artist.showcase_hidden == 0 and taken == []
-    assert done_checks.done_ids("showcase_artists") == set()
+    # Not done: it waits for the owner in the pending questions
+    session.commit()
+    assert [q.ids for q in done_checks.pending_questions("showcase_artists")] == [[song.id]]
 
 
 def test_the_step_runs_in_run_all_and_with_the_clean_ups():
@@ -163,7 +165,7 @@ def test_a_split_hands_the_flag_to_its_parts(session):
 
 def test_the_owner_is_asked_about_each_inherited_artist(session, monkeypatch):
     first, second = _artist(session, "A", 1), _artist(session, "B", 1)
-    monkeypatch.setattr(review, "ask_yes_no", lambda question: question.endswith("Keep A off too?"))
+    monkeypatch.setattr(review, "ask_yes_no", lambda question, **k: question.endswith("Keep A off too?"))
 
     review.confirm_inherited_flags([first, second], "A x B")
 

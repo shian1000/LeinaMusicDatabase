@@ -141,8 +141,8 @@ musicdatabase-inbox.service + musicdatabase-inbox.timer - the automation
   languages can be added there, off at first): with nobody
   to ask, each list takes only what it ticks at first, and only when you turned its rule on there
   (all off at first) or one of your own rules there holds for it (if similarity >= 0.9 and ...);
-  the rest waits for your next Run all. A song the timer's lookups found
-  nothing for is left out of them for two weeks (your own runs still try it). It looks at new
+  the rest waits for you in Manage database -> "Pending questions" and isn't asked or looked up
+  again until you answer it there. It looks at new
   requests from Leina Radio and settles only what its rules allow (each one can be turned off
   there): a dead YouTube link is replaced when Leina Radio's suggestion and its own search found
   the same video and it plays here, a found link is saved by the same rule, and a correction is
@@ -276,6 +276,11 @@ All in Enter database -> Manage database:
     languages, Latin forms. A list first lets
     you leave some out this time; which ones are ticked there is set in Settings -> "Run all:
     steps". Ctrl+C stops the step running and asks whether to go on.
+  - Pending questions: what a step asked about a song, artist or album that you left unanswered -
+    a "no", an empty answer, an item left unticked, a list cancelled, or the automation with no
+    rule taking it. The step doesn't ask about it nor look it up again; here, grouped by step, you
+    save what it proposed or type a value, dismiss it (nothing saved, never asked again), have the
+    step ask again at its next run, or leave it for later. The number in brackets is how many wait.
   - Resolve duplicates -> "Resolve duplicated artists": merges artists (and their songs) whose names
     differ only in case, apostrophes or look-alike letters, without asking. "Resolve duplicated
     songs": near duplicates ('feat.', '(Visualiser)') in one list to tick, and - unticked - one
@@ -297,7 +302,7 @@ All in Enter database -> Manage database:
   - Find artists to keep off Leina Radio's showcase: artists of songs with a swear word in the
     title (the list is src/config/showcase_words.txt, yours to edit), none ticked. A ticked artist's
     songs stay out of Home's 'Nowe w bazie' and Odkrywaj - search, playlists and moods keep
-    them. An unticked one is asked again only for a new such song. The automation never answers
+    them. An unticked one waits in "Pending questions". The automation never answers
     it. "Artists kept off Leina Radio's showcase" lists them to show again, or marks one by hand.
   - Projects: the series recordings were made for (Tiny Desk, Like a Version): a song keeps its
     real artist and is shown "Project: Artist - Title". The dictionary, and stored songs to mark.

@@ -8,7 +8,7 @@ such a case (run_import_batch())."""
 from collections import defaultdict
 
 import questionary
-from utils.ui.prompts import ask_yes_no, choose, unattended_now
+from utils.ui.prompts import ask_yes_no, choose, leave_for_later, unattended_now
 
 from config.constants import ALBUM_TYPE_COMPILATION, ALBUM_TYPE_SOUNDTRACK
 from utils.database.albums import (
@@ -20,7 +20,7 @@ from utils.database.albums import (
 )
 from utils.database.artist_identity import find_same_artist_pairs, find_swapped_songs, fix_swapped_song
 from utils.database.database_management import merge_artists_in_db
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.common.output import escape, review_header, show
 
@@ -210,6 +210,9 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
             default=_MERGE if pairs else _SWAP if swaps else _SKIP,
         )
         answered = choice is not None
+        if choice is None:  # left for the owner's pending questions, asked again by this step from there
+            leave_for_later([Question("shared_albums", [song.id for song in group.songs], f'album "{group.title}": '
+                                      + "; ".join(_song_label(s) for s in group.songs), "What is this album?")])
         if choice is None and unattended_now():
             # Nobody answered this one: skip it and ask the next (the first
             # unanswered album stopped the whole list, 2026-12-02)
@@ -239,6 +242,7 @@ def review_multi_artist_albums(songs: list | None = None) -> int:
         submit_global_database_session()
         resolved += 1
 
+    submit_global_database_session()  # the questions left for later
     left = len(unresolved())
     show(f"\nSettled {resolved} album title(s); {left} left for later.")
     return resolved

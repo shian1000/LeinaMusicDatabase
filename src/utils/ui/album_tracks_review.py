@@ -10,7 +10,6 @@ The plan itself: utils/database/album_tracks.py."""
 import questionary
 
 from config.constants import DONE_CHECK_ALBUM
-from utils.common.automation_settings import recent_misses, remember_misses
 from utils.common.output import ok, review_header, say, warn
 from utils.database.album_tracks import (
     ON_ALBUM,
@@ -31,8 +30,8 @@ from utils.database.database_sessions import require_global_database_sessions, s
 from utils.database.datatables import Song
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.discoveries.discovery_settings import TRACKLISTS
-from utils.database.done_checks import done_ids, mark_done
-from utils.ui.prompts import skips_recent_misses, stop_requested, tick_items, unattended_now
+from utils.database.done_checks import Question, done_ids, mark_done
+from utils.ui.prompts import stop_requested, tick_items, unattended_now
 
 
 def _modules():
@@ -82,17 +81,29 @@ def _save_album_genres(session, plan) -> None:
         say(f"    genre saved for {saved} song(s) from the tracklist ({plan.match.source})")
 
 
-def review_and_apply(plans: list) -> list:
+def _later(change):
+    """An album whose change was left unticked: its question waits in the
+    owner's pending questions, asked again by Fill incomplete albums once
+    "asked again" there."""
+    plan, _ = change
+    if plan.album is None:
+        return None
+    return Question("incomplete_albums", [plan.album.id], f"{plan.artist_name} - {plan.album_title}",
+                    "Fill in this album from its tracklist?", DONE_CHECK_ALBUM)
+
+
+def review_and_apply(plans: list, later=None) -> list:
     """One checkbox list of every plan's changes (all ticked), then the ticked
     ones: songs put on their albums, tracks added through one import. Commits.
-    Returns the plans something was ticked for."""
+    Returns the plans something was ticked for. `later`: tick_items()' (the
+    albums of changes left unticked)."""
     changes = [(plan, item) for plan in plans for item in plan.changes]
     if not changes:
         return []
     review_header("ALBUM TRACKS", "Songs of the database put on the album at the tracklist's place, the tracks "
                                   "it lacks added as new songs.")
     picked = tick_items("Which should be done? (space toggles, enter confirms)", changes, _change_label,
-                        checked=True, rule="album_tracks", facts=_facts)
+                        checked=True, rule="album_tracks", facts=_facts, later=later)
     if not picked:
         say("Nothing done.")
         return []
@@ -192,8 +203,6 @@ def fill_incomplete_albums() -> None:
         return
     session, _ = require_global_database_sessions()
     skip = done_ids("incomplete_albums", DONE_CHECK_ALBUM)
-    if skips_recent_misses():  # the automation: not the changes nobody answered lately
-        skip |= recent_misses("incomplete_albums")
     albums = incomplete_albums(session, skip)[:load_max_songs_per_fetch()]
     if not albums:
         say("No album to fill in.")
@@ -214,13 +223,13 @@ def fill_incomplete_albums() -> None:
         _save_album_genres(session, plan)
         if plan.changes:
             plans.append(plan)
-    # Unattended, nothing is added (the rule is off by default): those albums wait
+    # Unattended, nothing is added (the rule is off by default): those albums
+    # wait in the pending questions (review_and_apply())
     waiting = {plan.album.id for plan in plans if plan.album is not None} if unattended_now() else set()
-    if waiting:
-        remember_misses("incomplete_albums", waiting)
     mark_done("incomplete_albums", [album_id for album_id in looked if album_id not in waiting], DONE_CHECK_ALBUM)
     submit_global_database_session()  # the totals
     if not plans:
         say("Nothing to add.")
         return
-    review_and_apply(plans)
+    review_and_apply(plans, later=_later)
+    submit_global_database_session()  # the questions left for later

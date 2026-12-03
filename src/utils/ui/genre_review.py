@@ -13,10 +13,9 @@ isn't asked about it again (GENRE_LOOKUP_MISSES_FILE, per module), so a new
 module still asks every song once."""
 
 import questionary
-from utils.common.automation_settings import recent_misses, remember_misses
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.json_file import read_json, write_json
-from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now, skips_recent_misses
+from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now
 
 from config.constants import (GENRE_ARTIST_MIN_SONGS, GENRE_ARTIST_SONGS_MISSES, GENRE_ARTIST_TICK_SHARE,
                               GENRE_LEVEL_ARTIST, GENRE_LOOKUP_MISSES_FILE, GENRE_MODULE_MAX_FAILURES)
@@ -79,11 +78,9 @@ def fill_missing_genres() -> None:
         return [module for module in modules if song.id not in misses.get(module[0], ())
                 and failures.get(module[0], 0) < GENRE_MODULE_MAX_FAILURES]
 
-    # Not the songs looked up already, whatever was found (checks.db); the
-    # automation also leaves out the unsure genres nobody answered lately
+    # Not the songs looked up already, whatever was found, nor those with a
+    # question waiting for the owner (checks.db)
     left_lately = done_ids("genres", session=session)
-    if skips_recent_misses():
-        left_lately |= recent_misses("genres")
     skipped = [s for s in songs if not modules_for(s)]
     songs = [s for s in songs if modules_for(s) and s.id not in left_lately]
     show(f"{len(songs) + len(skipped)} song(s) without a genre.")
@@ -140,10 +137,9 @@ def fill_missing_genres() -> None:
     show(MBStats.format_summary())
 
     saved_unsure = _review_unsure_genres(session, unsure, known, names, misses)
-    # Done, found or not - but an unsure genre nobody answered waits for the owner
+    # Done, found or not - but an unsure genre nobody answered waits for the
+    # owner (in the pending questions)
     waiting = {song.id for song, _ in unsure if not song.genre} if unattended_now() else set()
-    if waiting:
-        remember_misses("genres", waiting)
     mark_done("genres", [song.id for song in looked_at if song.id not in waiting], session=session)
     # Every enabled module has had nothing for these
     known_to_none = [song for song in missing if not song.genre
@@ -159,6 +155,12 @@ def fill_missing_genres() -> None:
 def _source(match, names: dict) -> str:
     """"MusicBrainz fetcher (Curl), the artist's" - which module, and whose genres."""
     return f"{names.get(match.module_id, match.module_id)}, the {match.result.level}'s"
+
+
+def _genre_question(song, question: str, genres: str | None = None, source: str = "") -> Question:
+    """The question about the song's genre left for the owner (done_checks.ask_later())."""
+    return Question("genres", [song.id], _label(song), question, saves="genre",
+                    proposals=[(f"{genres}{f'  ({source})' if source else ''}", genres)] if genres else [], typed=True)
 
 
 def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misses: dict) -> int:
@@ -178,7 +180,9 @@ def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misse
                           facts=lambda pair: {"genres": pair[1].genres,
                                               "genre_count": len(split_genres(pair[1].genres)),
                                               "module": pair[1].module_id, "level": pair[1].result.level,
-                                              "artist_level": pair[1].result.level == GENRE_LEVEL_ARTIST})
+                                              "artist_level": pair[1].result.level == GENRE_LEVEL_ARTIST},
+                          later=lambda pair: _genre_question(pair[0], "Genres no sure source gave - save them?",
+                                                             pair[1].genres, _source(pair[1], names)))
     if selected is None:
         return 0
     if not unattended_now():
@@ -219,7 +223,9 @@ def _review_artist_song_genres(session, songs: list, known: dict, misses: dict) 
                                        f"{round(pair[1][1] * pair[1][2])}/{pair[1][2]} songs)",
                           checked=ticked, rule="genres_artist_songs",
                           facts=lambda pair: {"genres": pair[1][0], "artist_songs": pair[1][2],
-                                              "share": round(pair[1][1], 3)})
+                                              "share": round(pair[1][1], 3)},
+                          later=lambda pair: _genre_question(pair[0], "No module knows it - its artist's genres?",
+                                                             pair[1][0], "the artist's songs"))
     if selected is None:
         return 0
     if not unattended_now():
@@ -235,7 +241,13 @@ def _review_artist_song_genres(session, songs: list, known: dict, misses: dict) 
 
 
 def _type_missing(session, songs: list, known: dict) -> int:
-    if not ask_yes_no(f"No source found a genre for {len(songs)} song(s). Type them in by hand, one by one?"):
+    """The songs nothing was found for, typed by hand; those left without
+    one wait in the owner's pending questions."""
+    def later(song):
+        return _genre_question(song, "No source found its genre - what is it?")
+
+    if not ask_yes_no(f"No source found a genre for {len(songs)} song(s). Type them in by hand, one by one?",
+                      later=[later(song) for song in songs]):
         return 0
     show("Comma-separated, the main one first. Leave it empty to skip that song, Ctrl+C to stop.")
 
@@ -246,7 +258,8 @@ def _type_missing(session, songs: list, known: dict) -> int:
         show(f"    saved as {escape(song.genre or '—')}")
 
     return type_each(songs, lambda song: f"[yellow]{escape(_label(song))}[/yellow]  "
-                                         f"[dim]({escape(song.album or '—')})[/dim]", "Genre:", save)
+                                         f"[dim]({escape(song.album or '—')})[/dim]", "Genre:", save,
+                     later=later)
 
 
 def set_genre_of_songs(songs: list) -> None:

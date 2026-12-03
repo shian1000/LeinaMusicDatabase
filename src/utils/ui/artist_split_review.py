@@ -2,7 +2,7 @@
 utils/database/artist_splitting.py): list every proposal, let the user tick
 which ones to apply, then optionally remember the rest as single artists."""
 
-from utils.ui.prompts import ask_yes_no, tick_items
+from utils.ui.prompts import ask_yes_no, leave_for_later, tick_items
 
 from utils.database.artist_splitting import (
     SplitCandidate,
@@ -11,7 +11,7 @@ from utils.database.artist_splitting import (
 )
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Artist
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from config.constants import DONE_CHECK_ARTIST
 from utils.common.normalizer import normalize
 from utils.common.output import escape, review_header, show
@@ -55,7 +55,12 @@ def review_artist_splits(artists: list[Artist] | None = None) -> int:
                           facts=lambda c: {"confident": c.proposal.confident, "parts": len(c.proposal.names),
                                            "all_parts_exist": len(c.existing) == len(c.proposal.names),
                                            "songs": c.song_count})
+    def later(c):  # left for the owner's pending questions, asked again by this step from there
+        return Question("split_artists", [c.artist.id], _describe(c), "Split this name into several artists?",
+                        DONE_CHECK_ARTIST)
+
     if selected is None:
+        leave_for_later(map(later, candidates))
         submit_global_database_session()
         show("Aborted, nothing split.")
         return 0
@@ -68,10 +73,11 @@ def review_artist_splits(artists: list[Artist] | None = None) -> int:
     submit_global_database_session()
 
     skipped = [c.proposal.original for c in candidates if c not in selected]
-    if skipped and ask_yes_no(f"Remember the {len(skipped)} unselected name(s) as single artists, so they aren't proposed again?"):
+    if skipped and ask_yes_no(f"Remember the {len(skipped)} unselected name(s) as single artists, so they aren't proposed again?",
+                              later=[later(c) for c in candidates if c not in selected]):
         mark_done("split_artists", [c.artist.id for c in candidates if c not in selected], DONE_CHECK_ARTIST)
-        submit_global_database_session()
         show(f"Remembered {len(skipped)} name(s).")
+    submit_global_database_session()
 
     show(f"Split {len(selected)} artist name(s).")
     return len(selected)

@@ -188,7 +188,7 @@ def test_review_remembers_the_unticked_groups_until_a_new_song_joins(session, mo
 
     monkeypatch.setattr(questionary, "checkbox", checkbox)
     asked = []
-    monkeypatch.setattr(review, "ask_yes_no", lambda question: asked.append(question) or True)
+    monkeypatch.setattr(review, "ask_yes_no", lambda question, **k: asked.append(question) or True)
     review.resolve_duplicated_songs()
     assert offered == [1] and len(asked) == 1 and "Remember the 1 unselected group(s)" in asked[0]
 

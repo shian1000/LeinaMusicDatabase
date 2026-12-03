@@ -9,7 +9,8 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 from utils.database.showcase import (
     ShowcaseCandidate, find_showcase_candidates, hidden_artists, load_words, set_showcase_hidden)
 from utils.database.datatables import Song
-from utils.database.done_checks import done_ids, fingerprint, forget_when_changed, mark_done
+from utils.common.decision_log import plain
+from utils.database.done_checks import Question, done_ids, fingerprint, forget_when_changed, mark_done
 from utils.database.song_artists import song_artist_label
 from utils.ui.menu_utils import search_and_pick_db_object
 from utils.ui.prompts import ask_yes_no, choose, decided, tick_items, unattended_now
@@ -42,9 +43,11 @@ def review_showcase_artists() -> int:
         return 0
     review_header(f"REVIEW: {len(candidates)} artist(s) with a swear word in a song title",
                   f"Ticked: Leina Radio keeps the artist's songs off {_SHOWCASE}; everything else keeps them.",
-                  "Unticked: not asked again for these songs, only for a new one.")
+                  "Unticked: they wait in Manage database -> \"Pending questions\".")
     picked = tick_items("Which artists should Leina Radio keep off its showcase? (space toggles, enter confirms)",
-                        candidates, _describe)
+                        candidates, _describe,
+                        later=lambda c: Question("showcase_artists", [song.id for song in c.songs], plain(_describe(c)),
+                                                 "Keep the artist's songs off Leina Radio's showcase?"))
     if picked is None:
         submit_global_database_session()
         say("Aborted, nothing marked or remembered.")

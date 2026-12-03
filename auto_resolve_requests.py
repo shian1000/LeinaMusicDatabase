@@ -69,7 +69,7 @@ def _resolve_requests() -> None:
 
 def _online() -> bool:
     """Whether the lookups can reach the internet: offline, each would end as
-    "nothing found" and be left out for days (automation_settings.remember_misses())."""
+    "nothing found" and marked done, or wait in the pending questions (done_checks)."""
     try:
         socket.create_connection(("musicbrainz.org", 443), timeout=10).close()
         return True

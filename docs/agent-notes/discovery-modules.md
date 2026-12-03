@@ -868,8 +868,8 @@ Kasabian's "Club Foot" 2004 under "West Ryder Pauper Lunatic Asylum" with "Fire"
 2009, Walk off the Earth's "Vol. 4", Calvin Harris' "96 Months" - asked by one song, the whole
 group got its year). Only a stored year later than MusicBrainz's first
 release by more than the margin is offered, unticked (unattended only an owner's rule on the
-`stored_years` facts takes one; no built-in rule, a proposal left is not asked again for
-`AUTOMATION_LOOKUP_RETRY_DAYS`): a trial on 200 songs gave 6, about half
+`stored_years` facts takes one; no built-in rule, a proposal left unticked waits in the owner's
+pending questions, `done_checks.ask_later()`): a trial on 200 songs gave 6, about half
 right (Aerosmith 2001 -> 1998, Agnes Obel 2021 -> 2016, Akira Yamaoka 2016 -> 2003); MusicBrainz's
 first year was also a live take's on an edition dated as the original album (3 Doors Down, now
 left out by the recording's disambiguation), a re-recording's original (ASIAN KUNG-FU

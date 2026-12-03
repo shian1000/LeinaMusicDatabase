@@ -425,45 +425,33 @@ def _genre_step(monkeypatch, song):
     return gr, looked_up
 
 
-def test_an_unanswered_proposal_is_offered_again_to_the_next_scripted_pass(monkeypatch):
-    # "Ewa Farna - Ticho: pop rock" offered in pass 1, nobody answering; pass
-    # 2's answers found no list - the song was remembered as looked up
+def test_an_unanswered_proposal_waits_in_the_pending_questions(monkeypatch):
+    # "Ewa Farna - Ticho: pop rock" offered in pass 1, nobody answering: kept
+    # for the owner (2026-12-03) - neither the next pass nor the timer looks
+    # the song up again, the owner answers it in "Pending questions"
+    from utils.database.done_checks import pending_questions
     from utils.ui import prompts
     song = SimpleNamespace(id=7001, genre=None, title="Ticho", artist_id=1, artist=SimpleNamespace(name="Ewa Farna"))
     gr, looked_up = _genre_step(monkeypatch, song)
 
-    with prompts.scripted() as first:
+    with prompts.scripted():
         gr.fill_missing_genres()
+    with prompts.unattended():
+        gr.fill_missing_genres()
+
     assert song.genre is None and looked_up == [7001]
-    with prompts.scripted([{"question": "Save these genres", "answer": "all"}]) as second:
-        gr.fill_missing_genres()
-
-    assert looked_up == [7001, 7001] and song.genre == "pop rock"
-    assert [e["source"] for e in second.log if e["prompt"] == "tick"] == ["answers"]
+    question, = pending_questions("genres")
+    assert (question.ids, question.saves, question.proposals[0][1]) == ([7001], "genre", "pop rock")
 
 
-def test_the_timer_still_leaves_a_song_it_had_nothing_taken_for_alone(monkeypatch):
-    from utils.common import automation_settings
-    from utils.ui import prompts
+def test_an_unticked_proposal_waits_in_the_pending_questions_too(monkeypatch):
+    import questionary
+    from utils.database.done_checks import pending_questions
     song = SimpleNamespace(id=7002, genre=None, title="Ticho", artist_id=1, artist=SimpleNamespace(name="Ewa Farna"))
     gr, looked_up = _genre_step(monkeypatch, song)
-    try:
-        with prompts.unattended():
-            gr.fill_missing_genres()
-            gr.fill_missing_genres()
-        assert looked_up == [7002]  # not every 15 minutes
-        import questionary
-        monkeypatch.setattr(questionary, "checkbox", lambda *a, **k: SimpleNamespace(ask=lambda: []))
-        gr.fill_missing_genres()    # the owner's own run asks again
-        assert looked_up == [7002, 7002]
-    finally:
-        automation_settings.MISSES_PATH.unlink(missing_ok=True)
+    monkeypatch.setattr(questionary, "checkbox", lambda *a, **k: SimpleNamespace(ask=lambda: []))
 
+    gr.fill_missing_genres()
+    gr.fill_missing_genres()
 
-def test_skips_recent_misses_only_for_the_timer():
-    from utils.ui import prompts
-    assert not prompts.skips_recent_misses()
-    with prompts.unattended():
-        assert prompts.skips_recent_misses()
-    with prompts.scripted():
-        assert not prompts.skips_recent_misses()
+    assert looked_up == [7002] and [q.ids for q in pending_questions("genres")] == [[7002]]

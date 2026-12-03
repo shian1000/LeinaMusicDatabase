@@ -1,12 +1,12 @@
 from utils.common.output import RESET, YELLOW, review_header
 from utils.database.database_getter import get_songs_from_db_session
 from utils.common.text_utils import is_blacklisted_album, similarity
-from utils.ui.prompts import ask_yes_no, decided, tick_items, unattended_now
+from utils.ui.prompts import ask_yes_no, decided, leave_for_later, tick_items, unattended_now
 from utils.database.song_artists import song_artist_label
 from utils.database.artist_reassignment import credit_unknown_artist_song, split_title_artists
 from utils.database.database_management import edit_db_entry
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
-from utils.database.done_checks import done_ids, fingerprint, forget_when_changed, mark_done
+from utils.database.done_checks import Question, done_ids, fingerprint, forget_when_changed, mark_done
 from utils.common.text_utils import copy_to_clipboard
 from utils.common.sanitize import FEAT_TO_CREDITS, SOURCE_STORED, STEPS, is_enabled
 from config.constants import SANITIZE_SWITCH_LABELS
@@ -83,7 +83,9 @@ def review_step(songs, step_name: str, held=None) -> set[int]:
     selected = tick_items("Select the names to fix (space toggles, enter confirms):", proposals, label, checked=True,
                           rule=f"clean_names_{step_name}",
                           facts=lambda p: {"field": p.field, "songs": len(p.songs),
-                                           "similarity": round(similarity(p.old, p.new), 3)})
+                                           "similarity": round(similarity(p.old, p.new), 3)},
+                          later=lambda p: Question("clean_names", [song.id for song in p.songs], label(p),
+                                                   f"Fix this name ({REVIEW_STEPS[step_name]})?"))
     if selected is None:
         print("Aborted, nothing fixed.")
         return {song.id for proposal in proposals for song in proposal.songs}
@@ -117,7 +119,9 @@ def move_feat_credits(songs) -> set[int]:
     selected = tick_items("Select the titles to change (space toggles, enter confirms):", moves, label,
                           checked=lambda move: not move.suspicious, rule="clean_names_feat",
                           facts=lambda move: {"names": len(move.names), "all_known": all(move.known.values()),
-                                              "suspicious": move.suspicious})
+                                              "suspicious": move.suspicious},
+                          later=lambda move: Question("clean_names", [move.song.id], label(move),
+                                                     "Move the featured artists out of the title?"))
     if selected is None:
         print("Aborted, nothing changed.")
         return {move.song.id for move in moves}
@@ -169,6 +173,15 @@ def seek_nonsense_names(songs) -> set[int]:
         review_header(f"Auto-stripped junk suffixes from {len(auto_fixed_titles)} title(s):",
                       *(f"  {change}" for change in auto_fixed_titles))
 
+    def later(correction):  # left for the owner's pending questions
+        song, field = correction["song"], correction["field"]
+        return Question("clean_names", [song.id], f"{song.artist.name} - {song.title}"
+                        + (f" (album: {song.album})" if field == "album" else ""),
+                        f"Its {field} '{correction['old_value']}' looks like junk - what should it be?",
+                        saves=f"set_{field}", typed=True)
+
+    if unattended_now():
+        leave_for_later(map(later, pending_corrections))
     if not pending_corrections or unattended_now():
         return waiting
 
@@ -192,7 +205,8 @@ def seek_nonsense_names(songs) -> set[int]:
             context = f"{song.artist.name} - {YELLOW}{song.title}{RESET}"
         print(f"\n[{field.upper()}] {context}")
 
-        confirmation = ask_yes_no(f"'{old_value}' looks like junk. Do you wish to edit it?")
+        confirmation = ask_yes_no(f"'{old_value}' looks like junk. Do you wish to edit it?",
+                                  later=[later(correction)])
         if not confirmation:
             continue
 

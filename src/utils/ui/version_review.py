@@ -9,7 +9,8 @@ from utils.common.output import error, review_header, say
 from utils.common.version_names import read_version, title_with_version
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
-from utils.database.done_checks import done_ids, mark_done
+from utils.common.decision_log import plain
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.database.versions import apply_version_proposal, find_versions, original_of, set_version
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, decided, tick_items
@@ -47,10 +48,13 @@ def review_versions() -> None:
     review_header(f"{len(proposals)} song(s) are versions of a song (live, remix, acoustic...)",
                   "Ticked ones are marked, and renamed as shown after the arrow - shown with the marker.",
                   "Unticked: the title only says \"version\" - which one is a guess.",
-                  "Songs left unticked aren't offered again; Song actions -> \"Set version\" marks one by hand.")
+                  "Songs left unticked wait in Manage database -> \"Pending questions\"; Song actions -> "
+                  "\"Set version\" marks one by hand.")
     picked = tick_items("Which songs do you want to mark?", proposals, _proposal_title,
                         checked=lambda proposal: proposal.certain, rule="versions",
-                        facts=lambda p: {"certain": p.certain, "kind": p.kind, "has_original": p.original is not None})
+                        facts=lambda p: {"certain": p.certain, "kind": p.kind, "has_original": p.original is not None},
+                        later=lambda p: Question("versions", [p.song.id], plain(_proposal_title(p)),
+                                                 "Mark it as this version?"))
     if picked is None:
         submit_global_database_session()
         say("Cancelled, the songs listed aren't marked as checked.")

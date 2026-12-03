@@ -19,7 +19,7 @@ from utils.ui import prompts
 
 @pytest.fixture(autouse=True)
 def fresh_files():
-    paths = (automation.CONFIG_PATH, automation.STATE_PATH, automation.MISSES_PATH, decision_log.LOG_PATH)
+    paths = (automation.CONFIG_PATH, automation.STATE_PATH, decision_log.LOG_PATH)
     for path in paths:
         path.unlink(missing_ok=True)
     yield
@@ -131,12 +131,20 @@ def test_unattended_steps_skip_the_ones_turned_off_and_drop_a_failed_steps_items
     assert ran == ["covers", "versions"]
 
 
-def test_lookup_misses_are_left_out_only_for_a_while():
-    automation.remember_misses("albums", [1, 2])
-    assert automation.recent_misses("albums") == {1, 2} and automation.recent_misses("years") == set()
-    old = (datetime.now().astimezone() - timedelta(days=60)).isoformat()
-    automation.MISSES_PATH.write_text(json.dumps({"albums": {"1": old, "2": "garbage"}}))
-    assert automation.recent_misses("albums") == set()
+def test_what_no_rule_took_waits_in_the_pending_questions(monkeypatch):
+    # Unattended, a list's item no rule takes - and a yes/no question answered
+    # no - is kept for the owner instead of the 14-day automation_misses.json
+    from utils.database.done_checks import Question, done_ids, pending_questions
+    monkeypatch.setattr(automation, "_config", lambda: {"rules": {"covers": True}})
+    with prompts.unattended():
+        picked = prompts.tick_items("Mark?", [1, 2], str, checked=lambda i: i == 1, rule="covers",
+                                    later=lambda i: Question("covers", [i], f"song {i}", "Mark?"))
+        assert prompts.ask_yes_no("Fill in?", later=[Question("albums", [3], "song 3", "Album?", saves="album",
+                                                               typed=True)]) is False
+    assert picked == [1]
+    assert [(q.step, q.ids, q.label) for q in pending_questions()] == [("covers", [2], "song 2"),
+                                                                        ("albums", [3], "song 3")]
+    assert done_ids("covers") == {2} and done_ids("albums") == {3}  # their steps skip them
 
 
 # ==================== the owner's own rules ====================

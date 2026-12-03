@@ -138,7 +138,9 @@ class LatinCandidate:
     row: object
     context: str  # who it's by, for the list
     suggestion: str | None  # suggest_latin()'s offer; None = the owner types it
-    basis: tuple[str, str] | None = None  # romanize.latin_basis(): (system, what settled it)
+    # romanize.latin_basis(): (system, what settled it) - or "artist_songs": the
+    # language nearly all the artist's other songs have, the song having none
+    basis: tuple[str, str] | None = None
 
     @property
     def name(self) -> str:
@@ -150,12 +152,20 @@ def _common_language(songs) -> str | None:
     return languages.most_common(1)[0][0] if languages else None
 
 
-def _latin_args(obj) -> tuple:
+def _latin_args(obj, artist_counts: dict | None = None) -> tuple:
     """(name, language, origin) for suggest_latin() / latin_basis(): a song's
-    own language, an artist's or album's most common one, and the artist's
-    origin to pick the Cyrillic system."""
+    own language - with none, given `artist_counts` (languages.
+    artist_languages()), the one nearly all its artist's other songs have
+    (artist_main_language(), as Languages proposes it) -, an artist's or
+    album's most common one, and the artist's origin to pick the Cyrillic
+    system."""
     if isinstance(obj, Song):
-        return obj.title, obj.language, obj.artist.origin if obj.artist else None
+        language = obj.language
+        if artist_counts is not None and language in (None, "", LANGUAGE_UNKNOWN):
+            from utils.database.languages import artist_main_language  # it imports this module
+            main = artist_main_language(artist_counts.get(obj.artist_id))
+            language = main[0] if main else language
+        return obj.title, language, obj.artist.origin if obj.artist else None
     if isinstance(obj, Artist):
         return obj.name, _common_language(obj.songs), obj.origin
     return obj.title, _common_language(obj.songs), obj.artist.origin if obj.artist else None
@@ -166,9 +176,14 @@ def suggest_latin_for(obj) -> str | None:
     return suggest_latin(*_latin_args(obj))
 
 
-def _candidate(kind: str, row, context: str) -> LatinCandidate:
-    args = _latin_args(row)
-    return LatinCandidate(kind, row, context, suggest_latin(*args), latin_basis(*args))
+def _candidate(kind: str, row, context: str, artist_counts: dict | None = None) -> LatinCandidate:
+    args = _latin_args(row, artist_counts)
+    basis = latin_basis(*args)
+    # The language its artist's other songs have, not its own: settled by them
+    # ("Монеточка - Заново", added without a language, 2026-12-03)
+    if basis and basis[1] == "language" and args[1] != getattr(row, "language", args[1]):
+        basis = (basis[0], "artist_songs")
+    return LatinCandidate(kind, row, context, suggest_latin(*args), basis)
 
 
 def missing_latin_forms(session, kinds=(ARTIST, ALBUM, SONG)) -> list[LatinCandidate]:
@@ -190,8 +205,10 @@ def missing_latin_forms(session, kinds=(ARTIST, ALBUM, SONG)) -> list[LatinCandi
                 by = album.artist.name if album.artist else "various artists"
                 found.append(_candidate(ALBUM, album, by))
     if SONG in kinds:
+        from utils.database.languages import artist_languages  # it imports this module
+        counts = artist_languages(session)
         songs = session.query(Song).join(Artist).filter(Song.title_latin.is_(None)).order_by(Artist.name, Song.title)
         for song in songs:
             if needs_latin_form(song.title):
-                found.append(_candidate(SONG, song, song.artist.name))
+                found.append(_candidate(SONG, song, song.artist.name, counts))
     return found

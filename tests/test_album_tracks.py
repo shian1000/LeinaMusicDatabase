@@ -281,19 +281,19 @@ def test_an_album_of_an_unknown_artist_is_added_whole_and_gets_its_total(session
 
 
 def test_unattended_nothing_is_added_while_the_rule_is_off(session, importing, tmp_path, monkeypatch):
-    from utils.common import automation_settings
     from utils.database import done_checks
     from utils.ui.prompts import unattended
-    monkeypatch.setattr(automation_settings, "MISSES_PATH", tmp_path / "automation_misses.json")
     _fleetwood(session, Dreams="Rumours")
     with unattended():
         review.fill_incomplete_albums()
     assert importing == []
     album = session.query(Album).filter_by(title="Rumours").one()
     assert album.total_tracks == 4  # the lookup itself is kept
-    # Its changes wait for the owner: not done, only left out by the timer for a while
-    assert album.id not in done_checks.done_ids("incomplete_albums", "album")
-    assert album.id in automation_settings.recent_misses("incomplete_albums")
+    # Its changes wait for the owner in the pending questions (the step skips it meanwhile)
+    session.commit()
+    question, = done_checks.pending_questions("incomplete_albums")
+    assert (question.kind, question.ids, question.saves) == ("album", [album.id], None)
+    assert album.id in done_checks.done_ids("incomplete_albums", "album")
 
 
 def test_fill_incomplete_albums_fills_an_album_with_fewer_songs_than_tracks(session, importing, monkeypatch):

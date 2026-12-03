@@ -18,7 +18,8 @@ from utils.database.projects import (
     project_song_counts,
     set_song_project,
 )
-from utils.database.done_checks import done_ids, forget_step, mark_done
+from utils.common.decision_log import plain
+from utils.database.done_checks import Question, done_ids, forget_step, mark_done
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, choose, decided, tick_items
 from utils.ui.song_colors import song_tokens
@@ -110,10 +111,12 @@ def review_project_proposals() -> None:
     review_header(f"{len(proposals)} song(s) name a project",
                   "Ticked ones get the project, and the artist and title shown after the arrow.",
                   "Unticked: the artist is only a guess, or the names don't say who it is.",
-                  "Songs left unticked aren't offered again until the dictionary changes.")
+                  "Songs left unticked wait in Manage database -> \"Pending questions\".")
     picked = tick_items("Which songs do you want to mark?", proposals, _proposal_title,
                         checked=lambda proposal: not proposal.guessed, rule="projects",
-                        facts=lambda p: {"guessed": p.guessed, "artist_unknown": p.artist_unknown, "whole": p.whole})
+                        facts=lambda p: {"guessed": p.guessed, "artist_unknown": p.artist_unknown, "whole": p.whole},
+                        later=lambda p: Question("projects", [p.song.id], plain(_proposal_title(p)),
+                                                 "Mark it as this project's recording?"))
     if picked is None:
         say("Cancelled, nothing marked as checked.")
         return

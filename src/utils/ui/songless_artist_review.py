@@ -11,8 +11,8 @@ from utils.common.output import escape, review_header, show
 from utils.common.text_utils import similarity
 from utils.database.artist_identity import find_songless_artists, remove_songless_artist
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
-from utils.database.done_checks import done_ids, mark_done
-from utils.ui.prompts import ask_yes_no, tick_items
+from utils.database.done_checks import Question, done_ids, mark_done
+from utils.ui.prompts import ask_yes_no, leave_for_later, tick_items
 
 
 def _choices(found: list) -> list[tuple]:
@@ -71,7 +71,13 @@ def review_songless_artists() -> int:
                   "artist) or deleted as a misspelling (its name not kept).")
     picked = tick_items("Tick the artists to remove (space toggles, enter confirms):", _choices(found), _describe,
                         checked=lambda row: row[1] is None, rule="songless_artists", facts=_facts)
+    def later(row):  # left for the owner's pending questions, asked again by this step from there
+        return Question("songless_artists", [row[0].id], _describe(row), "Remove this artist without songs?",
+                        DONE_CHECK_ARTIST)
+
     if picked is None:
+        leave_for_later(map(later, _choices(found)))
+        submit_global_database_session()
         show("Aborted, nothing removed.")
         return 0
 
@@ -84,10 +90,11 @@ def review_songless_artists() -> int:
 
     removed = {artist.id for artist, _ in picked}
     kept = [artist.id for artist, _ in found if artist.id not in removed]
-    if kept and ask_yes_no(f"Remember the {len(kept)} unticked artist(s) as kept, so they aren't asked about again?"):
+    if kept and ask_yes_no(f"Remember the {len(kept)} unticked artist(s) as kept, so they aren't asked about again?",
+                           later=[later(row) for row in _choices(found) if row[0].id not in removed]):
         mark_done("songless_artists", kept, DONE_CHECK_ARTIST)
-        submit_global_database_session()
         show(f"Remembered {len(kept)} artist(s).")
+    submit_global_database_session()
 
     show(f"Removed {len(picked)} artist(s).")
     return len(picked)

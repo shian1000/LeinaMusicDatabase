@@ -14,9 +14,10 @@ from utils.database.covers import (apply_cover_proposal, artist_named, find_cove
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
 from utils.database.lyrics_store import ModuleMiss, forget_lookups, lyrics_db_session, stored_lyrics
-from utils.database.done_checks import done_ids, mark_done
+from utils.common.decision_log import plain
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.ui.display_utils import display_songs
-from utils.ui.prompts import ask_yes_no, decided, tick_items, unattended_now
+from utils.ui.prompts import ask_yes_no, decided, leave_for_later, tick_items, unattended_now
 from utils.ui.song_colors import song_tokens
 
 
@@ -41,11 +42,13 @@ def review_covers() -> None:
         review_header(f"{len(proposals)} song(s) are covers",
                       "Ticked ones are marked, and renamed as shown after the arrow.",
                       "Unticked: the name isn't an artist in the database yet, or is only a guess.",
-                      "Songs left unticked aren't offered again.")
+                      "Songs left unticked wait in Manage database -> \"Pending questions\".")
         picked = tick_items("Which songs do you want to mark?", proposals, _proposal_title,
                             checked=lambda proposal: proposal.certain, rule="covers",
                             facts=lambda p: {"certain": p.certain, "covered_artist_exists": p.covered is not None,
-                                             "performer_differs": bool(p.performer)})
+                                             "performer_differs": bool(p.performer)},
+                            later=lambda p: Question("covers", [p.song.id], plain(_proposal_title(p)),
+                                                     "Mark it as a cover?"))
         if picked is None:
             submit_global_database_session()
             say("Cancelled, the songs listed aren't marked as checked.")
@@ -62,22 +65,32 @@ def review_covers() -> None:
     if unnamed:
         say(f"{len(unnamed)} song(s) say they're covers but not whose:")
         display_songs(unnamed)
-        if ask_yes_no("Name the covered artists now?"):
+        if ask_yes_no("Name the covered artists now?", later=[_unnamed_question(song) for song in unnamed]):
             name_unnamed_covers(unnamed)
+        submit_global_database_session()  # the questions left for later
+
+
+def _unnamed_question(song) -> Question:
+    """Whose song it covers, left for the owner's pending questions."""
+    return Question("covers", [song.id], f"{song.artist.name} - {song.title}",
+                    "It says it's a cover - of whose song?", saves="covered_artist", typed=True)
 
 
 def name_unnamed_covers(songs: list[Song]) -> None:
     """Asks whose song each one covers, right after Find covers. "-" = not a
-    cover (not offered again), empty = skip (offered next time)."""
+    cover (not offered again), empty or not reached (Ctrl+C) = left for the
+    pending questions."""
     session, _ = require_global_database_sessions()
     named, not_covers = [], 0
-    for song in songs:
+    for position, song in enumerate(songs):
         show(styled(song.artist.name, "cyan") + " - " + styled(song.title, "yellow"))
-        answer = questionary.text("Whose song is it a cover of? ('-' = not a cover, empty = skip)").ask()
+        answer = questionary.text("Whose song is it a cover of? ('-' = not a cover, empty = later)").ask()
         if answer is None:
+            leave_for_later(map(_unnamed_question, songs[position:]))
             break
         answer = answer.strip()
         if not answer:
+            leave_for_later([_unnamed_question(song)])
             continue
         if answer == "-":
             mark_done("covers", [song.id])

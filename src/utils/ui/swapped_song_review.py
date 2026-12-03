@@ -6,9 +6,9 @@ ticked, then one question about remembering the unticked ones."""
 from utils.common.output import escape, review_header, show
 from utils.database.artist_identity import find_swapped_in_catalog, fix_swapped_song
 from utils.database.datatables import Song
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
-from utils.ui.prompts import ask_yes_no, tick_items
+from utils.ui.prompts import ask_yes_no, leave_for_later, tick_items
 
 
 def _describe(flagged) -> str:
@@ -37,7 +37,11 @@ def review_swapped_songs() -> int:
     picked = tick_items("Tick the songs whose artist and title are swapped (space toggles, enter confirms):",
                         flagged, _describe, checked=lambda f: f[2], rule="swapped_songs",
                         facts=lambda f: {"both_ways": f[2]})
+    def later(flag):  # left for the owner's pending questions, asked again by this step from there
+        return Question("swapped_songs", [flag[0].id], _describe(flag), "Are its artist and title swapped?")
+
     if picked is None:
+        leave_for_later(map(later, flagged))
         submit_global_database_session()
         show("Aborted, nothing changed.")
         return 0
@@ -54,10 +58,11 @@ def review_swapped_songs() -> int:
 
     fixed = {song.id for song, _, _ in picked}
     skipped = [song.id for song, _, _ in flagged if song.id not in fixed]
-    if skipped and ask_yes_no(f"Remember the {len(skipped)} unticked song(s) as not swapped, so they aren't asked about again?"):
+    if skipped and ask_yes_no(f"Remember the {len(skipped)} unticked song(s) as not swapped, so they aren't asked about again?",
+                              later=[later(flag) for flag in flagged if flag[0].id not in fixed]):
         mark_done("swapped_songs", skipped)
-        submit_global_database_session()
         show(f"Remembered {len(skipped)} song(s).")
+    submit_global_database_session()
 
     show(f"Fixed {len(picked)} song(s).")
     return len(picked)

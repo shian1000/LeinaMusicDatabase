@@ -10,16 +10,14 @@ from datetime import datetime, timedelta
 
 from upath import UPath
 
-from config.constants import (AUTOMATION_CONFIG_FILE, AUTOMATION_INTERVALS, AUTOMATION_LOOKUP_RETRY_DAYS,
-                              AUTOMATION_MISSES_FILE, AUTOMATION_RULE_LABELS, AUTOMATION_RULES_ON_BY_DEFAULT,
-                              AUTOMATION_SLACK_SECONDS, AUTOMATION_STATE_FILE, AUTOMATION_STEPS_OFF_BY_DEFAULT)
+from config.constants import (AUTOMATION_CONFIG_FILE, AUTOMATION_INTERVALS, AUTOMATION_RULE_LABELS,
+                              AUTOMATION_RULES_ON_BY_DEFAULT, AUTOMATION_SLACK_SECONDS, AUTOMATION_STATE_FILE, AUTOMATION_STEPS_OFF_BY_DEFAULT)
 from musicdatabase_core.file_tools import now_iso
 from utils.common.json_file import read_json, write_json
 from utils.common.normalizer import normalize
 
 CONFIG_PATH = UPath(AUTOMATION_CONFIG_FILE)
 STATE_PATH = UPath(AUTOMATION_STATE_FILE)
-MISSES_PATH = UPath(AUTOMATION_MISSES_FILE)
 
 
 def _config() -> dict:
@@ -184,27 +182,3 @@ def mark_run(key: str, files=None) -> None:
     if files is not None:
         state[f"{key}_files"] = _file_stamps(files)
     write_json(STATE_PATH, state, atomic=True)
-
-
-def recent_misses(kind: str) -> set[int]:
-    """The songs the automation's `kind` lookup ("albums", "years", "genres",
-    "lyrics") left without one within AUTOMATION_LOOKUP_RETRY_DAYS."""
-    since = datetime.now().astimezone() - timedelta(days=AUTOMATION_LOOKUP_RETRY_DAYS)
-    missed = set()
-    for song_id, at in (read_json(MISSES_PATH, {}).get(kind) or {}).items():
-        try:
-            if datetime.fromisoformat(at) >= since:
-                missed.add(int(song_id))
-        except (TypeError, ValueError):
-            continue
-    return missed
-
-
-def remember_misses(kind: str, song_ids) -> None:
-    song_ids = list(song_ids)
-    if not song_ids:
-        return
-    misses = read_json(MISSES_PATH, {})
-    at = now_iso()
-    misses[kind] = {**(misses.get(kind) or {}), **{str(song_id): at for song_id in song_ids}}
-    write_json(MISSES_PATH, misses, atomic=True)

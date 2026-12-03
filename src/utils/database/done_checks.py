@@ -18,6 +18,13 @@ answered. A proposal nobody answered (unattended) stays unmarked.
 - forget_when_changed(): a step whose marks hold only while what it compares
   against stays the same (Name cleanup's switches, the showcase word list).
 - Song actions -> "Remove check protection" forgets every step of the songs.
+- ask_later(): a question about an item that the owner left unanswered ("no",
+  empty, unticked, cancelled, or the automation with no rule taking it) waits
+  in pending_questions for Manage database -> "Pending questions"
+  (utils/ui/pending_review.py). Its step skips it like a done item
+  (done_ids()); answering or dismissing it there marks it done (settle()).
+  Saved at the commit like the marks; forgetting an item's marks drops its
+  questions too (a renamed song is asked about as it's named now).
 
 Its own file, not tag.db: Leina Radio downloads tag.db and music.db whole,
 and this holds a row per song and step. Created on first use, with tag.db's
@@ -26,9 +33,11 @@ old markers and the data/*.json "remembered" lists moved in
 """
 
 import hashlib
+import json
 import sqlite3
 import weakref
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -90,17 +99,48 @@ def _connect(create: bool = True) -> sqlite3.Connection | None:
     return sqlite3.connect(str(path), timeout=30)
 
 
+# A pending question holding the item `?` (its ids are a JSON list)
+_HOLDS_ITEM = "EXISTS (SELECT 1 FROM json_each(item_ids) WHERE value = ?)"
+
+
 def _apply(conn, op) -> None:
-    what, step, kind, ids = op
+    what, step, kind, ids, *rest = op
+    now = datetime.now(timezone.utc).strftime(_TIME_FORMAT)
     if what == "mark":
-        now = datetime.now(timezone.utc).strftime(_TIME_FORMAT)
         conn.executemany("INSERT OR REPLACE INTO done_checks (step, kind, item_id, done_at) VALUES (?, ?, ?, ?)",
                          [(step, kind, item_id, now) for item_id in ids])
-    elif what == "forget" and step is None:
+        return
+    if what == "forget" and step is None:
         conn.executemany("DELETE FROM done_checks WHERE kind = ? AND item_id = ?", [(kind, i) for i in ids])
     elif what == "forget":
         conn.executemany("DELETE FROM done_checks WHERE step = ? AND kind = ? AND item_id = ?",
                          [(step, kind, i) for i in ids])
+    # The questions apart: a checks.db the app hasn't migrated yet (the
+    # automation started first) has no table for them - the marks still go in
+    try:
+        if what == "forget":
+            conn.executemany(f"DELETE FROM pending_questions WHERE kind = ? AND {_HOLDS_ITEM}"
+                             + ("" if step is None else " AND step = ?"),
+                             [(kind, i, *(() if step is None else (step,))) for i in ids])
+        elif what == "ask":
+            q = rest[0]
+            # Asked again about the same items: the newer question, keeping
+            # what an older one proposed when this one proposes nothing
+            conn.execute("INSERT INTO pending_questions (step, kind, item_ids, label, question, saves, proposals, "
+                         "typed, facts, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                         "ON CONFLICT (step, kind, item_ids) DO UPDATE SET label = excluded.label, "
+                         "question = excluded.question, saves = excluded.saves, typed = excluded.typed, "
+                         "proposals = CASE WHEN excluded.proposals = '[]' THEN proposals ELSE excluded.proposals END, "
+                         "facts = COALESCE(excluded.facts, facts), asked_at = excluded.asked_at",
+                         (step, kind, json.dumps(ids), q.label, q.question, q.saves,
+                          json.dumps([list(p) for p in q.proposals], ensure_ascii=False, default=str),
+                          int(q.typed), json.dumps(q.facts, ensure_ascii=False, default=str) if q.facts else None,
+                          now))
+        elif what == "settle":
+            conn.execute("DELETE FROM pending_questions WHERE step = ? AND kind = ? AND item_ids = ?",
+                         (step, kind, json.dumps(ids)))
+    except sqlite3.OperationalError as exc:
+        flog(f"done_checks: pending questions not saved ({what} {step}): {exc!r}")
 
 
 def _write(ops: list) -> None:
@@ -151,36 +191,117 @@ def forget(ids, kind: str = DONE_CHECK_SONG, step: str | None = None, session=No
 
 
 def done_ids(step: str, kind: str = DONE_CHECK_SONG, session=None) -> set[int]:
-    """The ids `step` is done with, those waiting for a commit included."""
+    """The ids `step` is done with or has a pending question about (it
+    doesn't look at them again), those waiting for a commit included."""
     done = set()
     conn = _connect(create=False)
     if conn is not None:
         try:
             done = {i for (i,) in conn.execute(
                 "SELECT item_id FROM done_checks WHERE step = ? AND kind = ?", (step, kind))}
+            done |= {i for question in _read_questions(conn, step, kind) for i in question.ids}
         except sqlite3.Error as exc:
             flog(f"done_checks: reading {step} failed: {exc!r}")
         finally:
             conn.close()
     session = _session(session)
     pending = session.info.get(_PENDING_KEY) if session is not None else None
-    for what, op_step, op_kind, ids in (pending or {}).get("ops", []):
-        if op_kind != kind or op_step not in (step, None):
+    for what, op_step, op_kind, ids, *_ in (pending or {}).get("ops", []):
+        if op_kind != kind or op_step not in (step, None) or what == "settle":
             continue
-        if what == "mark":
+        if what in ("mark", "ask"):
             done |= set(ids)
         else:
             done -= set(ids)
     return done
 
 
+# --------------------
+# Questions waiting for the owner
+# --------------------
+
+@dataclass
+class Question:
+    """A question `step` asked about the items `ids` (of `kind`) that nobody
+    answered. `saves`: how an answer is saved (utils/ui/pending_review.SAVES),
+    None = the step asks it again at its next run. `proposals`: [(label,
+    value)] the step offered; `typed`: a value may be typed instead."""
+    step: str
+    ids: list
+    label: str
+    question: str
+    kind: str = DONE_CHECK_SONG
+    saves: str | None = None
+    proposals: list = field(default_factory=list)
+    typed: bool = False
+    facts: dict | None = None
+    id: int | None = None  # its row, once stored
+    asked_at: str | None = None
+
+
+def _ids(ids) -> list[int]:
+    return sorted({i for i in ids if i is not None})
+
+
+def ask_later(questions, session=None) -> None:
+    """Keep these Questions for the owner, saved when `session` (default
+    the global music.db one) commits; one already kept about the same items
+    is replaced."""
+    for question in questions or ():
+        if question is not None:
+            _queue(("ask", question.step, question.kind, _ids(question.ids), question), session)
+
+
+def settle(question: Question, session=None) -> None:
+    """The question answered or dismissed: gone, and its items marked done
+    by its step, at the commit."""
+    _queue(("settle", question.step, question.kind, _ids(question.ids)), session)
+    mark_done(question.step, question.ids, question.kind, session)
+
+
+def _read_questions(conn, step=None, kind=None) -> list[Question]:
+    try:
+        rows = conn.execute("SELECT id, step, kind, item_ids, label, question, saves, proposals, typed, facts, "
+                            "asked_at FROM pending_questions WHERE (? IS NULL OR step = ?) AND (? IS NULL OR kind = ?) "
+                            "ORDER BY id", (step, step, kind, kind)).fetchall()
+    except sqlite3.OperationalError:  # not migrated yet: none
+        return []
+    return [Question(step=row[1], kind=row[2], ids=json.loads(row[3]), label=row[4], question=row[5], saves=row[6],
+                     proposals=[tuple(p) for p in json.loads(row[7] or "[]")], typed=bool(row[8]),
+                     facts=json.loads(row[9]) if row[9] else None, id=row[0], asked_at=row[10])
+            for row in rows]
+
+
+def pending_questions(step: str | None = None) -> list[Question]:
+    """The questions waiting for the owner (of `step`), oldest first."""
+    conn = _connect(create=False)
+    if conn is None:
+        return []
+    try:
+        return _read_questions(conn, step)
+    except sqlite3.Error as exc:
+        flog(f"done_checks: reading the pending questions failed: {exc!r}")
+        return []
+    finally:
+        conn.close()
+
+
+def _forget_whole_step(conn, step: str) -> None:
+    conn.execute("DELETE FROM done_checks WHERE step = ?", (step,))
+    try:
+        conn.execute("DELETE FROM pending_questions WHERE step = ?", (step,))
+    except sqlite3.OperationalError:
+        pass  # not migrated yet: none
+
+
 def forget_step(step: str) -> None:
-    """Every mark of `step`, at once (the projects' dictionary changed)."""
+    """Every mark and pending question of `step`, at once (the projects'
+    dictionary changed)."""
     try:
         conn = _connect(create=False)
         if conn is not None:
             with conn:
-                conn.execute("DELETE FROM done_checks WHERE step = ?", (step,))
+                _forget_whole_step(conn, step)
             conn.close()
     except sqlite3.Error as exc:
         flog(f"done_checks: forgetting {step} failed: {exc!r}")
@@ -200,7 +321,7 @@ def forget_when_changed(step: str, current: str) -> None:
         with conn:
             row = conn.execute("SELECT fingerprint FROM step_inputs WHERE step = ?", (step,)).fetchone()
             if row is not None and row[0] != current:
-                conn.execute("DELETE FROM done_checks WHERE step = ?", (step,))
+                _forget_whole_step(conn, step)
                 mlog(f"done_checks: {step} looks at everything again (what it compares against changed)")
             conn.execute("INSERT OR REPLACE INTO step_inputs (step, fingerprint) VALUES (?, ?)", (step, current))
         conn.close()

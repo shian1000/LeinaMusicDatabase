@@ -5,7 +5,9 @@ accept - ticked at first those whose transcription the alphabet, the song's
 language or the letters settle, which the "latin_forms" automation rule
 takes - then, if wanted, the rest one by one - kanji and the like have no
 suggestion and need typing. Nothing is stored that the owner didn't tick
-or type, or a rule took."""
+or type, or a rule took; a name left without one (unticked and not
+remembered as having none, left empty, the automation) waits in the owner's
+pending questions (Manage database -> "Pending questions")."""
 
 import questionary
 from sqlalchemy.orm import object_session
@@ -24,15 +26,15 @@ from utils.database.latin_names import (
     suggest_latin_for,
 )
 from utils.common.output import escape, review_header, show
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 
 _KIND_LABELS = {ARTIST: "Artists", ALBUM: "Albums", SONG: "Songs"}
 
 
 # romanize.latin_basis()'s second part, as the list says it
-_SETTLED_BY = {"alphabet": "", "language": "the song's language", "letters": "its letters",
-               "origin": "the artist's origin", "guess": "guessed", "vowels": "vowels guessed"}
-_SURE = ("alphabet", "language", "letters")
+_SETTLED_BY = {"alphabet": "", "language": "the song's language", "artist_songs": "artist's songs",
+               "letters": "its letters", "origin": "the artist's origin", "guess": "guessed", "vowels": "vowels guessed"}
+_SURE = ("alphabet", "language", "artist_songs", "letters")
 
 
 def _sure(candidate: LatinCandidate) -> bool:
@@ -49,6 +51,13 @@ def _describe(candidate: LatinCandidate) -> str:
 def _facts(candidate: LatinCandidate) -> dict:
     system, settled_by = candidate.basis or (None, None)
     return {"kind": candidate.kind, "system": system, "settled_by": settled_by}
+
+
+def _question(candidate: LatinCandidate) -> Question:
+    """The question about a name's Latin form left for the owner (done_checks.ask_later())."""
+    return Question("latin_forms", [candidate.row.id], f"{candidate.name}  ({candidate.kind}, {candidate.context})",
+                    "Its Latin form?", candidate.kind, saves="latin", typed=True, facts=_facts(candidate),
+                    proposals=[(_describe(candidate), candidate.suggestion)] if candidate.suggestion else [])
 
 
 def _pick_kinds(session) -> tuple | None:
@@ -99,10 +108,10 @@ def _accept_suggestions(candidates: list[LatinCandidate]) -> set:
 
 def _type_the_rest(candidates: list[LatinCandidate]) -> tuple[int, list]:
     """One by one, each saved as soon as it's typed. Returns how many, and
-    the candidates answered - typed or left empty, not the one Ctrl+C
-    stopped at."""
+    the candidates typed; those left empty or not reached (Ctrl+C) wait in
+    the pending questions."""
     show("Type each Latin form (the suggestion, if any, is filled in). "
-          "Leave it empty to skip that one for good, Ctrl+C to stop.")
+          "Leave it empty to answer it later (Pending questions), Ctrl+C to stop.")
     answered = []
 
     def save(candidate, typed):
@@ -112,7 +121,7 @@ def _type_the_rest(candidates: list[LatinCandidate]) -> tuple[int, list]:
 
     saved = type_each(candidates, lambda c: f"[yellow]{escape(c.name)}[/yellow]  "
                                             f"[dim]({c.kind}, {escape(c.context)})[/dim]",
-                      "Latin form:", save, default=lambda c: c.suggestion or "", skip=answered.append)
+                      "Latin form:", save, default=lambda c: c.suggestion or "", later=_question)
     return saved, answered
 
 
@@ -134,11 +143,11 @@ def fill_latin_forms() -> None:
     if not rest:
         return
     without = sum(1 for c in rest if not c.suggestion)
-    if not ask_yes_no(f"Go through the other {len(rest)} one by one ({without} without a suggestion)?"):
+    if not ask_yes_no(f"Go through the other {len(rest)} one by one ({without} without a suggestion)?",
+                      later=[_question(c) for c in rest]):
+        submit_global_database_session()  # the questions left for later are saved at the commit
         return
     saved, answered = _type_the_rest(rest)
-    # Left empty one by one: done without a Latin form (the one Ctrl+C
-    # stopped at isn't answered, so it's asked again)
     for kind in _KIND_LABELS:
         mark_done("latin_forms", [c.row.id for c in answered if c.kind == kind], kind, session)
     submit_global_database_session()

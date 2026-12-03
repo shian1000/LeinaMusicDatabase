@@ -622,7 +622,7 @@ def test_a_page_read_by_hand_is_saved_on_a_yes(lyrics_db, monkeypatch):
 
     monkeypatch.setattr("questionary.text", Text)
     monkeypatch.setattr(lyrics_review, "lyrics_from_page", lambda url: "A\nB")
-    monkeypatch.setattr(lyrics_review, "ask_yes_no", lambda question: True)
+    monkeypatch.setattr(lyrics_review, "ask_yes_no", lambda question, **k: True)
     with store.lyrics_db_session(lyrics_db) as session:
         lyrics_review._from_page(session, song)
         assert store.stored_lyrics(session, 11) == store.Lyrics("A\nB", None, False, "manual",
@@ -734,7 +734,7 @@ def test_the_review_saves_the_ticked_and_may_reject_the_rest(lyrics_db, monkeypa
             return [0]
 
     monkeypatch.setattr("questionary.checkbox", Checkbox)
-    monkeypatch.setattr(lyrics_review, "ask_yes_no", lambda question: True)
+    monkeypatch.setattr(lyrics_review, "ask_yes_no", lambda question, **k: True)
     with store.lyrics_db_session(lyrics_db) as session:
         assert lyrics_review._review_unsure(session, unsure) == 1
         # an equal title ticked, a resembling one not, nor one in a script Polish isn't written in

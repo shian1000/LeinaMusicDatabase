@@ -79,7 +79,8 @@ GPLv2-only or proprietary).
 `mdcli.py` / `mdcli.sh` at the root, code in `src/agent_cli/` (a sibling of `src/menu/`, ADR-0001):
 `run-all [--steps a,b] [--answers file]` (Manage database → "Run all clean-ups and lookups in order",
 each step's questions logged),
-Resolve new requests (`requests status|auto|list|answer <answers.json>`), the song / artist
+Resolve new requests (`requests status|auto|list|answer <answers.json>`), Pending questions
+(`pending list|answer <answers.json>`), the song / artist
 editor (`song show|find|set|artist|kind|cover|add-video|remove-video|feat|add|merge|delete`, `artist
 show|find|rename|set|delete|split`), `share submit` and `share publish` (GitHub), answering in JSON
 on stdout (messages on stderr). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
@@ -312,10 +313,13 @@ non-trivial work in that area.
   shows as "Кино (Kino)" and sends as field corrections. The owner writes them (song/artist
   editor, Manage database → "Fill in Latin forms of names in other alphabets" =
   `utils/ui/latin_forms_review.py` - suggestions left unticked are remembered as having no Latin
-  form on a yes, a stylised name like "✻H+3+ЯД✻7luCJIo0T6..." (owner, 2026-12-03) -, a Run all step after Languages, or a reviewed correction);
+  form on a yes, a stylised name like "✻H+3+ЯД✻7luCJIo0T6..." (owner, 2026-12-03), the rest - and a
+  name left empty one by one - wait in the pending questions -, a Run all step after Languages, or a reviewed correction);
   suggestions come from `utils/common/romanize.py`, each with what chose its system
-  (`latin_basis()`: the alphabet, the song's language, letters only one language has, the artist's
-  origin, or a guess). The first three are ticked at first and taken by the
+  (`latin_basis()`: the alphabet, the song's language - for a song without one, "artist's songs":
+  the language nearly all its artist's other songs have, `languages.artist_main_language()`, the
+  Languages step's own proposal rule (Монеточка's "Заново", 2026-12-03) -, letters only one language has, the artist's
+  origin, or a guess). The first four are ticked at first and taken by the
   `latin_forms` automation rule, on by default (owner, 2026-11-22); the step is one of
   `CLEAN_UP_STEPS` since the owner approved a sample (2026-11-25). A name is stored in its own alphabet (owner, 2026-11-12); a Belarusian
   one in Cyrillic, its Latin form in Belarusian Lacinka, even when the upload is in Lacinka; what a
@@ -471,7 +475,22 @@ non-trivial work in that area.
   done with which song / artist / album, so it never looks at it again - Run all, its menu entry
   and the timer alike (owner, 2026-12-02: a lookup that found nothing is done too). A step reads
   `done_ids(step, kind)` before its scan and calls `mark_done()` for what it looked at once nothing
-  about it waits for an answer (a proposal nobody answered unattended stays unmarked). Marks and
+  about it waits for an answer (a proposal nobody answered unattended stays unmarked). Its
+  `pending_questions` (migration 0002, `ask_later()` / `Question`) hold what a step asked about an
+  item that the owner left unanswered - "no", an empty answer, an unticked item, a cancelled list,
+  the timer / `run-all` with no rule or answer taking it (owner, 2026-12-03): kept with the label,
+  question, proposals (label, value), whether a value may be typed, the facts and `saves` (how an
+  answer is saved, `utils/ui/pending_review.SAVES`; None = the step asks it again). `done_ids()`
+  counts them, so the step neither asks nor looks the item up again; Manage database → "Pending
+  questions (N)" (`pending_review.py`, mdcli `pending`) answers them through the step's own saves
+  (`apply_answer()`: save + `settle()` = mark done, dismiss = mark, "again" = `forget()`); a
+  question whose value got filled in since, or whose items are gone, settles itself when read.
+  They replaced `data/automation_misses.json` (the timer's 14 days). A question is asked through
+  `prompts`' `later=` (`tick_items()`: each item not picked; `ask_yes_no()`: unless yes;
+  `type_each()`: each item nothing was typed for) or `prompts.leave_for_later()`; a new per-item
+  question of a step passes one too. Renames, `forget()` and `forget_step()` drop an item's
+  questions with its marks; a checks.db not migrated yet (the timer before the app's start) takes
+  the marks and skips the questions (`flog`). Marks and
   `forget()` wait on the music session and reach the file only when it commits (rollback drops
   them; a listener on the session factory, and on any session a mark is queued on - flagged in
   its `info`, never `event.contains()`, which goes by `id()` like the factories' check below). A song whose
@@ -580,7 +599,8 @@ non-trivial work in that area.
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
   `album_tracks` is off) - albums looked up are marked done in
-  checks.db (one whose changes nobody answered unattended only waits as a recent miss). `inbox_album_requests.py` reads
+  checks.db (one whose changes nobody ticked waits in the pending questions, asked again by the step
+  once answered "again" there). `inbox_album_requests.py` reads
   Leina Radio's `album_requests` (a "[album]" line of a song list file): never decided by the
   automatic pass, the review asks them before the songs to add (fetch / correct / reject / skip),
   a rejection goes to music.db's public `rejected_album_requests`
@@ -1044,14 +1064,13 @@ non-trivial work in that area.
   whose `facts=` (a dict per item of the facts `constants.AUTOMATION_QUESTIONS[rule]` lists,
   None = unknown) make one of the owner's own rules hold ("My rules": blocks "fact op value", all
   must hold, `automation_settings.user_rule_taking()`); a yes/no question answers yes the same two
-  ways, else no; typing and picking return nothing, and a step marks as looked at only `prompts.decided()` items, so
-  the rest is asked at the next Run all. What a step looked at and settled - found something,
-  found nothing, or an answered proposal - is done for good (checks.db, `done_checks.py` in the
-  Module map). Only a proposal no rule took waits: the timer leaves such songs out for
-  `AUTOMATION_LOOKUP_RETRY_DAYS` (`automation_settings.recent_misses()` / `remember_misses()`,
-  `data/automation_misses.json`), so it doesn't ask the same sites every few minutes; the menu's own runs and
-  mdcli's (`prompts.skips_recent_misses()`: unattended but not `scripted()`) still try them, so a
-  second `run-all` pass with answers is offered the first pass's unanswered lists again (2026-12-02). So such a step never calls `questionary` or `input()`
+  ways, else no; typing and picking return nothing, and a step marks as looked at only `prompts.decided()` items.
+  What a step looked at and settled - found something, found nothing, or an answered proposal - is
+  done for good (checks.db, `done_checks.py` in the Module map). A per-item question nobody answered
+  (no rule took it, or the owner said no / left it empty / unticked) goes to the pending questions
+  (`later=`, same entry): the step - the timer's, Run all's, mdcli's - doesn't ask nor look it up
+  again until the owner answers it in Manage database → "Pending questions" (mdcli `pending
+  answer`, not a second `run-all` pass). So such a step never calls `questionary` or `input()`
   outside a guard, and a new list in it passes a `rule=` (with a label saying which items it
   ticks) and `facts=` (the question and its facts in `AUTOMATION_QUESTIONS`, each of a kind of
   `FACT_OPERATORS` - a test checks) or nothing is ever taken unattended. The facts also go into the decision
@@ -1288,8 +1307,8 @@ non-trivial work in that area.
   (the ticked items back, None on cancel); a test fakes it by patching `questionary.checkbox` on
   the `questionary` module itself, not on the review module. Filling a value in by hand after a
   lookup found none ("copied to the clipboard, empty = skip") is `prompts.ask_typed()`, typing a value
-  for each of several items in turn ("[3/12]", empty = skip, Ctrl+C = stop; `skip=` hears each empty answer,
-  never the Ctrl+C - Latin forms marks those done) is `prompts.type_each()`,
+  for each of several items in turn ("[3/12]", empty = skip, Ctrl+C = stop; `later=` keeps a question for
+  each item nothing was typed for, the pending questions) is `prompts.type_each()`,
   and a pick from a list ending in "Back" is `prompts.choose()` (None for Back and for Esc / Ctrl+C alike).
 - The app's own small JSON files (settings, start-up state, ignore lists) are read and written
   with `utils/common/json_file.read_json(path, default, what)` / `write_json(path, value,

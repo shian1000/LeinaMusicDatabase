@@ -22,8 +22,8 @@ from utils.database.song_duplicates import (
     missing_feat_artists,
 )
 from utils.database.datatables import Song
-from utils.database.done_checks import done_ids, mark_done
-from utils.ui.prompts import ask_yes_no, decided, tick_items
+from utils.database.done_checks import Question, done_ids, mark_done
+from utils.ui.prompts import ask_yes_no, leave_for_later, decided, tick_items
 
 
 def _label(group: list) -> str:
@@ -60,12 +60,17 @@ def _ask_feat_credits(groups: list) -> dict | None:
     return credits
 
 
+def _later(group) -> Question:
+    """A group left for the owner's pending questions, asked again by this step from there."""
+    return Question("duplicated_songs", [song.id for song in group], _label(group), "Merge them into one song?")
+
+
 def _offer_to_remember(unticked: list) -> None:
     if unticked and ask_yes_no(f"Remember the {len(unticked)} unselected group(s) as different songs, "
-                               "so they aren't proposed again?"):
+                               "so they aren't proposed again?", later=list(map(_later, unticked))):
         mark_done("duplicated_songs", [song.id for group in unticked for song in group])
-        submit_global_database_session()
         print(f"Remembered {len(unticked)} group(s).")
+    submit_global_database_session()
 
 
 def resolve_duplicated_songs() -> None:
@@ -110,6 +115,7 @@ def resolve_duplicated_songs() -> None:
                                                 "title_similarity": round(min((similarity(g[0].title, s.title)
                                                                                for s in g[1:]), default=1.0), 3)})
     if picked_groups is None:
+        leave_for_later(map(_later, groups))
         submit_global_database_session()
         print("Nothing merged.")
         return

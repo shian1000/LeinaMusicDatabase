@@ -10,7 +10,7 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 from utils.database.soundtrack_albums import apply_soundtrack_variants, find_soundtrack_variants, list_album_work
 from utils.ui.album_guess_review import tick_album_pairs
 from utils.database.datatables import Song
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.ui.prompts import decided, tick_items
 
 
@@ -20,7 +20,8 @@ def review_soundtrack_guesses(found: list) -> list:
     return tick_album_pairs(found, [f"{len(found)} song(s) whose artist may be the name of a game or film",
                                     "Ticked: the album is saved.",
                                     "Unticked: the song stays without an album."],
-                            "Save which albums?", "No soundtrack album saved.", album=lambda pair: pair[1])
+                            "Save which albums?", "No soundtrack album saved.", album=lambda pair: pair[1],
+                            value=lambda pair: pair[1], saves="soundtrack_album")
 
 
 def review_soundtrack_names() -> int:
@@ -44,7 +45,9 @@ def review_soundtrack_names() -> int:
     picked = tick_items("Change which?", found,
                         lambda v: f"{' / '.join(v.titles)}  ->  {v.title}  ({len(v.songs)} song(s))",
                         checked=lambda v: len(v.titles) > 1, rule="soundtracks",
-                        facts=lambda v: {"spellings": len(v.titles), "songs": len(v.songs)})
+                        facts=lambda v: {"spellings": len(v.titles), "songs": len(v.songs)},
+                        later=lambda v: Question("soundtracks", [song.id for song in v.songs],
+                                                 f"{' / '.join(v.titles)}  ->  {v.title}", "Bring it to this name?"))
     if picked is not None:
         mark_done("soundtracks", [song.id for variants in decided(found, picked) for song in variants.songs])
     if not picked:

@@ -120,7 +120,7 @@ def run_fill(session, monkeypatch):
                             lambda song, category, value: setattr(song, category, value))
         questions, listed = [], []
 
-        def ask_yes_no(question):
+        def ask_yes_no(question, **kwargs):
             questions.append(question)
             return False
 

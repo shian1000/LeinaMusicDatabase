@@ -204,6 +204,81 @@ def test_reading_never_creates_the_file():
     assert not Path(done_checks.CHECKS_DB_PATH).exists()
 
 
+# ==================== questions waiting for the owner ====================
+
+def _question(step, ids, **kw):
+    return done_checks.Question(step, ids, f"label {ids}", "What?", **kw)
+
+
+def test_a_question_waits_for_the_commit_and_its_step_skips_its_items(session):
+    a, b, c = _songs(session, "One", "Two", "Three")
+    done_checks.ask_later([_question("albums", [a.id], saves="album", proposals=[("X (Google)", "X")]),
+                           _question("years", [b.id, c.id])], session=session)
+
+    assert done_checks.done_ids("albums", session=session) == {a.id}  # waiting ones count
+    assert done_checks.pending_questions() == []
+    session.commit()
+    first, second = done_checks.pending_questions()
+    assert (first.step, first.ids, first.saves, first.proposals) == ("albums", [a.id], "album", [("X (Google)", "X")])
+    assert (second.step, second.ids, second.saves) == ("years", [b.id, c.id], None)
+    assert _stored("years") == {b.id, c.id}
+
+
+def test_asked_again_the_newer_question_keeps_an_older_proposal(session):
+    a, = _songs(session, "One")
+    done_checks.ask_later([_question("genres", [a.id], proposals=[("rock", "rock")])], session=session)
+    session.commit()
+    done_checks.ask_later([done_checks.Question("genres", [a.id], "One", "Typed?", typed=True)], session=session)
+    session.commit()
+
+    question, = done_checks.pending_questions()
+    assert (question.question, question.typed, question.proposals) == ("Typed?", True, [("rock", "rock")])
+
+
+def test_settling_marks_it_done_and_a_rollback_keeps_it(session):
+    a, b = _songs(session, "One", "Two")
+    done_checks.ask_later([_question("covers", [a.id]), _question("covers", [b.id])], session=session)
+    session.commit()
+    first, second = done_checks.pending_questions()
+
+    done_checks.settle(first, session)
+    session.rollback()
+    assert len(done_checks.pending_questions()) == 2
+    done_checks.settle(first, session)
+    session.commit()
+
+    assert [q.ids for q in done_checks.pending_questions()] == [[b.id]]
+    assert _stored("covers") == {a.id, b.id}  # a done, b waiting
+
+
+def test_a_renamed_song_or_a_forgotten_step_drops_its_questions(session):
+    a, b = _songs(session, "One", "Two")
+    done_checks.ask_later([_question("covers", [a.id]), _question("versions", [a.id, b.id]),
+                           _question("lyrics", [b.id])], session=session)
+    session.commit()
+
+    a.title = "One!"  # asked about as it's named now
+    session.commit()
+    assert [(q.step, q.ids) for q in done_checks.pending_questions()] == [("lyrics", [b.id])]
+    done_checks.forget_step("lyrics")
+    assert done_checks.pending_questions() == []
+
+
+def test_a_checks_db_without_the_table_still_takes_the_marks(session):
+    # The automation may run the new code before the app has migrated checks.db
+    a, = _songs(session, "One")  # a new artist's commit creates checks.db
+    conn = sqlite3.connect(str(done_checks.CHECKS_DB_PATH))
+    with conn:
+        conn.execute("DROP TABLE pending_questions")
+    conn.close()
+
+    done_checks.mark_done("covers", [a.id], session=session)
+    done_checks.ask_later([_question("covers", [a.id])], session=session)
+    session.commit()
+
+    assert _stored("covers") == {a.id} and done_checks.pending_questions() == []
+
+
 def test_the_old_markers_and_lists_move_in_once(tmp_path, monkeypatch):
     tag_db, music_db = tmp_path / "tag.db", tmp_path / "music.db"
     tags = sqlite3.connect(tag_db)

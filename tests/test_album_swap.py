@@ -174,7 +174,7 @@ def run_fill(monkeypatch, session):
             looked_up.append(song.title)
             return dm.AlbumMatch("Po Sećanju", track_number=5)
 
-        def ask_yes_no(question):
+        def ask_yes_no(question, **kwargs):
             questions.append(question)
             return False
 

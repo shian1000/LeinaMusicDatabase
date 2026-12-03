@@ -27,18 +27,18 @@ year and artist (languages.words_basis()).
 from dataclasses import dataclass, replace
 
 from config.constants import LANGUAGE_ARTIST_MIN_SHARE, LANGUAGE_ARTIST_MIN_SONGS
-from utils.common.automation_settings import recent_misses, remember_misses
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.language_names import is_yugoslav, language_label, may_be_translation, yugoslav_language
 from utils.common.output import escape, review_header, show
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
-from utils.database.languages import (apply_spelling_fix, artist_languages, artist_share, has_language,
+from utils.database.languages import (apply_spelling_fix, artist_languages, artist_main_language, artist_share,
+                                      has_language,
                                       original_language, songs_missing_language, spelling_fixes, words_artist,
                                       words_basis)
 from utils.discoveries.discoveries_manager import discover_language, load_discovery_modules
 from utils.discoveries.discovery_settings import LANGUAGES
-from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now, skips_recent_misses
+from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now
 
 
 _ROWS = {"language": ("song", "songs"), "origin": ("artist", "artists")}
@@ -186,11 +186,10 @@ def fill_missing_languages() -> int:
         show("No language modules are on (Settings -> Discovery modules -> Languages).")
         return 0
     pending = songs_missing_language(session)
-    # Not the songs looked up already, whatever was found (checks.db; new
-    # lyrics forget it - lyrics_store.save_lyrics())
+    # Not the songs looked up already, whatever was found, nor those with a
+    # question waiting for the owner (checks.db; new lyrics forget both -
+    # lyrics_store.save_lyrics())
     missed = done_ids("languages", session=session)
-    if skips_recent_misses():  # the automation: not the languages nobody answered lately
-        missed |= recent_misses("languages")
     pending = [song for song in pending if song.id not in missed]
     if not pending:
         show("Every song has a language, or was looked up recently.")
@@ -222,10 +221,9 @@ def fill_missing_languages() -> int:
     saved += _review(_proposals(asked, guesses, counts, {song.id for song in asked_all}))
     saved += _ask_undecided(list(undecided.values()))
     # Done: every module asked, found or not - but a proposal nobody answered
-    # waits for the owner, and a song waiting for its artist's origin too
+    # waits for the owner (in the pending questions), and a song waiting for
+    # its artist's origin too (looked up again then)
     waiting = {song.id for song in asked_all if not has_language(song)} if unattended_now() else set()
-    if waiting:
-        remember_misses("languages", waiting)
     waiting |= {song.id for song, _ in undecided.values() if not has_language(song)}
     mark_done("languages", [song.id for song in asked if (song in asked_all or has_language(song))
                             and song.id not in waiting], session=session)
@@ -244,13 +242,9 @@ def _proposals(songs: list, guesses: dict, counts: dict, asked_all: set) -> list
         if song.id in guesses:
             proposals.append(_proposal(song, guesses[song.id], counts))
             continue
-        artist = counts.get(song.artist_id)
-        if not artist or song.id not in asked_all:
-            continue
-        language, _ = max(((name, count) for name, count in artist.items() if name != "songs"), key=lambda x: x[1])
-        share, known = artist_share(artist, language)
-        if known >= LANGUAGE_ARTIST_MIN_SONGS and share >= LANGUAGE_ARTIST_MIN_SHARE:
-            proposals.append(LanguageProposal(song, language, False, None, share, known))
+        main = artist_main_language(counts.get(song.artist_id)) if song.id in asked_all else None
+        if main:
+            proposals.append(LanguageProposal(song, main[0], False, None, *main[1:]))
     return proposals
 
 
@@ -264,7 +258,10 @@ def _review(proposals: list[LanguageProposal]) -> int:
                   "Pre-selected: the artist sings that language in most of its songs.")
     picked = tick_items("Tick the languages to save (space toggles, enter confirms):", proposals,
                         LanguageProposal.label, checked=lambda p: p.checked, rule="languages_unsure",
-                        facts=LanguageProposal.facts)
+                        facts=LanguageProposal.facts,
+                        later=lambda p: Question("languages", [p.song.id], f"{p.song.artist.name} - {p.song.title}",
+                                                 "A language no source is sure of - save it?", saves="language",
+                                                 proposals=[(p.label(), p.language)], typed=True, facts=p.facts()))
     if picked is None:
         show("Aborted, none of these saved.")
         return 0

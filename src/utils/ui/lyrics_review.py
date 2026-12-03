@@ -5,12 +5,13 @@ shows or removes them. Sure matches are saved at once; the others are asked
 about in one list at the end, then the songs nothing has words for are
 offered to be marked instrumental."""
 
+from dataclasses import asdict
+
 import pyperclip
 import questionary
 
 from config.constants import LYRICS_MISS_REJECTED, LYRICS_SOURCE_MANUAL
-from utils.common.automation_settings import recent_misses, remember_misses
-from utils.database.done_checks import done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.language_names import language_label
 from utils.common.normalizer import normalize
 from utils.common.text_utils import similarity
@@ -34,7 +35,8 @@ from utils.database.lyrics_store import (
 from utils.discoveries.discoveries_manager import discover_lyrics, load_discovery_modules
 from utils.discoveries.lyrics_pages import lyrics_from_page
 from utils.discoveries.discovery_settings import LYRICS
-from utils.ui.prompts import ask_yes_no, choose, decided, stop_requested, tick_items, unattended_now, skips_recent_misses
+from utils.ui.prompts import (ask_yes_no, choose, decided, leave_for_later, stop_requested, tick_items,
+                              unattended_now)
 
 
 def _label(song) -> str:
@@ -64,10 +66,9 @@ def fill_missing_lyrics() -> None:
         return
     with lyrics_db_session() as lyrics_session:
         pending = songs_missing_lyrics(session, lyrics_session, [module_id for module_id, _, _ in modules])
-        # Not the songs looked up already, whatever was found (checks.db)
+        # Not the songs looked up already, whatever was found, nor those with a
+        # question waiting for the owner (checks.db)
         missed = done_ids("lyrics", session=session)
-        if skips_recent_misses():  # the automation: not the texts nobody answered lately
-            missed |= recent_misses("lyrics")
         pending = [(song, module_ids) for song, module_ids in pending if song.id not in missed]
         if not pending:
             show("Every song has lyrics, is instrumental, or every module was asked about it recently.")
@@ -79,10 +80,9 @@ def fill_missing_lyrics() -> None:
             pending = pending[:max_songs]
         looked_at, asked = _look_up(session, lyrics_session, modules, pending)
         # Done, found or not - but a text nobody answered waits for the owner
+        # (in the pending questions)
         waiting = {song.id for song in looked_at if song.id in asked and stored_lyrics(lyrics_session, song.id) is None
                    and not is_instrumental(song)} if unattended_now() else set()
-        if waiting:
-            remember_misses("lyrics", waiting)
         mark_done("lyrics", [song.id for song in looked_at if song.id not in waiting], session=session)
         submit_global_database_session()
 
@@ -141,6 +141,12 @@ def _look_up(session, lyrics_session, modules, pending: list) -> list:
     return looked_at, {song.id for song, _ in unsure} | {song.id for song, match in wordless if match is not None}
 
 
+def _lyrics_question(song, question: str, proposal: str, lyrics: Lyrics | None, saves: str = "lyrics") -> Question:
+    """The question about the song's lyrics left for the owner (done_checks.ask_later())."""
+    return Question("lyrics", [song.id], _label(song), question, saves=saves,
+                    proposals=[(proposal, asdict(lyrics) if lyrics is not None else None)])
+
+
 def _offer_instrumental(lyrics_session, wordless: list) -> None:
     """One checkbox list of the songs no module had words for, and those a
     source says are instrumental (ticked): the ticked ones get language
@@ -156,7 +162,11 @@ def _offer_instrumental(lyrics_session, wordless: list) -> None:
         return f"{_label(song)}" + (f"  [instrumental, says {match.module_id}]" if match else "")
 
     selected = tick_items("Mark as instrumental:", wordless, label, checked=lambda pair: pair[1] is not None,
-                          rule="lyrics_instrumental", facts=lambda pair: {"source_says_instrumental": pair[1] is not None})
+                          rule="lyrics_instrumental", facts=lambda pair: {"source_says_instrumental": pair[1] is not None},
+                          later=lambda pair: _lyrics_question(
+                              pair[0], "No lyrics anywhere" + (f", {pair[1].module_id} says it has no words"
+                                                               if pair[1] else "") + " - is it instrumental?",
+                              "Instrumental", _as_lyrics(pair[1]) if pair[1] else None, "instrumental"))
     if selected is None:
         return
     ticked = {id(pair) for pair in selected}
@@ -208,12 +218,16 @@ def _review_unsure(lyrics_session, unsure: list) -> int:
                                                 and not pair[1].other_script),
                           rule="lyrics_same_title", facts=_unsure_facts)
     if selected is None:
+        leave_for_later(_lyrics_question(song, "Lyrics that may be another song's - save them?", label((song, match)),
+                                         _as_lyrics(match)) for song, match in unsure)
         return 0
     for song, match in selected:
         save_lyrics(lyrics_session, song.id, _as_lyrics(match))
     ticked = {id(pair) for pair in selected}
     left = [pair for pair in unsure if id(pair) not in ticked]
-    if left and ask_yes_no(f"Remember the {len(left)} unticked one(s) as wrong, so that module isn't asked again?"):
+    if left and ask_yes_no(f"Remember the {len(left)} unticked one(s) as wrong, so that module isn't asked again?",
+                           later=[_lyrics_question(song, "Lyrics that may be another song's - save them?",
+                                                   label((song, match)), _as_lyrics(match)) for song, match in left]):
         for song, match in left:
             record_miss(lyrics_session, song, match.module_id, LYRICS_MISS_REJECTED)
     lyrics_session.commit()

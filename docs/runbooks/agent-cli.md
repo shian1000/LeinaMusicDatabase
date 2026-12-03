@@ -2,7 +2,7 @@
 
 `mdcli` does what an agent otherwise does by driving MusicDatabase's `questionary` menus in a
 terminal (arrow keys, guessed cursor positions, wrapped options, prompts scrolled away, garbled
-non-ASCII in a hardcopy): **Resolve new requests**, the song / artist editor, **Split joined artist names**, **Submit
+non-ASCII in a hardcopy): **Resolve new requests**, **Pending questions**, the song / artist editor, **Split joined artist names**, **Submit
 database for sharing** and **Publish now** (GitHub), as commands answering in JSON.
 
 ```bash
@@ -10,7 +10,7 @@ database for sharing** and **Publish now** (GitHub), as commands answering in JS
 ```
 
 - Code: `src/agent_cli/` (`main.py` the command line, `request_review.py`, `editing.py`,
-  `run_all.py`, `context.py` - the lock, the sessions, the questions answered unattended). A sibling of
+  `run_all.py`, `pending.py`, `context.py` - the lock, the sessions, the questions answered unattended). A sibling of
   `src/menu/` ([ADR-0001](../decisions/0001-ui-independent-business-logic.md)): every command calls
   the functions the menus call (the review's own choice lists, `apply_dead_link_decision()`,
   `apply_field_correction()`, `run_import_batch()`, `edit_db_entry()`, `set_primary_artist()`,
@@ -50,11 +50,33 @@ under the lock, every question answered from the file's `followups` or by the un
 per step `status` (`done`, or `failed` with `error` - its unsaved part undone, the next steps still
 run), `seconds`, `questions` (the followups log of that step: `prompt`, `kind`, `question`, `about`,
 `options`, `menu_default`, `answer`, `source`) and `taken_by_rules`; `unanswered` counts the
-questions the defaults answered. Use: a first pass without answers to see every list, then a second
-with followups for those to take - the lookups offer their unanswered lists again (the timer's
-14-day "looked up lately" only holds for the timer). A per-item question names its item in `about`
+questions the defaults answered. A per-item question names its item in `about`
 ("What is this album?": `album "<title>": <artist - title (year)>; ...`), and an unanswered one
-skips that item, so every album is logged.
+skips that item, so every album is logged. A question about an item left unanswered - by the
+defaults too - goes to the pending questions (below) and its step doesn't ask about it again: answer
+it with `pending answer`, not with a second `run-all` pass (since 2026-12-03; before, the lookups
+offered their unanswered lists to every pass).
+
+## Pending questions (Manage database → "Pending questions")
+
+What a step asked about one song / artist / album and nobody answered ("no", an empty answer, an
+unticked item, a cancelled list, the automation or `run-all` with no rule or answer taking it) waits in
+checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `prompts.tick_items()` /
+`ask_yes_no()` / `type_each()`); the step skips those items until each is answered.
+
+- `pending list` - every open question, oldest first: `id`, `step` (+ `step_label`), `kind` and `ids`
+  (music.db ids), `label`, `question`, `proposals` (`label`, `value`), `typed`, `saves` (how a value is
+  saved, `pending_review.SAVES`; null = only `dismiss` / `again`), `answers` (what it takes), `facts`,
+  `asked_at`. One whose value was filled in since, or whose items are gone, is left out (and settled at
+  the next write).
+- `pending answer <file>` - a JSON list (or `{"answers": [...]}`) of `{"id": <id>, "answer": ...}`, the
+  answer `"dismiss"` (done, nothing saved), `"again"` (its step asks again at its next run - then
+  `run-all --steps <step>`), `{"pick": <position or a piece of a proposal's label>}` or
+  `{"value": "<what to save>"}`. Every answer is checked first; one that can't be applied (an unknown
+  id, a value for a question that takes none, a year out of range) stops the command with nothing
+  saved. Answers `answered` (`id`, `label`, `done`) and `left`. Saved through the menu's own
+  `pending_review.apply_answer()`: the step's save (`edit_db_entry()`, `set_song_genre()`,
+  `set_latin_form()`, `save_lyrics()`, ...), then the item marked done by its step.
 
 ## Requests (Manage database → "Resolve new requests")
 

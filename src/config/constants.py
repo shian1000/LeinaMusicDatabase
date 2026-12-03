@@ -435,12 +435,10 @@ AUTOMATION_TERMINAL_LINGER_S = 30
 AUTOMATION_RULES_ON_BY_DEFAULT = frozenset({"dead_link_same_video", "found_link_same_video",
                                             "field_correction_permitted",
                                             "latin_forms"})  # owner, 2026-11-22
-# Songs a lookup run by the automation found nothing for are left out of its
-# later runs this long (data/automation_misses.json), so a lookup every few
-# minutes doesn't ask the same sites about them again and again; the menu's
-# own lookups still try them
+# The automation's proposals nobody answered, once kept here for 14 days; now
+# pending questions in checks.db (done_checks.ask_later()). Only read once,
+# when a new checks.db takes the old lists in (done_checks.import_old_marks())
 AUTOMATION_MISSES_FILE = PROJECT_ROOT / "data/automation_misses.json"
-AUTOMATION_LOOKUP_RETRY_DAYS = 14
 # Every answer the owner gives in a checkbox list, a yes/no question or the
 # request review, one JSON line each (utils/common/decision_log.py) - the
 # material for new rules

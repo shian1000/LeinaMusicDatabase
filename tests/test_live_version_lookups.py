@@ -100,8 +100,6 @@ def _years(monkeypatch, songs, result, ticks=None, typed=""):
     monkeypatch.setattr(module, "release_year_from_stored_link", lambda songs: None)
     monkeypatch.setattr(module, "artist_match_synonyms", lambda artist: [])
     monkeypatch.setattr(module, "cyrillic_search_variant", lambda *a: None)
-    monkeypatch.setattr(module, "recent_misses", lambda kind: set())
-    monkeypatch.setattr(module, "remember_misses", lambda kind, ids: None)
     monkeypatch.setattr(module, "_finish", lambda touched: None)
     monkeypatch.setattr(module, "discover_release_year_result",
                         lambda artist, query, single, modules, synonyms, **kw: calls.append(kw) or (
@@ -187,14 +185,18 @@ def _albums(monkeypatch, songs, match, ticks=()):
     edits, shown, details = [], [], []
     monkeypatch.setattr(module, "close_global_driver", lambda: None)
     monkeypatch.setattr(module, "load_max_songs_per_fetch", lambda: 100)
-    monkeypatch.setattr(module, "ask_yes_no", lambda q, **k: False)
+    # "No" - what it asked about waits in the pending questions
+    monkeypatch.setattr(module, "ask_yes_no", lambda q, later=None, **k: prompts.leave_for_later(later) or False)
     monkeypatch.setattr(module, "submit_global_database_session", lambda: None)
     monkeypatch.setattr(module, "edit_db_entry", lambda song, category, value: edits.append((song.title, category, value)))
+    monkeypatch.setattr(module, "require_global_database_sessions", lambda: (None, None))
+    monkeypatch.setattr(module, "may_be_swapped", lambda session, song: False)
+    monkeypatch.setattr(module, "known_soundtrack_works", lambda session: set())
+    monkeypatch.setattr(module, "listed_works", lambda session: set())
     monkeypatch.setattr(module, "load_discovery_modules", lambda: [])
     monkeypatch.setattr(module, "AlbumTrackCache", lambda songs: None)
-    monkeypatch.setattr(module, "recent_misses", lambda kind: set())
-    monkeypatch.setattr(module, "remember_misses", lambda kind, ids: None)
-    monkeypatch.setattr(module, "discover_album", lambda song, modules, cache=None: match)
+    monkeypatch.setattr(module, "discover_album",
+                        lambda song, modules, cache=None: match(song) if callable(match) else match)
     monkeypatch.setattr(module, "_save_album_details", lambda saved, modules=(): details.extend(saved))
 
     def checkbox(message, choices):
@@ -215,6 +217,23 @@ def test_a_live_version_given_the_studio_single_goes_to_review_unticked(monkeypa
     assert edits == [] and details == []  # neither the album nor its 1965
     assert len(shown) == 1 and "album: The Last Time (1965)" in shown[0]
     assert "isn't a live release" in capsys.readouterr().out
+
+
+def test_an_album_nothing_found_and_not_typed_in_waits_in_the_pending_questions(monkeypatch):
+    # Run all, 2026-12-03: "Trance - I Wanna Know" had no album anywhere, the
+    # owner said no to typing it - it was marked done and never came back
+    from utils.database.done_checks import pending_questions
+    found, guessed = _song("I Wanna Know"), _song(STUDIO_SINGLE, VERSION_LIVE)
+    module = importlib.import_module(f"{_PKG}.fill_missing_albums")
+    matches = {found.id: None, guessed.id: AlbumMatch(STUDIO_SINGLE, year=1965, matched_title=STUDIO_SINGLE)}
+    monkeypatch.setattr(module, "guess_soundtrack_album", lambda name, works, listed: None)
+    edits, _, _ = _albums(monkeypatch, [found, guessed], lambda song: matches[song.id])
+
+    questions = {q.ids[0]: q for q in pending_questions("albums")}
+    assert edits == [] and set(questions) == {"I Wanna Know", STUDIO_SINGLE}
+    assert (questions["I Wanna Know"].saves, questions["I Wanna Know"].typed) == ("album", True)
+    # the unticked guess keeps what it proposed
+    assert questions[STUDIO_SINGLE].proposals[0][1] == STUDIO_SINGLE
 
 
 def test_a_ticked_live_versions_album_is_saved_with_its_details(monkeypatch):
