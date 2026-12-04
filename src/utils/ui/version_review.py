@@ -6,11 +6,11 @@ import questionary
 
 from config.constants import VERSION_KIND_LABELS
 from utils.common.output import error, review_header, say
-from utils.common.version_names import read_version, title_with_version
+from utils.common.version_names import READING_RULES, read_version, title_with_version
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
 from utils.common.decision_log import plain
-from utils.database.done_checks import Question, done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, fingerprint, forget, forget_when_changed, mark_done
 from utils.database.versions import apply_version_proposal, find_versions, original_of, set_version
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, decided, tick_items
@@ -35,7 +35,17 @@ def review_versions() -> None:
     checkbox list; those naming a clear kind are ticked. Ticked ones are
     marked, their title loses the marker; all of them aren't offered again."""
     session, _ = require_global_database_sessions()
+    # Other words a version is read by (version_names): the songs passed over that read as
+    # one now are asked about again - those declined before too, nothing tells them apart.
+    # A changed fingerprint forgets the whole step (the songs read as nothing are marked
+    # again below, unasked); the first one only the marks made before it
+    changed = forget_when_changed("versions", fingerprint(READING_RULES))
     checked = done_ids("versions")
+    if changed:
+        again = {song_id for song_id, title in session.query(Song.id, Song.title).filter(Song.version_kind.is_(None))
+                 if song_id in checked and read_version(title)}
+        forget(again, step="versions")
+        checked -= again
     proposals = find_versions(session, checked)
     # The songs with nothing to ask about are done (checks.db)
     asked = {proposal.song.id for proposal in proposals}

@@ -32,12 +32,25 @@ _NO_BRACKETS_RE = re.compile(r"^[^()\[\]【】（）［］]+$")
 # Not "<title> <name> remix": "Hip Hop remix", "HELIKOPTER Remix" can't be told from a title
 _REMIX_BY_RE = re.compile(r"\s+((?:remix|rmx) by \S[^()\[\]【】（）［］]*)$", re.IGNORECASE)
 
+# The words in their normalize()d form (diacritics folded, Cyrillic kept): "akustinė
+# versija" is "akustine versija". Besides Polish and English, the languages of the catalog:
+# Lithuanian, Ukrainian / Russian, Serbian / Croatian, Czech / Slovak, Hungarian, German,
+# Spanish / Portuguese / Italian. Measured on the catalog before adding (2026-12-03): each
+# caught only real markers ("(gyvai)", "(наживо на розмінованому полі)", "(Srpska verzija)").
+# Not "živě" ("zive"): Slovak "živé" is any "alive".
+# A plain "version": which one is a guess (song_kinds.sure_version())
+PLAIN_VERSION_WORDS = (r"version|versio|versione|versao|wersj\w*|versij\w*|verzij\w*|verze|verzia|verzio"
+                       r"|fassung|верси\w*|версі\w*")
+# An arrangement is another recording, though of no kind of its own: "(Harp Arrangement)",
+# "(T. Stirnos aranžuotė)" (song_kinds.sure_version() keeps it apart from the original)
+ARRANGEMENT_WORDS = r"arrangement|aranz\w*|аранж\w*"
 # First match wins: "na żywo, akustycznie" is live, "Extended Orchestral Version" extended
 _KIND_WORDS = (
     # A contest's or a radio's performance: "Eurovision Song Contest 2011", "BBC Session"
     # ("Eurovision Version" is its studio edit: a version, not live)
-    (VERSION_LIVE, r"live|na zywo|koncert\w*|concert|eurovision song contest|eurovision \d{4}|sessions?"),
-    (VERSION_ACOUSTIC, r"acoustic|akustycz\w*|unplugged"),
+    (VERSION_LIVE, r"live|na zywo|koncert\w*|concert|eurovision song contest|eurovision \d{4}|sessions?"
+                   r"|gyvai|uzivo|nazivo|en vivo|ao vivo|dal vivo|наживо|вживую|живьем|концерт\w*|уживо"),
+    (VERSION_ACOUSTIC, r"acoustic|akustycz\w*|akusti\w*|acustic\w*|acoustique|акусти\w*|unplugged"),
     # before instrumental: "Karaoke Instrumental" is sung along to
     (VERSION_KARAOKE, r"karaoke"),
     (VERSION_INSTRUMENTAL, r"instrumental|instrumentalna"),
@@ -46,7 +59,7 @@ _KIND_WORDS = (
     (VERSION_REMIX, r"remix|rmx|rework|bootleg|mashup|mix|dub|slowed|sped up|nightcore"),
     (VERSION_EXTENDED, r"extended|long version|long mix"),
     (VERSION_EDIT, r"edit"),
-    (VERSION_OTHER, r"version|wersja"),
+    (VERSION_OTHER, rf"{PLAIN_VERSION_WORDS}|{ARRANGEMENT_WORDS}"),
 )
 _KIND_RES = [(kind, re.compile(rf"(?:^| )(?:{words})(?: |$)")) for kind, words in _KIND_WORDS]
 # Which release, not which recording
@@ -56,6 +69,9 @@ _SAME_RECORDING_RE = re.compile(
 # Brackets other readings own: a cover credit, a featured artist
 _OTHER_CREDIT_RE = re.compile(r"(?:^| )(?:cover|covered|feat|ft|featuring|with)(?: |$)")
 
+# What a reading depends on: Find versions looks at songs it passed over again when it
+# changes (done_checks.forget_when_changed())
+READING_RULES = (_KIND_WORDS, _SAME_RECORDING_RE.pattern, _OTHER_CREDIT_RE.pattern)
 
 @dataclass(frozen=True)
 class VersionReading:

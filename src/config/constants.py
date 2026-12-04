@@ -1438,10 +1438,19 @@ TITLE_AMPERSAND_WORDS = frozenset({"and", "und", "et", "i", "y", "n"})
 DUPLICATE_TITLE_EXTRA_JUNK = frozenset({"visualiser", "visualizer", "official visualiser", "official visualizer",
                                         "teledysk", "oficjalny teledysk", "lyrics", "audio"})
 # Words naming a version: a proposed duplicate whose titles differ in them is
-# left unticked in the review ("Spider and the Fly" / "... (acoustic)").
+# left unticked in the review ("Spider and the Fly" / "... (acoustic)"). Normalized
+# words; besides English and Polish those of version_names' languages that are no
+# song's title on their own (not "концерт").
 DUPLICATE_VERSION_WORDS = frozenset({"remix", "mix", "live", "acoustic", "akustycznie", "cover", "version",
                                      "edit", "dub", "rework", "instrumental", "karaoke", "remaster", "remastered",
-                                     "demo", "unplugged", "extended", "radio", "orchestral", "piano"})
+                                     "demo", "unplugged", "extended", "radio", "orchestral", "piano",
+                                     "wersja", "arrangement", "aranzacja",
+                                     "akustine", "versija", "gyvai", "aranzuote",  # Lithuanian
+                                     "наживо", "акустична", "версія",  # Ukrainian
+                                     "акустическая", "версия",  # Russian
+                                     "uzivo", "akusticna", "verzija",  # Serbian / Croatian
+                                     "akusticka", "verze", "verzia",  # Czech / Slovak
+                                     "akustik", "fassung"})  # German
 
 # Download sites put their name into files and tags ("y2meta.com - ...",
 # "(greenmp3.com)", "- dscom.it"): a word ending in one of these is dropped

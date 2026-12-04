@@ -39,6 +39,20 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     ("Song (Karaoke Instrumental)", ("Song", "karaoke", "Karaoke Instrumental")),
     # Unbracketed, credited "by": Persephone's Bees' song #7774 stayed a plain song
     ("Nice Day remix by Chris Cox", ("Nice Day", "remix", "remix by Chris Cox")),
+    # The catalog's other languages: #9250 stayed a plain song (2026-12-03)
+    ("Pieno Fabrikėlis (akustinė versija)", ("Pieno Fabrikėlis", "acoustic", "akustinė versija")),
+    ("plaukti nemoku (gyvai)", ("plaukti nemoku", "live", "gyvai")),
+    ("Зірочка (наживо на розмінованому полі)", ("Зірочка", "live", "наживо на розмінованому полі")),
+    ("Song (Концертная версия)", ("Song", "live", "Концертная версия")),
+    ("Song (Акустична версія)", ("Song", "acoustic", "Акустична версія")),
+    ("Song (uživo)", ("Song", "live", "uživo")),
+    ("Song (Akustická verze)", ("Song", "acoustic", "Akustická verze")),
+    ("Song - Akustik", ("Song", "acoustic", "Akustik")),
+    ("Song (versión acústica)", ("Song", "acoustic", "versión acústica")),
+    ("Barbie Girl (Srpska verzija)", ("Barbie Girl", "other", "Srpska verzija")),
+    # An arrangement: another recording, of no kind of its own
+    ("Jeigu Aš Būčiau Vyras (T. Stirnos aranžuotė)", ("Jeigu Aš Būčiau Vyras", "other", "T. Stirnos aranžuotė")),
+    ("Besaid (Harp Arrangement)", ("Besaid", "other", "Harp Arrangement")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)
@@ -54,6 +68,8 @@ def test_read_version(title, expected):
     # A name before an unbracketed "remix" can't be told from the title; a
     # language alone names no kind of version (#1093, the owner's to decide)
     "Hip Hop remix", "HELIKOPTER Remix", "Remix by Someone", "Nice Day (Russian)",
+    # A marker's word as the whole title: Emkej in muzičari's "Akustično", Бумбокс's "Концерти"
+    "Akustično", "Концерти",
 ])
 def test_not_a_version(title):
     assert read_version(title) is None
@@ -167,6 +183,20 @@ def test_a_genre_version_is_kept_apart_from_the_original(session):
     assert songs_for_entry([original, song], "Heart of Glass (wersja disco)") == [song]
 
 
+def test_an_arrangement_is_kept_apart_from_the_original(session):
+    # An album tracklist's "Jeigu Aš Būčiau Vyras (T. Stirnos aranžuotė)" was taken for
+    # the plain song #9214 (a similar title), 2026-12-03
+    original = _song(session, "Liūdni slibinai", "Jeigu Aš Būčiau Vyras")
+    title = "Jeigu Aš Būčiau Vyras (T. Stirnos aranžuotė)"
+    assert songs_for_entry([original], title) == []
+    song = create_song_entry({"title": title}, original.artist, session)
+    assert (song.title, song.version_kind, song.version_label, song.version_of) == (
+        "Jeigu Aš Būčiau Vyras", "other", "T. Stirnos aranžuotė", original.id)
+    assert find_existing_song(title, [original, song]) is song
+    # A plain "version" in another language still narrows nothing
+    assert songs_for_entry([original], "Jeigu Aš Būčiau Vyras (nauja versija)") == [original]
+
+
 def test_a_new_song_gets_its_version_and_original(session):
     original = _song(session, "Krzysztof Zalewski", "Dziwny jest ten świat")
     live = create_song_entry({"title": "Dziwny jest ten świat (Live)"}, original.artist, session)
@@ -202,3 +232,41 @@ def test_merging_a_marked_title_into_its_version_keeps_one_marker(session):
     merge_songs(session, legacy, version)
     assert (legacy.title, legacy.version_kind) == ("Song", "live")
     assert title_with_version(legacy) == "Song (Live)"
+
+
+def test_find_versions_looks_again_at_songs_new_words_read(session, monkeypatch):
+    # #9250 "Pieno Fabrikėlis (akustinė versija)" was marked looked at before the
+    # Lithuanian words came: the words changing forgets the songs they now read
+    from utils.database import done_checks
+    from utils.ui import prompts
+    from utils.ui import version_review as review
+
+    monkeypatch.setattr(review, "require_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(review, "submit_global_database_session", session.commit)
+    original = _song(session, "Liūdni slibinai", "Pieno Fabrikėlis")
+    acoustic = _song(session, "Liūdni slibinai", "Pieno Fabrikėlis (akustinė versija)")
+    declined = _song(session, "Voo Voo", "Jesteś fajna kobieta (II wersja)")
+    done_checks.mark_done("versions", [original.id, acoustic.id, declined.id], session=session)
+    session.commit()
+
+    def asked():
+        session.commit()
+        return [q.ids for q in done_checks.pending_questions("versions")]
+
+    with prompts.unattended():  # nobody answers: the question waits for the owner
+        review.review_versions()  # the first run with the words remembered
+    # Marks from before can't tell a decline from a song read as nothing then
+    assert asked() == [[acoustic.id], [declined.id]]
+    assert {original.id} <= done_checks.done_ids("versions", session=session)
+
+    done_checks.settle(done_checks.pending_questions("versions")[1], session=session)  # declined again
+    session.commit()
+    with prompts.unattended():
+        review.review_versions()  # the same words: nothing looked at again
+    assert asked() == [[acoustic.id]]
+
+    monkeypatch.setattr(review, "READING_RULES", ("other words",))
+    with prompts.unattended():
+        review.review_versions()  # other words: every song read as a version asked again
+    assert asked() == [[acoustic.id], [declined.id]]
+    assert {original.id} <= done_checks.done_ids("versions", session=session)

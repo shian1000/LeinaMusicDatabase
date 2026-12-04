@@ -16,7 +16,8 @@ answered. A proposal nobody answered (unattended) stays unmarked.
   mark stays. New and deleted artists and albums lose theirs too: SQLite may
   hand their ids out again (songs' never are - song_references.py).
 - forget_when_changed(): a step whose marks hold only while what it compares
-  against stays the same (Name cleanup's switches, the showcase word list).
+  against stays the same (Name cleanup's switches, the showcase word list,
+  Find versions' words).
 - Song actions -> "Remove check protection" forgets every step of the songs.
 - ask_later(): a question about an item that the owner left unanswered ("no",
   empty, unticked, cancelled, or the automation with no rule taking it) waits
@@ -311,15 +312,20 @@ def fingerprint(*parts) -> str:
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
-def forget_when_changed(step: str, current: str) -> None:
+def forget_when_changed(step: str, current: str) -> bool:
     """`step`'s marks forgotten when `current` (fingerprint() of what it
-    compares against) differs from what it was the last time; remembered now."""
+    compares against) differs from what it was the last time; remembered now.
+    Whether it differs - True also when none was remembered (the step's first
+    call: nothing forgotten, a step whose older marks were made under other
+    inputs forgets those it can tell itself)."""
+    changed = False
     try:
         conn = _connect()
         if conn is None:
-            return
+            return False
         with conn:
             row = conn.execute("SELECT fingerprint FROM step_inputs WHERE step = ?", (step,)).fetchone()
+            changed = row is None or row[0] != current
             if row is not None and row[0] != current:
                 _forget_whole_step(conn, step)
                 mlog(f"done_checks: {step} looks at everything again (what it compares against changed)")
@@ -327,6 +333,7 @@ def forget_when_changed(step: str, current: str) -> None:
         conn.close()
     except sqlite3.Error as exc:
         flog(f"done_checks: checking {step}'s inputs failed: {exc!r}")
+    return changed
 
 
 # --------------------

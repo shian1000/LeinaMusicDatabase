@@ -440,7 +440,11 @@ non-trivial work in that area.
   "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
   "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
   stored ones through Manage database → "Find versions" (`utils/ui/version_review.py`, `version_checked`
-  marker), Song actions → "Set version" by hand. A contest's or a radio's take ("Eurovision Song
+  marker; checks.db's "versions" marks), Song actions → "Set version" by hand. The marker words
+  (`_KIND_WORDS`, normalize()d: "akustinė versija" is "akustine versija") cover the catalog's
+  languages, not only Polish and English (Lithuanian #9250 stayed a plain song until 2026-12-03);
+  a new word is measured on the catalog first, and changing them makes Find versions ask again
+  about the songs passed over that read as a version now (`READING_RULES`). A contest's or a radio's take ("Eurovision Song
   Contest 2011", "BBC Session") is live; of several dashed suffixes the shortest naming a version is
   the marker, and one naming only the release ("- Radio Version") stops the reading. `song_kinds.songs_for_entry()` keeps versions and
   originals apart for every matcher (a title still holding a marker counts as that version; an entry
@@ -449,7 +453,9 @@ non-trivial work in that area.
   "version" marker (kind `other`) never narrows a match nor marks a new song: it is often part of the
   title ("Toccata (Best Version Ever)" lost its candidates that way in a folder-playlist test),
   unless the rest names a genre ("Disco Version", "wersja rock": `song_kinds.sure_version()`; a
-  song request "Heart Of Glass (Disco Version)" was settled as the plain song, 2026-11-13);
+  song request "Heart Of Glass (Disco Version)" was settled as the plain song, 2026-11-13) or an
+  arrangement ("Harp Arrangement", "T. Stirnos aranžuotė": an album tracklist's track was taken for
+  the plain song, 2026-12-03);
   `song_titles()` and `find_existing_song()` compare the marked title too; duplicates are keyed by it.
   Albums and Years look a song up by artist and title, so a version gets its original's release:
   for a kind in `constants.VERSIONS_NEEDING_OWN_RELEASE` (live, remix, edit; owner 2026-11-24) a
@@ -510,7 +516,8 @@ non-trivial work in that area.
   merge forgets both artists' songs (`merge_artist_synonyms()`), new lyrics forget the song's
   Languages mark (`save_lyrics()`). `forget_when_changed(step, fingerprint(...))`: Clean names'
   marks hold while Settings → "Name cleanup"'s switches stay, the showcase step's while its word
-  list does; the projects' dictionary changing calls `forget_step("projects")`. Song actions →
+  list does, Find versions' while its marker words do (it returns whether they changed, True also
+  the first time, when nothing is forgotten: the step then forgets what it can tell itself); the projects' dictionary changing calls `forget_step("projects")`. Song actions →
   "Remove check protection" forgets every step of the songs, Manage database → "Look at everything
   again (forget finished steps)" whole steps. A new whole-catalog step marks too, or it repeats its
   work on every run. Created on first use, moving tag.db's old markers (`spellchecked` → spell_check,

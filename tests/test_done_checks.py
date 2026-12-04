@@ -189,13 +189,15 @@ def test_forget_and_forget_step(session):
 
 def test_forget_when_changed_keeps_the_marks_while_the_inputs_stay(session):
     a, = _songs(session, "One")
-    done_checks.forget_when_changed("clean_names", done_checks.fingerprint(["nfc"]))
     done_checks.mark_done("clean_names", [a.id], session=session)
     session.commit()
-
-    done_checks.forget_when_changed("clean_names", done_checks.fingerprint(["nfc"]))
+    # None remembered yet: told so (True), nothing forgotten
+    assert done_checks.forget_when_changed("clean_names", done_checks.fingerprint(["nfc"])) is True
     assert _stored("clean_names") == {a.id}
-    done_checks.forget_when_changed("clean_names", done_checks.fingerprint(["nfc", "whitespace"]))
+
+    assert done_checks.forget_when_changed("clean_names", done_checks.fingerprint(["nfc"])) is False
+    assert _stored("clean_names") == {a.id}
+    assert done_checks.forget_when_changed("clean_names", done_checks.fingerprint(["nfc", "whitespace"])) is True
     assert _stored("clean_names") == set()
 
 
