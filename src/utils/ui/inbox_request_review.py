@@ -185,6 +185,8 @@ def _show_ours(case) -> None:
             r.video_id == case.our_video_id for r in case.replacements) else ""
         show(f"    Our search:   {_url(case.our_video_id)}  {_plays_of(case, case.our_video_id)}{same}"
              f"{_about(case, case.our_video_id)}")
+    elif case.search_failed:
+        show("    Our search:   [yellow]didn't answer (yt-dlp timed out)[/yellow]")
     else:
         show("    Our search:   [dim]found nothing[/dim]")
 

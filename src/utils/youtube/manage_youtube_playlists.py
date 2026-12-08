@@ -28,7 +28,9 @@ from utils.database.database_sessions import submit_global_database_session
 from utils.common.debug import LOG_BACKUP_COUNT, LOG_MAX_BYTES, flog
 from utils.common import trace
 from settings import Settings
-from config.constants import FULL_ALBUM_MIN_DURATION_S, NO_VIDEO_SENTINEL, PROJECT_ROOT, YOUTUBE_REGION
+from config.constants import (
+    FULL_ALBUM_MIN_DURATION_S, NO_VIDEO_SENTINEL, PROJECT_ROOT, YOUTUBE_REGION, YTDLP_SEARCH_TIMEOUT,
+)
 from utils.database.song_kinds import strip_full_album_marker
 import json
 from utils.common.artist_credits import split_synonyms
@@ -44,6 +46,11 @@ CLIENT_SECRET_PATH = str(PROJECT_ROOT / ".secrets" / "client_secret.json")
 
 class QuotaExceededError(Exception):
     """The YouTube Data API's daily quota is used up: stop for today, keep the progress."""
+
+
+class SearchUnavailable(Exception):
+    """yt-dlp's search didn't answer (timed out, no binary): nothing is known
+    about the song's video - not the same as finding none."""
 
 # Dedicated, always-on log file for the "reuse/validate/persist
 # Song.youtube_video_id" flow in create_yt_playlist() — separate from the
@@ -215,6 +222,9 @@ MIN_RELEVANCE = 0.5
 # containment rather than a raw ratio — clears at least ~0.5 in every case
 # checked).
 MIN_ARTIST_RELEVANCE = 0.35
+# The artist_relevance below which a title only contained in the candidate's
+# (not alike as a whole) doesn't count - score_result()
+CONTAINED_TITLE_MIN_ARTIST_RELEVANCE = 0.75
 
 # Unicode ranges for scripts written without spaces between words/characters
 # (hiragana/katakana, CJK ideographs, hangul syllables). Titles in these
@@ -985,14 +995,15 @@ def score_result(
         # exactly-punctuated album reupload before its quality was compared.
         expected_title_normalized = _collapse_repeated_letters(fold_diacritics(_drop_punctuation(expected_title)))
         candidate_clean_normalized = _collapse_repeated_letters(fold_diacritics(_drop_punctuation(candidate_clean)))
+        title_similarity = max(similarity(expected_title, candidate_clean),
+                               similarity(expected_title_normalized, candidate_clean_normalized))
         relevance = max(
-            similarity(expected_title, candidate_clean),
+            title_similarity,
             _text_containment(expected_title, candidate_clean),
-            similarity(expected_title_normalized, candidate_clean_normalized),
             _text_containment(expected_title_normalized, candidate_clean_normalized),
         )
     else:
-        relevance = 0.0
+        relevance = title_similarity = 0.0
     if any(_keyword_present(kw, candidate_title.lower()) for kw in NOT_THE_SONG_KEYWORDS):
         relevance = 0.0
 
@@ -1015,6 +1026,12 @@ def score_result(
                 [[name, *split_synonyms(syn)] for name, syn in main_artists], credit_haystack
             ),
         )
+    # A title found only inside a longer one counts when the artist is named
+    # too: "Ocean" inside "Alice is afraid of the ocean" (TizandKev), with
+    # "Alice" alone 0.54 alike to "Alice & the Mountain", won the search for
+    # that song (2026-12-04) - the artist's own upload wasn't among the hits
+    if artist_relevance < CONTAINED_TITLE_MIN_ARTIST_RELEVANCE:
+        relevance = title_similarity
 
     # Title-only text for most keyword scanning. Uploader-supplied `tags`
     # are much noisier than they first looked: real case, "Elvis Crespo -
@@ -1169,7 +1186,7 @@ def _select_best_candidate(
     return best_id, best_relevance, is_official
 
 
-def _run_ytdlp_search(query: str, max_results: int, timeout: int = 30):
+def _run_ytdlp_search(query: str, max_results: int, timeout: int = YTDLP_SEARCH_TIMEOUT):
     """One yt-dlp `--dump-json` search attempt. Returns the completed process,
     or None on timeout/missing-binary (a real failure, not worth retrying)."""
     try:
@@ -1207,7 +1224,7 @@ def _log_ytdlp_errors(query: str, result) -> None:
 
 def _search_video_ytdlp_once(
     artist: str, title: str, max_results: int, artist_synonyms: str | None, max_attempts: int,
-    artist_credits: dict | None = None, full_album: bool = False,
+    artist_credits: dict | None = None, full_album: bool = False, raise_unavailable: bool = False,
 ) -> tuple[str | None, float, bool]:
     """One yt-dlp search-and-score attempt for one exact title string.
 
@@ -1263,7 +1280,10 @@ def _search_video_ytdlp_once(
     for attempt in range(max_attempts):
         result = _run_ytdlp_search(query, max_results)
         if result is None:
-            return None, 0.0, False  # timeout/missing binary — not a transient case, don't retry
+            # timeout/missing binary — not a transient case, don't retry
+            if raise_unavailable:
+                raise SearchUnavailable(query)
+            return None, 0.0, False
         if result.stdout.strip():
             break
         if attempt + 1 < max_attempts:
@@ -1334,11 +1354,14 @@ def search_video_ytdlp(
     artist_credits: dict | None = None,
     title_latin: str | None = None,
     full_album: bool = False,
+    raise_unavailable: bool = False,
 ) -> str | None:
     """Search YouTube using yt-dlp (no API quota used). See
     _search_video_ytdlp_once() for the actual search-and-score logic.
     `full_album`: the song is a whole album (songs.kind) - a "full album"
     video at least FULL_ALBUM_MIN_DURATION_S long is searched for.
+    `raise_unavailable`: a search yt-dlp didn't answer raises
+    SearchUnavailable instead of returning None (found nothing).
 
     `language` (the songs table's `language` column) enables a second
     attempt with the title transliterated into the other script — triggered
@@ -1355,7 +1378,7 @@ def search_video_ytdlp(
     """
     return _search_with_alternative_titles(
         lambda t: _search_video_ytdlp_once(artist, t, max_results, artist_synonyms, max_attempts, artist_credits,
-                                           full_album),
+                                           full_album, raise_unavailable),
         title, language, title_latin, "yt-dlp")
 
 

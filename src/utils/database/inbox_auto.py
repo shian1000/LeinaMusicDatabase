@@ -144,7 +144,8 @@ def link_verdict(case) -> tuple[str | None, str | None]:
         return None, ("Leina Radio suggested no video" if not case.our_video_id
                       else "Leina Radio suggested no video, only our search found one")
     if not case.our_video_id:
-        return None, "our search found nothing to compare Leina Radio's suggestion with"
+        return None, ("our search didn't answer (yt-dlp timed out) - searched again next time" if case.search_failed
+                      else "our search found nothing to compare Leina Radio's suggestion with")
     if case.our_video_id not in suggested:
         return None, "Leina Radio's suggestion and our search found different videos"
     plays = case.plays.get(case.our_video_id)
@@ -256,16 +257,21 @@ def link_blocker(case) -> str | None:
 def link_facts(case, sender: str | None, permitted: bool) -> dict:
     """A link case's facts (constants.AUTOMATION_QUESTIONS), about _link_video()."""
     video = _link_video(case)
-    shown = {r.video_id: r for r in case.replacements}.get(video)
+    # YouTube's own title and channel (check_link_cases()), else as Leina
+    # Radio sent them - our search's video has only the former
+    suggested = {r.video_id: r for r in case.replacements}.get(video)
+    listed = case.videos.get(video) or {}
+    title = listed.get("title") or getattr(suggested, "title", None)
+    channel = listed.get("channel") or getattr(suggested, "channel", None)
     artist = normalize(case.song.artist.name) if case.song is not None else ""
     return {
         "same_video": bool(case.our_video_id) and case.our_video_id in {r.video_id for r in case.replacements},
         "suggested_by_leina_radio": bool(case.replacements),
         "our_search_found": bool(case.our_video_id),
         "plays": case.plays.get(video),
-        "video_title_similarity": (round(similarity(shown.title, case.song.title), 3)
-                                   if shown and shown.title and case.song is not None else None),
-        "channel_is_artist": artist in normalize(shown.channel) if shown and shown.channel and artist else None,
+        "video_title_similarity": (round(similarity(title, case.song.title), 3)
+                                   if title and case.song is not None else None),
+        "channel_is_artist": artist in normalize(channel) if channel and artist else None,
         "logged_in": sender is not None, "sender_may_correct": permitted, "reports": len(case.reports),
     }
 

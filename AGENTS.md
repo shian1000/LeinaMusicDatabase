@@ -219,7 +219,9 @@ non-trivial work in that area.
   session)`, so a failed commit leaves the case open; ids in a phone file are checked to be numbers;
   `check_link_cases()` keeps every checked video's YouTube title and channel - the snippet of its one
   `videos_exist_via_api(details=)` call - in the case's `videos` and `auto_checks.json`, shown next
-  to every link in the review);
+  to every link in the review, and read by `link_facts()` for our search's video too, which Leina
+  Radio sent nothing about; a search yt-dlp didn't answer is the case's `search_failed`, never
+  "found nothing", and isn't saved, so the next pass searches again);
   `inbox_field_corrections.py` does the same for the phone's field corrections (title, year, an
   artist's origin, an album's title, a YouTube link or music video set by hand, ...; the song's
   artist, `songs.artist_id`, comes as a name and credits only that song to the artist of that name
@@ -414,7 +416,8 @@ non-trivial work in that area.
   goes into files). A title's credit is read by `utils/common/cover_names.py`: sanitize's `cover_credit`
   step for what comes in, Manage database → "Find covers" (`utils/ui/cover_review.py`, `find_covers()`,
   `cover_checked` marker) for stored songs - a title saying only "cover" is asked about right there
-  (`name_cover()`, "-" = not a cover, marked checked) - and Song actions → "Set covered artist" by hand.
+  (`name_cover()`, "-" = not a cover, marked checked; an unbracketed "cover" with more title words
+  after it, not "of" / "by", is a verb: "Cover My Face") - and Song actions → "Set covered artist" by hand.
   `songs.cover_translated` (migration 0026, 1 = words of its own in another language: Mistmorn's
   Ukrainian "Дарма" of "Never Meant"): ticked in one list after every way of marking a cover, and
   Song actions → "Set translated cover" (`cover_review.tick_translated()`, which offers to forget the
@@ -805,7 +808,9 @@ non-trivial work in that area.
   for the other: a loose "already exists" in the import would skip genuinely new songs. The import's
   `find_existing_song()` takes a stored title only with a bracket or trailing junk more ("Engel" is
   "Engel (Remastered)"), never one merely containing it: "Drzewa" was "Dlaczego drzewa nic nie
-  mówią" until 2026-11-12, and a folder playlist gave that song another one's video.
+  mówią" until 2026-11-12, and a folder playlist gave that song another one's video. A word's
+  "-in'" counts as "-ing" there ("Singin' That Rock'n'roll" is "Singing that rock'n'roll", which the
+  owner was asked about, answered no and got twice, 2026-12-08).
   `folder_playlist.py` is Users → Enter user database → "Create playlist from folder". It puts
   every mp3 in alphabetical path order. Files with no song are walked through one by one (name,
   folder, what was read). For each, the user can search by title across all artists

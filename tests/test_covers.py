@@ -30,7 +30,8 @@ def test_read_cover(artist, title, expected):
     assert (reading.title, reading.covered, reading.performer) == expected
 
 
-@pytest.mark.parametrize("title", ["Recover", "Twinz (Deep Cover ’98)", "Discovery", "Take Cover", None])
+@pytest.mark.parametrize("title", ["Recover", "Twinz (Deep Cover ’98)", "Discovery", "Take Cover", "Cover My Face",
+                                   None])
 def test_not_a_cover(title):
     assert read_cover("A", title) is None
 

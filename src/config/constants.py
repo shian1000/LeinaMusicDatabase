@@ -492,6 +492,10 @@ YTDLP_PYPI_URL = "https://pypi.org/pypi/yt-dlp/json"
 YTDLP_UPDATE_CHECK_TIMEOUT = 10
 # pip installing it, offered at startup: a stalled download mustn't keep the app from opening
 YTDLP_INSTALL_TIMEOUT = 300
+# One "ytsearch" with --dump-json reads every hit in full (YouTube's JS
+# challenge, ~3.5 s each): 8 hits took 28.6 s on 2026-12-08, and the old 30 s
+# cut "Amy Macdonald - This Is the Life" off as if it had found nothing
+YTDLP_SEARCH_TIMEOUT = 90
 # Country (ISO 3166-1 alpha-2) the database's YouTube links have to play in -
 # a video region-blocked here counts as not playing (videos_exist_via_api())
 YOUTUBE_REGION = "PL"

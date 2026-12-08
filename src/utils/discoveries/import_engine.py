@@ -691,6 +691,11 @@ def find_existing_song(title: str, artist_songs: list, duration_s: int | None = 
         # "ft. X" tells a version apart ("No Scrubs ft. Joanna Jones" isn't
         # "No Scrubs"); feat_artists does that once it moved (_with_feats())
         exact = next((s for s in artist_songs if normalize(strip_feat_credits(s.title)) == key), None)
+    if exact is None and _DROPPED_G.search(f"{title} " + " ".join(s.title or "" for s in artist_songs)):
+        # "Singin' That Rock'n'roll" is "Singing that rock'n'roll" (2026-12-08:
+        # asked, answered no, added twice)
+        full_key = normalize(_with_g(title))
+        exact = next((s for s in artist_songs if normalize(_with_g(s.title)) == full_key), None)
     if exact is None and title_has_full_album_marker(title):
         # "Migration (Full Album)" is the full album "Migration"
         album_key = normalize(strip_full_album_marker(title))
@@ -704,6 +709,14 @@ def find_existing_song(title: str, artist_songs: list, duration_s: int | None = 
     return next((s for s in artist_songs
                  if key in {_title_core(t, drop_feat=False, drop_the=False) for t in (s.title, title_with_version(s))}),
                 None)
+
+
+# A word's "-ing" written "-in'" ("Singin'", "Rockin'")
+_DROPPED_G = re.compile(r"(?<=\w)in['’`](?!\w)", re.IGNORECASE)
+
+
+def _with_g(title: str) -> str:
+    return _DROPPED_G.sub("ing", title or "")
 
 
 # What separates an artist from the title inside a tag's title field

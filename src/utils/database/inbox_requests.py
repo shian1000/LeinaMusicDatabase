@@ -295,6 +295,9 @@ class LinkCase:
     # Those the Data API lists as a live / upcoming stream or 0 s long: never "plays"
     streams: list = field(default_factory=list)
     our_video_id: str | None = None
+    # Our search didn't answer (yt-dlp timed out): our_video_id says nothing,
+    # and the check isn't kept, so the next pass searches again
+    search_failed: bool = False
     # Every checked video's {"title", "channel"} as YouTube's Data API lists them (none without it)
     videos: dict = field(default_factory=dict)
     checked_at: str | None = None  # when the above was filled; None = not checked
@@ -753,7 +756,9 @@ def save_case_checks(cases: list, merge: bool = False) -> None:
             entry["facts"] = case.auto_facts  # for the decision log, with the owner's answer
         if getattr(case, "checked_at", None):
             entry.update(checked_at=case.checked_at, plays=case.plays)
-        if isinstance(case, LinkCase) and case.checked_at:
+        if isinstance(case, LinkCase) and case.search_failed:
+            entry.pop("checked_at", None)  # searched again next time
+        elif isinstance(case, LinkCase) and case.checked_at:
             entry.update(our_video_id=case.our_video_id, dead_still_plays=case.dead_still_plays,
                          streams=case.streams, videos=case.videos)
         checks[case.key] = entry
@@ -1010,7 +1015,7 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
     Returns counts for the screen: {"api": bool, "blocked": n, "marked": n}
     (n videos newly found bad)."""
     from utils.youtube.manage_youtube_playlists import (
-        search_video_ytdlp, video_playability, videos_exist_via_api,
+        SearchUnavailable, search_video_ytdlp, video_playability, videos_exist_via_api,
     )
 
     if not cases:
@@ -1021,14 +1026,16 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
         if on_case:
             on_case(i, case)
         song = case.song
+        case.search_failed = False
         try:
             found = search_video_ytdlp(
                 song_main_artist_label(song), search_title(song),
                 artist_synonyms=artist_match_synonyms(song.artist), language=song.language,
                 artist_credits=song_artist_credits(song), title_latin=song.title_latin,
-                full_album=is_full_album(song) and not song.project_id,
+                full_album=is_full_album(song) and not song.project_id, raise_unavailable=True,
             )
         except Exception as exc:
+            case.search_failed = True
             flog(f"Search for inbox request {song.artist.name} - {song.title} failed: {exc}")
             found = None
         if found == case.dead_video_id or bad_videos.why(found, case.song_id):

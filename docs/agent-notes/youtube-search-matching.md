@@ -392,7 +392,12 @@ Two mechanisms fix this, together:
 
 Relevance is `max(similarity(...), containment(...))`, gated by `_min_relevance_for(title)` — a
 per-title dynamic value, not the flat `MIN_RELEVANCE` constant (that constant is only the floor,
-used as-is for long/distinctive titles).
+used as-is for long/distinctive titles). Containment counts only when the artist is named too
+(`artist_relevance` ≥ `CONTAINED_TITLE_MIN_ARTIST_RELEVANCE`, 0.75), else relevance is the
+similarity alone: "Alice & the Mountain - Ocean" picked "Alice is afraid of the ocean"
+(TizandKev) - "Ocean" contained, "Alice" alone 0.54 alike, over `MIN_ARTIST_RELEVANCE` - while the
+artist's Topic upload wasn't among yt-dlp's 8 hits at all (2026-12-04). Every regression case
+names its artist, so the suite didn't move.
 
 ## Why channel/uploader is part of scoring
 
@@ -1008,6 +1013,13 @@ to the Data API, which only had the `"(live Frytka Off)"` reupload to offer — 
 case above), but returned **7** good candidates, including the correct Topic-channel upload,
 moments later on an identical retry with the same query. One cheap retry is enough to survive a
 momentary hiccup; a real, sustained outage still falls through to the API fallback as before.
+
+A timeout is not retried and is not "found nothing" either: a search `--dump-json` reads every hit
+in full (YouTube's JS challenge, ~3.5 s a video), 8 hits took 28.6 s on 2026-12-08, and the old
+30 s limit cut "Amy Macdonald - This Is the Life" off - its official video was the first hit. The
+limit is `YTDLP_SEARCH_TIMEOUT` (90 s). A caller that must tell the two apart passes
+`raise_unavailable=True` and gets `SearchUnavailable` (the inbox's `check_link_cases()`: the
+case's `search_failed`, shown as such, its check not saved so the next pass searches again).
 
 ## Age-restricted content is excluded from YouTube search results even for an authenticated request
 

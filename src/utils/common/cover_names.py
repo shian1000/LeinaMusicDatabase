@@ -16,6 +16,8 @@ _COVER_RE = re.compile(_COVER, re.IGNORECASE)
 # "Twinz (Deep Cover '98)" is that song's name
 _NOT_A_COVER_RE = re.compile(r"(?<!\w)(?:deep|under|take)\s+cover(?!\w)|(?<!\w)cover\s+(?:me|up)(?!\w)", re.IGNORECASE)
 _BRACKET_RE = re.compile(YOUTUBE_BRACKETED)
+# "Cover My Face": the word in the middle of the title's words is a verb
+_COVER_IN_WORDS_RE = re.compile(rf"{_COVER}\s+(?!of\b|by\b)\w", re.IGNORECASE)
 _COVERED_BY_RE = re.compile(r"^\s*cover(?:ed)?\s+by\s+(.+?)\s*$", re.IGNORECASE)
 _COVER_FIRST_RE = re.compile(rf"^\s*{_COVER}\s+(?:of\s+)?(.+?)\s*$", re.IGNORECASE)
 _NAME_THEN_COVER_RE = re.compile(rf"^(.*?)\s*{_COVER}(.*)$", re.IGNORECASE | re.DOTALL)
@@ -118,7 +120,7 @@ def read_cover(artist: str | None, title: str | None,
             return reading
     trailing = _TRAILING_COVER_RE.match(title)
     if not trailing:
-        return CoverReading(title)
+        return None if _COVER_IN_WORDS_RE.search(_BRACKET_RE.sub(" ", title)) else CoverReading(title)
     before = trailing[1].rstrip(_EDGES)
     words = before.split()
     while words and words[-1].lower() in _STYLE_WORDS:
