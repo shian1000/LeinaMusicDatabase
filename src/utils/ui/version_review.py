@@ -64,7 +64,10 @@ def review_versions() -> None:
                         checked=lambda proposal: proposal.certain, rule="versions",
                         facts=lambda p: {"certain": p.certain, "kind": p.kind, "has_original": p.original is not None},
                         later=lambda p: Question("versions", [p.song.id], plain(_proposal_title(p)),
-                                                 "Mark it as this version?"))
+                                                 "Mark it as this version?", saves="version", proposals=[(
+                                                     plain(_proposal_title(p)),
+                                                     {"kind": p.kind, "label": p.label, "title": p.title,
+                                                      "original": p.original.id if p.original else None})]))
     if picked is None:
         submit_global_database_session()
         say("Cancelled, the songs listed aren't marked as checked.")

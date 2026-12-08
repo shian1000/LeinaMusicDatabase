@@ -37,6 +37,7 @@ from sqlalchemy.orm import declarative_base
 
 from config.constants import (
     LANGUAGE_INSTRUMENTAL,
+    LANGUAGE_UNKNOWN,
     LYRICS_LATIN_DEFAULT,
     LYRICS_LATIN_ROMANIZE,
     LYRICS_LATIN_RULES_VERSION,
@@ -238,6 +239,20 @@ def mark_instrumental(songs) -> None:
     again. Caller commits (music.db)."""
     for song in songs:
         song.language = LANGUAGE_INSTRUMENTAL
+
+
+def album_instrumental_shares(music_session) -> dict[int, tuple[float, int]]:
+    """{album id: (the share of its songs with a known language that are
+    instrumental, how many such songs)} - for the instrumental question's
+    facts: a jazz album's other tracks say more than one module's "no words"."""
+    counts: dict[int, list[int]] = {}
+    rows = music_session.query(Song.album_id, Song.language).filter(
+        Song.album_id.isnot(None), Song.language.isnot(None), Song.language.notin_(("", LANGUAGE_UNKNOWN)))
+    for album_id, language in rows:
+        count = counts.setdefault(album_id, [0, 0])
+        count[0] += language == LANGUAGE_INSTRUMENTAL
+        count[1] += 1
+    return {album_id: (instrumental / songs, songs) for album_id, (instrumental, songs) in counts.items()}
 
 
 def songs_missing_lyrics(music_session, lyrics_session, module_ids, now: datetime | None = None) -> list:

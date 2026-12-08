@@ -22,10 +22,13 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-from config.constants import (COMPILATION_ARTIST_NAMES, GENRE_ARTIST_MIN_OFFER_SONGS, GENRE_ARTIST_MIN_SHARE,
-                              GENRE_MAX_PER_SONG, PLACEHOLDER_TAG_ARTISTS, GENRE_SYNONYMS, GENRE_VOCABULARY_FILE)
+from sqlalchemy import or_
+
+from config.constants import (ALBUM_TYPE_COMPILATION, COMPILATION_ARTIST_NAMES, GENRE_ARTIST_MIN_OFFER_SONGS,
+                              GENRE_ARTIST_MIN_SHARE, GENRE_MAX_PER_SONG, GENRE_NOT_STYLES, PLACEHOLDER_TAG_ARTISTS,
+                              GENRE_SYNONYMS, GENRE_VOCABULARY_FILE, SINGLES_ALBUM)
 from utils.common.normalizer import normalize
-from utils.database.datatables import Artist, Song
+from utils.database.datatables import Album, Artist, Song
 
 SEPARATORS = (",", ";")
 
@@ -137,27 +140,41 @@ def artist_genres(session) -> dict[int, Counter]:
     """{artist id: Counter(genre: songs, "": songs with a genre)} of the songs
     with a genre, by their main artist. Not a stand-in for nobody ("Unknown
     Artist", "Various Artists"): its songs share nothing but not being known."""
+    return _genre_counts(session.query(Song.artist_id, Song.genre, Artist.name)
+                         .join(Artist, Song.artist_id == Artist.id).filter(Song.genre.isnot(None), Song.genre != ""))
+
+
+def album_genres(session) -> dict[int, Counter]:
+    """The same by album id, of real albums only: not "Singles", not a
+    compilation (its songs come from anywhere), nor a stand-in artist's."""
+    return _genre_counts(session.query(Song.album_id, Song.genre, Artist.name)
+                         .join(Artist, Song.artist_id == Artist.id).join(Album, Song.album_id == Album.id)
+                         .filter(Song.genre.isnot(None), Song.genre != "", Song.album != SINGLES_ALBUM,
+                                 or_(Album.type.is_(None), Album.type != ALBUM_TYPE_COMPILATION)))
+
+
+def _genre_counts(rows) -> dict[int, Counter]:
+    """(key, genres, artist name) rows -> {key: Counter(genre: songs, "": songs)}."""
     counts: dict[int, Counter] = {}
-    rows = session.query(Song.artist_id, Song.genre, Artist.name).join(Artist, Song.artist_id == Artist.id) \
-        .filter(Song.genre.isnot(None), Song.genre != "")
-    for artist_id, value, name in rows:
+    for key, value, name in rows:
         if normalize(name) in _NOBODY:
             continue
-        artist = counts.setdefault(artist_id, Counter())
-        artist[""] += 1
-        artist.update(set(split_genres(value)))
+        group = counts.setdefault(key, Counter())
+        group[""] += 1
+        group.update({genre for genre in split_genres(value) if genre not in GENRE_NOT_STYLES})
     return counts
 
 
 _NOBODY = {normalize(name) for name in (*PLACEHOLDER_TAG_ARTISTS, *COMPILATION_ARTIST_NAMES)}
 
 
-def artist_genre_proposal(counts: Counter | None) -> tuple[str, float, int] | None:
-    """(the genres at least GENRE_ARTIST_MIN_SHARE of the artist's songs with
-    a genre have, the main one first; the share of the main one; how many
-    songs with a genre the artist has), or None."""
+def artist_genre_proposal(counts: Counter | None, min_songs: int = GENRE_ARTIST_MIN_OFFER_SONGS
+                          ) -> tuple[str, float, int] | None:
+    """(the genres at least GENRE_ARTIST_MIN_SHARE of the artist's (or the
+    album's, album_genres()) songs with a genre have, the main one first; the
+    share of the main one; how many songs with a genre it has), or None."""
     songs = (counts or {}).get("", 0)
-    if songs < GENRE_ARTIST_MIN_OFFER_SONGS:
+    if songs < min_songs:
         return None
     ranked = [(genre, count) for genre, count in counts.most_common() if genre and count / songs >= GENRE_ARTIST_MIN_SHARE]
     if not ranked:

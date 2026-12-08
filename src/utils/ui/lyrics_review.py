@@ -8,6 +8,7 @@ offered to be marked instrumental."""
 from dataclasses import asdict
 
 import pyperclip
+from sqlalchemy.orm import object_session
 import questionary
 
 from config.constants import LYRICS_MISS_REJECTED, LYRICS_SOURCE_MANUAL
@@ -20,6 +21,7 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.database.lyrics_store import (
     Lyrics,
+    album_instrumental_shares,
     forget_lookups,
     is_instrumental,
     lyrics_db_session,
@@ -161,8 +163,17 @@ def _offer_instrumental(lyrics_session, wordless: list) -> None:
         song, match = pair
         return f"{_label(song)}" + (f"  [instrumental, says {match.module_id}]" if match else "")
 
+    music_session = object_session(wordless[0][0])  # none for songs not stored (tests)
+    shares = album_instrumental_shares(music_session) if music_session is not None else {}
+
+    def facts(pair) -> dict:
+        song, match = pair
+        share, songs = shares.get(song.album_id, (None, 0))
+        return {"source_says_instrumental": match is not None, "genres": song.genre or None,
+                "album_instrumental_share": round(share, 3) if share is not None else None, "album_songs": songs}
+
     selected = tick_items("Mark as instrumental:", wordless, label, checked=lambda pair: pair[1] is not None,
-                          rule="lyrics_instrumental", facts=lambda pair: {"source_says_instrumental": pair[1] is not None},
+                          rule="lyrics_instrumental", facts=facts,
                           later=lambda pair: _lyrics_question(
                               pair[0], "No lyrics anywhere" + (f", {pair[1].module_id} says it has no words"
                                                                if pair[1] else "") + " - is it instrumental?",

@@ -229,6 +229,8 @@ AUTOMATION_RULE_LABELS = {
     "spell_check_title": "Spell check: retitle a song as MusicBrainz spells it",
     "years_unsure": "Fill missing years: save a year only an unsure source gave (a YouTube video's date, a "
                     "year in the title, a project's release)",
+    "genres_album_songs": "Fill missing genres: give a song no sure source knew the genres the other songs of "
+                          "its album share (only those nearly all of them have)",
     "genres_artist_songs": "Fill missing genres: give a song nothing else knew the genres of its artist's other "
                            "songs in the database (only those nearly all of them share)",
     "genres_artist": "Fill missing genres: give a song its artist's genres when MusicBrainz has none for the "
@@ -380,6 +382,10 @@ AUTOMATION_QUESTIONS = {
         "years_later": ("how many years later the stored one is", FACT_NUMBER),
         "songs": ("how many songs get it", FACT_NUMBER),
         "album": ("an album's songs (not a single)", FACT_YES_NO)}),
+    "genres_album_songs": ("Fill missing genres: the genres of the other songs of the song's album", {
+        "genres": ("the genres", FACT_TEXT),
+        "album_songs": ("how many of the album's other songs have a genre", FACT_NUMBER),
+        "share": ("the share of them with the main one (0-1)", FACT_NUMBER)}),
     "genres_artist_songs": ("Fill missing genres: the genres of the artist's other songs in the database", {
         "genres": ("the genres", FACT_TEXT),
         "artist_songs": ("how many of the artist's songs have a genre", FACT_NUMBER),
@@ -399,7 +405,11 @@ AUTOMATION_QUESTIONS = {
         "other_script": ("the text is in a script the song's language isn't written in", FACT_YES_NO),
         "length_difference_s": ("the recordings' lengths differ by (seconds)", FACT_NUMBER)}),
     "lyrics_instrumental": ("Fill missing lyrics: a song nothing had words for", {
-        "source_says_instrumental": ("a source says it has no words", FACT_YES_NO)}),
+        "source_says_instrumental": ("a source says it has no words", FACT_YES_NO),
+        "genres": ("the song's genres (jazz, ambient, downtempo...)", FACT_TEXT),
+        "album_instrumental_share": ("the share of its album's songs with a known language that are "
+                                     "instrumental (0-1)", FACT_NUMBER),
+        "album_songs": ("how many of its album's songs have a known language", FACT_NUMBER)}),
     "latin_forms": ("Fill in Latin forms: a suggested Latin form of a name in another alphabet", {
         "kind": ("whose name (artist / album / song)", FACT_TEXT),
         "system": ("the transcription (Russian, Ukrainian, Belarusian Lacinka, Bulgarian, Japanese (Hepburn), "
@@ -1093,6 +1103,14 @@ GENRE_ARTIST_TICK_SHARE = 0.8
 # genre_lookup_misses.json's key for the songs whose artist's genres the owner
 # turned down (not offered again)
 GENRE_ARTIST_SONGS_MISSES = "artist_songs"
+# A song no sure source knew is first offered the genres the other songs of
+# its album share (album_genres()), from this many such songs, ticked like an
+# artist's (GENRE_ARTIST_TICK_SHARE); turned-down ones kept under this key
+GENRE_ALBUM_MIN_SONGS = 3
+GENRE_ALBUM_SONGS_MISSES = "album_songs"
+# MusicBrainz tags on its genre list that say nothing of a song's style
+# ("non-music" on Cool Kids of Death's debut): never counted as a shared genre
+GENRE_NOT_STYLES = frozenset({"non-music"})
 # Each get_genre() module is asked up to this many of the song's (artist,
 # title) queries (discoveries_manager._lyrics_queries()) until it answers
 GENRE_MAX_QUERIES = 2

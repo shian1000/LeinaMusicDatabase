@@ -239,6 +239,16 @@ def apply_proposals(proposals: list[Proposal], held: dict | None = None) -> int:
     return applied
 
 
+def from_known_release(song) -> bool:
+    """Whether the song's album row is a release a store or MusicBrainz knows
+    (an id of theirs, or a tracklist read from one): then its album name and
+    its title are that release's, not junk - "The Anthology", "Gold" and
+    "Live at Carnegie Hall" were asked about song by song until 2026-12-08."""
+    album = getattr(song, "album_entry", None)
+    return album is not None and any((album.musicbrainz_release_group_id, album.itunes_collection_id,
+                                      album.deezer_album_id, album.spotify_album_id, album.total_tracks))
+
+
 def junk_title_fix(title: str | None) -> str | None:
     """The title without trailing junk ("Song (Official Video)" -> "Song",
     the "junk_phrases_any_bracket" step), or None when nothing changes."""

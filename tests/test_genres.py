@@ -103,6 +103,27 @@ def test_artist_genre_proposal():
     assert gn.artist_genre_proposal(gn.Counter({"": 3, "a": 1, "b": 1, "c": 1})) is None
 
 
+def test_album_genres_leave_out_singles_compilations_and_non_music(session):
+    # 2026-12-08: an album's other songs say what an unknown song of it is
+    # (Dream Theater's "Six Degrees..." - iTunes only said "metal")
+    from utils.database.datatables import Album
+    artist = Artist(name="Dream Theater")
+    album, best_of = Album(title="Six Degrees", artist=artist), Album(title="Greatest Hits", artist=artist,
+                                                                      type="compilation")
+    session.add_all([artist, album, best_of])
+    session.flush()
+    for title, genre, row in (("A", "progressive metal, non-music", album), ("B", "progressive metal", album),
+                              ("C", "progressive rock", album), ("D", "pop", best_of)):
+        session.add(Song(title=title, artist=artist, album=row.title, album_id=row.id, genre=genre))
+    session.add(Song(title="E", artist=artist, album="Singles", genre="pop"))
+    session.flush()
+    counts = gn.album_genres(session)
+    assert list(counts) == [album.id]
+    assert counts[album.id] == gn.Counter({"": 3, "progressive metal": 2, "progressive rock": 1})
+    assert gn.artist_genre_proposal(counts[album.id], 3) == ("progressive metal", 2 / 3, 3)
+    assert gn.artist_genre_proposal(counts[album.id], 4) is None
+
+
 def test_artist_genres_count_each_songs_genres_once(session):
     artist = Artist(name="Dżem")
     session.add_all([Song(title="A", artist=artist, genre="blues rock, rock"),
@@ -408,6 +429,7 @@ def _genre_step(monkeypatch, song):
     monkeypatch.setattr(gr, "save_misses", lambda misses: None)
     monkeypatch.setattr(gr, "known_genre_spellings", lambda session: {})
     monkeypatch.setattr(gr, "artist_genres", lambda session: {})
+    monkeypatch.setattr(gr, "album_genres", lambda session: {})
     monkeypatch.setattr(gr.MBStats, "reset", lambda: None)
     monkeypatch.setattr(gr.MBStats, "format_summary", lambda: "")
     looked_up = []

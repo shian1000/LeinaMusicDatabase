@@ -142,7 +142,8 @@ non-trivial work in that area.
   network, LRCLIB's 429) must raise, never return [] - [] is remembered as "doesn't know the song"
   (it was, 2026-11-12). Songs with `language` "zxx" (no words) or an instrumental version are never
   looked up; the run ends offering to mark the songs nothing had words for (ticked: those a source
-  says are instrumental). Filled by
+  says are instrumental; its facts also give the song's genres and its album's share of
+  instrumental songs, `lyrics_store.album_instrumental_shares()`, for the owner's rules). Filled by
   Fetch database data → Fill missing data → "Lyrics" (`utils/ui/lyrics_review.py`, also the last
   Run all step; Song actions → "Lyrics" shows one and looks it up again - `forget_lookups()` -,
   takes a pasted text or one read from a page the owner gives - `utils/discoveries/lyrics_pages.py`,
@@ -443,7 +444,8 @@ non-trivial work in that area.
   "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
   "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
   stored ones through Manage database → "Find versions" (`utils/ui/version_review.py`, `version_checked`
-  marker; checks.db's "versions" marks), Song actions → "Set version" by hand. The marker words
+  marker; checks.db's "versions" marks), Song actions → "Set version" by hand; its
+  pending questions carry the proposal and save it (`pending_review` saves `version`). The marker words
   (`_KIND_WORDS`, normalize()d: "akustinė versija" is "akustine versija") cover the catalog's
   languages, not only Polish and English (Lithuanian #9250 stayed a plain song until 2026-12-03);
   a new word is measured on the catalog first, and changing them makes Find versions ask again
@@ -500,7 +502,8 @@ non-trivial work in that area.
   the timer / `run-all` with no rule or answer taking it (owner, 2026-12-03): kept with the label,
   question, proposals (label, value), whether a value may be typed, the facts and `saves` (how an
   answer is saved, `utils/ui/pending_review.SAVES`; None = the step asks it again). `done_ids()`
-  counts them, so the step neither asks nor looks the item up again; Manage database → "Pending
+  counts them, so the step neither asks nor looks the item up again (nor does a rule added
+  later reach them: send them back with "again", 2026-12-08); Manage database → "Pending
   questions (N)" (`pending_review.py`, mdcli `pending`) answers them through the step's own saves
   (`apply_answer()`: save + `settle()` = mark done, dismiss = mark, "again" = `forget()`); a
   question whose value got filled in since, or whose items are gone, settles itself when read.
@@ -540,7 +543,7 @@ non-trivial work in that area.
   `data/genre_lookup_misses.json`, so a new module asks every song once, an unticked answer counts
   as that module's miss; a song every module missed is then offered the genres half its artist's
   other songs share, `genres.artist_genre_proposal()` - from 2 such songs, never of a stand-in
-  artist like "Unknown Artist" (`PLACEHOLDER_TAG_ARTISTS`, `COMPILATION_ARTIST_NAMES`) -, own rule `genres_artist_songs`, off), the editor, Song actions →
+  artist like "Unknown Artist" (`PLACEHOLDER_TAG_ARTISTS`, `COMPILATION_ARTIST_NAMES`) -, own rule `genres_artist_songs`, off; before the never_sure list, the genres its album's other songs share, `genres.album_genres()`, rule `genres_album_songs`, off), the editor, Song actions →
   "Set genre", or a reviewed correction. Details: `docs/data-model.md`.
   `song_duplicates.py` — duplicate songs of one artist (titles differing only in spelling, a
   "feat." credit or a junk bracket like "(Visualiser)"; remix / cover / live brackets are songs of
@@ -1115,7 +1118,9 @@ non-trivial work in that area.
   title via `name_cleanup.junk_title_fix()` (plain suffix and bracket-wrapped, e.g. "Song Music Video" or
   "Song 《Official Music Video》" -> "Song" — any bracket pair, since uploaders also use CJK ones)
   with no confirmation, then queues whatever's still blacklisted (album/title) and asks about it in
-  one batch at the end (see the Coding conventions entry above). Its exact-phrase list,
+  one batch at the end - one question per artist + album for all its songs, and nothing about a
+  song whose album row a store / MusicBrainz knows (`name_cleanup.from_known_release()`: an id or
+  `total_tracks`; "The Anthology", "Gold" were real names asked song by song until 2026-12-08) (see the Coding conventions entry above). Its exact-phrase list,
   `TITLE_JUNK_SUFFIXES` (`constants.py`, applied by `sanitize.text.strip_trailing_junk_suffix()`),
   is shared with the YouTube playlist import, which uses it for *unbracketed* trailing junk
   ("Golden Official Lyric Video" -> "Golden"). The import's bracket-only lists
@@ -1502,7 +1507,7 @@ non-trivial work in that area.
   why MusicBrainz takes the earliest release and never a reissue (a release years after the
   recording first appeared anywhere), why other modules' years are held against that first
   appearance (`year_after_the_song()`: a store's date is its reissue's) and stored years checked against it (Years'
-  second step, `_check_stored_years()`, one request per album only when its songs share one stored year, else per song, `year_checked` marker), compilation words in every language and spans of years in
+  second step, `_check_stored_years()`, one request per album only when its songs share one stored year and it isn't a compilation (by type or name), else per song, `year_checked` marker), compilation words in every language and spans of years in
   `blacklist.txt` / `is_blacklisted_album()`, the last-resort fallbacks when every fetcher is empty (soundtrack-like artist "Tekken 5 OST" →
   artist name as album; a `SINGLES_MARKER` word like "cover"/"unplugged" → `SINGLES_ALBUM`), `google_search_fetcher.py`'s two look-alike failure modes (cookie consent vs. CAPTCHA — don't
   try to evade the latter), the three kinds of fetcher (Curl / Curl + API / Selenium), API modules off by default, how

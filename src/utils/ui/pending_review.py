@@ -88,6 +88,24 @@ def _save_cover(session, rows, value):
         name_cover(session, song, str(value).strip())
 
 
+def _save_version(session, rows, value):
+    """A version proposal ({"kind", "label", "title", "original"}, from Find
+    versions), or a typed kind ("live") with the marker read from the title."""
+    from utils.common.version_names import read_version
+    from utils.database.datatables import Song
+    from utils.database.versions import set_version
+    for song in rows:
+        if isinstance(value, dict):
+            original = session.get(Song, value["original"]) if value.get("original") else None
+            set_version([song], value["kind"], value.get("label"), original)
+            song.title = value.get("title") or song.title
+        else:
+            reading = read_version(song.title)
+            set_version([song], str(value).strip(), reading.label if reading else None, song.original)
+            if reading:
+                song.title = reading.title
+
+
 def _lyrics(value):
     from utils.database.lyrics_store import Lyrics
     return Lyrics(**value) if isinstance(value, dict) else Lyrics(plain=str(value), source=LYRICS_SOURCE_MANUAL)
@@ -145,6 +163,7 @@ SAVES = {
     "set_title": (_save_field("title"), None),
     "artist_name": (_save_artist_name, None),
     "covered_artist": (_save_cover, lambda song: song.covered_artist_id or song.covered_title),
+    "version": (_save_version, lambda song: song.version_kind),
 }
 
 

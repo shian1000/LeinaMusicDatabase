@@ -755,6 +755,18 @@ missed is offered its artist's genres from music.db (`genres.artist_genre_propos
 the artist's songs with a genre have; rule `genres_artist_songs`, off by default) - 323 songs got
 theirs that way on 2026-11-27, Fisz, Ørganek, Nosowska and Waglewski among them.
 
+Before the never_sure list, a song no sure source knew (an unsure match, nothing found, or every
+module missed before) is offered the genres the other songs of its album share
+(`genres.album_genres()`: real albums only - not "Singles", not a compilation, not a stand-in
+artist's; MusicBrainz's "non-music" tag, `GENRE_NOT_STYLES`, never counted; from
+`GENRE_ALBUM_MIN_SONGS` = 3 such songs; rule `genres_album_songs`, off by default). Why (2026-12-08):
+answering 59 genre pending questions by hand, nearly every answer was the album's other songs'
+genres - iTunes' "metal" / "pop" were too broad, and an artist's genres miss an album in another
+style (Bajm 1986 / 2000). An album is better evidence than the artist, so it comes first. Unticked
+items go on to the next lists (the list asks nothing for later itself); the owner's "no" is kept
+under `album_songs` in `genre_lookup_misses.json`. 1,102 of 2,613 genre pending questions then had
+such an album, 833 with one genre on half its songs.
+
 Tried and dropped for the ~580 songs left after that (2026-11-27): reading a genre out of the
 title or album name ("80's City Pop Mix", "【Eurobeat】") found one right genre and four wrong
 ones - "Nocturne", "Cyberpunk", "Mad" are genres on MusicBrainz's list too - so it isn't code;

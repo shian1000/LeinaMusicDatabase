@@ -6,9 +6,11 @@ lookup only fills songs with no genre.
 
 The lookup asks the get_genre() modules (Settings -> Discovery modules ->
 Genres) through discoveries_manager.discover_genre(): a sure source's
-(MusicBrainz's) song or album genres are saved at once; an artist's genres
-and the never_sure modules' (Wikipedia, iTunes, Google) are asked in one list
-at the end - only the artist's ticked. A module that had nothing for a song
+(MusicBrainz's) song or album genres are saved at once. A song left without
+is first offered the genres the other songs of its album share (one list,
+rule genres_album_songs); the rest - an artist's genres and the never_sure
+modules' (Wikipedia, iTunes, Google) - are asked in one list at the end, only
+the artist's ticked. A module that had nothing for a song
 isn't asked about it again (GENRE_LOOKUP_MISSES_FILE, per module), so a new
 module still asks every song once."""
 
@@ -17,11 +19,12 @@ from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.json_file import read_json, write_json
 from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now
 
-from config.constants import (GENRE_ARTIST_MIN_SONGS, GENRE_ARTIST_SONGS_MISSES, GENRE_ARTIST_TICK_SHARE,
-                              GENRE_LEVEL_ARTIST, GENRE_LOOKUP_MISSES_FILE, GENRE_MODULE_MAX_FAILURES)
+from config.constants import (GENRE_ALBUM_MIN_SONGS, GENRE_ALBUM_SONGS_MISSES, GENRE_ARTIST_MIN_SONGS,
+                              GENRE_ARTIST_SONGS_MISSES, GENRE_ARTIST_TICK_SHARE, GENRE_LEVEL_ARTIST, GENRE_LOOKUP_MISSES_FILE, GENRE_MODULE_MAX_FAILURES)
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.database.genres import (
+    album_genres,
     artist_genre_proposal,
     artist_genres,
     genre_key,
@@ -136,19 +139,25 @@ def fill_missing_genres() -> None:
     show(f"Saved the genre of {saved} song(s).")
     show(MBStats.format_summary())
 
+    # After the sure sources: what no module is sure of (or had at all) may be
+    # what the rest of its album has
+    from_album = _review_album_song_genres(session, [song for song, _ in unsure] + not_found
+                                           + [song for song in skipped if song.id not in left_lately],
+                                           known, misses)
+    unsure = [(song, match) for song, match in unsure if not song.genre]
     saved_unsure = _review_unsure_genres(session, unsure, known, names, misses)
     # Done, found or not - but an unsure genre nobody answered waits for the
     # owner (in the pending questions)
     waiting = {song.id for song, _ in unsure if not song.genre} if unattended_now() else set()
-    mark_done("genres", [song.id for song in looked_at if song.id not in waiting], session=session)
+    mark_done("genres", [song.id for song in looked_at + from_album if song.id not in waiting], session=session)
     # Every enabled module has had nothing for these
     known_to_none = [song for song in missing if not song.genre
                      and all(song.id in misses.get(module_id, ()) for module_id, _, _ in modules)]
     saved_artist = _review_artist_song_genres(session, known_to_none, known, misses)
     not_found = [song for song in not_found if not song.genre]
     typed = _type_missing(session, not_found, known) if not_found else 0
-    if saved_unsure or saved_artist or typed:
-        show(f"Saved {saved_unsure + saved_artist + typed} more.")
+    if from_album or saved_unsure or saved_artist or typed:
+        show(f"Saved {len(from_album) + saved_unsure + saved_artist + typed} more.")
     submit_global_database_session()
 
 
@@ -195,6 +204,44 @@ def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misse
         _remember_spellings(known, song.genre)
     submit_global_database_session()
     return len(selected)
+
+
+def _review_album_song_genres(session, songs: list, known: dict, misses: dict) -> list:
+    """One checkbox list of the genres the other songs of each song's album
+    share (album_genres(), GENRE_ALBUM_MIN_SONGS of them at least), ticked
+    when GENRE_ARTIST_TICK_SHARE of them have the main one; the songs saved
+    back. One left unticked goes on to the next lists (so it asks nothing for
+    later itself) and, turned down by the owner, isn't offered again."""
+    turned_down = misses.get(GENRE_ALBUM_SONGS_MISSES, set())
+    counts = album_genres(session)
+    if not counts:
+        return []
+    proposals = [(song, proposal) for song in dict.fromkeys(songs) if song.album_id and song.id not in turned_down
+                 and (proposal := artist_genre_proposal(counts.get(song.album_id), GENRE_ALBUM_MIN_SONGS))]
+    if not proposals:
+        return []
+    review_header(f"{len(proposals)} song(s) no sure source knew, offered the genres of their album's other songs",
+                  "The genres at least half of the album's other songs with a genre have, the main one first.",
+                  f"Pre-selected: {GENRE_ARTIST_TICK_SHARE:.0%}+ of them have the main one. "
+                  "Unticked ones go on to the next lists.")
+    selected = tick_items("Save these genres:", proposals,
+                          lambda pair: f"{_label(pair[0])}: {pair[1][0]}  ({pair[0].album}: "
+                                       f"{round(pair[1][1] * pair[1][2])}/{pair[1][2]} songs)",
+                          checked=lambda pair: pair[1][1] >= GENRE_ARTIST_TICK_SHARE, rule="genres_album_songs",
+                          facts=lambda pair: {"genres": pair[1][0], "album_songs": pair[1][2],
+                                              "share": round(pair[1][1], 3)})
+    if selected is None:
+        return []
+    if not unattended_now():
+        picked = {song.id for song, _ in selected}
+        misses.setdefault(GENRE_ALBUM_SONGS_MISSES, set()).update(
+            song.id for song, _ in proposals if song.id not in picked)
+        save_misses(misses)
+    for song, (genres, _, _) in selected:
+        set_song_genre(session, song, genres, known)
+        _remember_spellings(known, song.genre)
+    submit_global_database_session()
+    return [song for song, _ in selected]
 
 
 def _review_artist_song_genres(session, songs: list, known: dict, misses: dict) -> int:

@@ -144,14 +144,18 @@ def seek_nonsense_names(songs) -> set[int]:
     auto_fixed_titles = []
     waiting = set()
     strip_junk = is_enabled("junk_phrases_any_bracket", SOURCE_STORED)
+    albums = {}  # (artist, album) -> its correction: one question for all its songs
     for song in songs:
         queued = len(pending_corrections)
-        if is_blacklisted_album(song.album):
-            pending_corrections.append({
-                "song": song,
-                "field": "album",
-                "old_value": song.album,
-            })
+        known = name_cleanup.from_known_release(song)
+        junk_album = not known and is_blacklisted_album(song.album)
+        if junk_album:
+            key = (song.artist.name, song.album)
+            if key in albums:
+                albums[key]["songs"].append(song)
+            else:
+                albums[key] = {"song": song, "songs": [song], "field": "album", "old_value": song.album}
+                pending_corrections.append(albums[key])
 
         stripped_title = name_cleanup.junk_title_fix(song.title) if strip_junk else None
         if stripped_title:
@@ -159,14 +163,15 @@ def seek_nonsense_names(songs) -> set[int]:
             edit_db_entry(song, "title", stripped_title)
             auto_fixed_titles.append(f"'{old_title}' -> {YELLOW}'{stripped_title}'{RESET}")
 
-        if is_blacklisted_album(song.title):
+        if not known and is_blacklisted_album(song.title):
             pending_corrections.append({
                 "song": song,
+                "songs": [song],
                 "field": "title",
                 "old_value": song.title,
             })
         # Unattended, a junk field waits unmarked for someone to answer it
-        if unattended_now() and len(pending_corrections) > queued:
+        if unattended_now() and (junk_album or len(pending_corrections) > queued):
             waiting.add(song.id)
 
     if auto_fixed_titles:
@@ -174,8 +179,9 @@ def seek_nonsense_names(songs) -> set[int]:
                       *(f"  {change}" for change in auto_fixed_titles))
 
     def later(correction):  # left for the owner's pending questions
-        song, field = correction["song"], correction["field"]
-        return Question("clean_names", [song.id], f"{song.artist.name} - {song.title}"
+        song, field, others = correction["song"], correction["field"], len(correction["songs"]) - 1
+        return Question("clean_names", [s.id for s in correction["songs"]], f"{song.artist.name} - {song.title}"
+                        + (f" and {others} more" if others else "")
                         + (f" (album: {song.album})" if field == "album" else ""),
                         f"Its {field} '{correction['old_value']}' looks like junk - what should it be?",
                         saves=f"set_{field}", typed=True)
@@ -200,7 +206,9 @@ def seek_nonsense_names(songs) -> set[int]:
         # color-highlighted context are printed as a plain line above the
         # prompt instead of being folded into questionary's own message.
         if field == "album":
-            context = f"{song.artist.name} - {song.title} (album: {YELLOW}{song.album}{RESET})"
+            others = len(correction["songs"]) - 1
+            context = (f"{song.artist.name} - {song.title}" + (f" and {others} more song(s)" if others else "")
+                       + f" (album: {YELLOW}{song.album}{RESET})")
         else:
             context = f"{song.artist.name} - {YELLOW}{song.title}{RESET}"
         print(f"\n[{field.upper()}] {context}")
@@ -216,7 +224,8 @@ def seek_nonsense_names(songs) -> set[int]:
             if new_name == "":
                 print(f"Kept '{old_value}'")
             else:
-                edit_db_entry(song, "album", "" if new_name == "-" else new_name)
+                for each in correction["songs"]:
+                    edit_db_entry(each, "album", "" if new_name == "-" else new_name)
         else:
             new_name = input("Enter new title: ")
             if new_name == "":

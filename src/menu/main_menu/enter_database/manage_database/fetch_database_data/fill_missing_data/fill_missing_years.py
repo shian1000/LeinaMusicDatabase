@@ -10,7 +10,9 @@ from utils.ui.prompts import (ask_typed, ask_yes_no, decided, leave_for_later, s
                               unattended_now)
 from utils.database.database_getter import get_known_album_year, get_songs_missing_year
 from utils.database.database_management import edit_db_entry
+from utils.database.album_tracks import is_compilation
 from utils.database.datatables import Artist, Song
+from utils.common.text_utils import is_blacklisted_album
 from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.debug import slog
 from menu.song_actions import edit_songs_menu
@@ -46,6 +48,11 @@ def fill_missing_years(songs: list | None = None, entries: dict | None = None):
     if songs is None:
         touched += _check_stored_years(load_max_songs_per_fetch() - looked_up, {song.id for song in touched})
     _finish(touched)
+
+
+def _compilation(song) -> bool:
+    """A compilation by its album row's type or by its name ("The Anthology", "Greatest Hits")."""
+    return is_compilation(getattr(song, "album_entry", None)) or is_blacklisted_album(song.album)
 
 
 def _no_album(song) -> bool:
@@ -433,7 +440,8 @@ def _check_stored_years(room: int, skip: set) -> list:
 
     Grouped like step 1 (artist + album, a single or a song with no album
     alone), but an album gets one request (its first song asked) and one
-    change for all its songs only while they share one stored year. One
+    change for all its songs only while they share one stored year and it
+    isn't a compilation. One
     with several years is checked song by song, each changed on its own:
     then the album text is usually wrong for some of its songs (Kasabian's
     "Club Foot" 2004 under "West Ryder Pauper Lunatic Asylum" with "Fire"
@@ -453,8 +461,11 @@ def _check_stored_years(room: int, skip: set) -> list:
         if (song.id not in checked and not song.version_kind and song.project_id is None
                 and song.kind != SONG_KIND_FULL_ALBUM):
             groups[song.id if _no_album(song) else (song.artist.name, song.album)].append(song)
+    # A compilation's songs came out years apart: one song's first year isn't
+    # the others' (A Tribe Called Quest's "The Anthology" - all 18 offered 1993)
     groups = [part for group in groups.values()
-              for part in ([group] if len({song.year for song in group}) == 1 else [[song] for song in group])]
+              for part in ([group] if len({song.year for song in group}) == 1 and not _compilation(group[0])
+                           else [[song] for song in group])]
     if not groups:
         print("Every stored year has been checked against MusicBrainz.")
         return []
