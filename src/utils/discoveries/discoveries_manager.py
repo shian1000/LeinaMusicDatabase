@@ -19,6 +19,7 @@ from utils.discoveries.discovery_stats import record_invocation, record_success
 from config.constants import (
     ALBUM_EXTERNAL_ID_COLUMNS,
     DISCOVERY_ALBUM_TYPES,
+    TRACKLIST_ALBUM_TYPES,
     GENRE_LEVEL_ARTIST,
     GENRE_MAX_PER_SONG,
     GENRE_MAX_QUERIES,
@@ -1210,7 +1211,7 @@ def _tracklist_match(result, artist: str, album: str, module_id: str, module_nam
         year = None
     ids = result.album_ids if isinstance(result.album_ids, dict) else {}
     return TracklistMatch(matched_album.strip(), tracks, year,
-                          result.album_type if result.album_type in DISCOVERY_ALBUM_TYPES else None,
+                          result.album_type if result.album_type in TRACKLIST_ALBUM_TYPES else None,
                           {column: value for column, value in ids.items()
                            if column in ALBUM_EXTERNAL_ID_COLUMNS and _is_external_id(value)},
                           module_id, _genre_names(getattr(result, "genres", None)))

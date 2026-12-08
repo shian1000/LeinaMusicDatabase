@@ -16,6 +16,7 @@ from utils.common.text_utils import check_spelling
 from collections import Counter
 from config.constants import (
     ALBUM_TYPE_ALBUM,
+    ALBUM_TYPE_COMPILATION,
     ALBUM_TYPE_EP,
     ALBUM_TYPE_SOUNDTRACK,
     GENRE_LEVEL_ALBUM,
@@ -215,12 +216,26 @@ def _release_group_year(recordings, release) -> int | None:
     return min(years) if years else _extract_year(release.get("date"))
 
 
+def _secondary_types(release_group) -> list[str]:
+    """A release group's secondary types ("Compilation", "Live", ...):
+    musicbrainzngs names the key "secondary-type-list", the JSON of _mb_json()
+    "secondary-types" - read as the other one, a compilation passed for a
+    studio album (Fill incomplete albums filled "The Best Of Yugopolis",
+    2026-12-08)."""
+    release_group = release_group or {}
+    return release_group.get("secondary-type-list") or release_group.get("secondary-types") or []
+
+
 def _album_type(release) -> str | None:
-    """albums.type of a release, from its release group: only an album, an
-    EP or a soundtrack (see constants.DISCOVERY_ALBUM_TYPES)."""
+    """albums.type of a release, from its release group: an album, an EP, a
+    soundtrack or a compilation (the album lookups keep only
+    constants.DISCOVERY_ALBUM_TYPES, a tracklist a compilation too)."""
     release_group = release.get("release-group", {})
-    if "Soundtrack" in release_group.get("secondary-type-list", []):
+    types = _secondary_types(release_group)
+    if "Soundtrack" in types:
         return ALBUM_TYPE_SOUNDTRACK
+    if "Compilation" in types:
+        return ALBUM_TYPE_COMPILATION
     return {"Album": ALBUM_TYPE_ALBUM, "EP": ALBUM_TYPE_EP}.get(release_group.get("primary-type", ""))
 
 
@@ -230,7 +245,7 @@ _SECONDARY_TYPE_VERSION_KINDS = {"Live": VERSION_LIVE, "Remix": VERSION_REMIX}
 
 
 def _release_kind(release_group) -> str | None:
-    types = (release_group or {}).get("secondary-type-list") or []
+    types = _secondary_types(release_group)
     return next((kind for name, kind in _SECONDARY_TYPE_VERSION_KINDS.items() if name in types), None)
 
 
@@ -332,7 +347,7 @@ def _first_appearances(recordings, lone_compilations: bool = False) -> dict:
         for release in recording.get("release-list", []):
             year = _release_year(release)
             if year and year >= MIN_PLAUSIBLE_RELEASE_YEAR:
-                compilation = "Compilation" in release.get("release-group", {}).get("secondary-type-list", [])
+                compilation = "Compilation" in _secondary_types(release.get("release-group"))
                 dated[normalize(recording.get("title", ""))].append((year, compilation))
     first = {}
     for key, releases in dated.items():
@@ -399,8 +414,7 @@ def _release_is_eligible(release, artist: str | None = None) -> bool:
     # as the album of "Breakfast at Tiffanys")
     if not release_group.get("primary-type"):
         return False
-    secondary_types = release_group.get("secondary-type-list", [])
-    if any(t in _SKIPPED_SECONDARY_TYPES for t in secondary_types):
+    if any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(release_group)):
         return False
     return not is_blacklisted_album(_release_title(release), artist)
 
@@ -539,7 +553,7 @@ def _original_album_year(release, recording, year: int | None) -> int | None:
     years = [_extract_year(group.get("first-release-date")) for group in groups
              if title_resembles(title, group.get("title", ""), allow_subtitle=False)
              and group.get("primary-type") == primary
-             and not any(t in _SKIPPED_SECONDARY_TYPES for t in group.get("secondary-type-list", []))]
+             and not any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(group))]
     years = [y for y in years if y and MIN_PLAUSIBLE_RELEASE_YEAR <= y < year]
     return min(years, default=year)
 
@@ -851,7 +865,7 @@ def _genre_release_group(recordings: list, song) -> str | None:
     for recording in recordings:
         for release in recording.get("releases") or []:
             group = release.get("release-group") or {}
-            if group.get("id") and not group.get("secondary-types"):
+            if group.get("id") and not _secondary_types(group):
                 groups.append((group, release.get("title")))
     album = normalize(song.album) if song.album and song.album != SINGLES_ALBUM else None
     titles = {normalize(t) for t in song_titles(song)}
@@ -891,7 +905,7 @@ def _album_groups(artist: str, album: str) -> list[dict]:
                and (normalize(group.get("title", "")) == wanted or title_resembles(album, group.get("title", "")))]
     return sorted(fitting, key=lambda group: (normalize(group.get("title", "")) != wanted,
                                               group.get("primary-type") != "Album",
-                                              bool(group.get("secondary-types")),
+                                              bool(_secondary_types(group)),
                                               -int(group.get("score") or 0)))
 
 

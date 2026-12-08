@@ -682,6 +682,9 @@ ALBUM_TYPES = (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP, ALBUM_TYPE_SINGLE, ALBUM_TYPE_CO
 # rows are the one-song albums of "Singles" songs, which title matching skips.
 # Not compilation: the fetchers turn those down.
 DISCOVERY_ALBUM_TYPES = (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP, ALBUM_TYPE_SOUNDTRACK)
+# A tracklist lookup may also say the album is a compilation: Fill incomplete
+# albums then leaves it (album_tracks.update_album_row())
+TRACKLIST_ALBUM_TYPES = DISCOVERY_ALBUM_TYPES + (ALBUM_TYPE_COMPILATION,)
 # albums' ids of a release on another site (migration 0005), filled by the
 # album lookups (DiscoveryResult.album_ids) and kept by merges
 ALBUM_EXTERNAL_ID_COLUMNS = ("musicbrainz_release_group_id", "itunes_collection_id", "deezer_album_id",

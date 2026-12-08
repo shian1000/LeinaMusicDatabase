@@ -115,6 +115,21 @@ def test_musicbrainz_uses_a_stored_release_group_without_searching(monkeypatch):
     assert "release-group" not in asked
 
 
+def test_musicbrainz_says_a_stored_release_group_is_a_compilation(monkeypatch):
+    # _mb_json()'s JSON names them "secondary-types" (musicbrainzngs: "secondary-type-list"):
+    # read as the other key, "The Best Of Yugopolis" passed for a studio album (2026-12-08)
+    answers = {"release-group/rg": {"title": "The Best Of Yugopolis", "primary-type": "Album",
+                                    "secondary-types": ["Compilation"], "artist-credit": [{"name": "Yugopolis"}]},
+               "release": {"releases": [{"id": "r", "title": "The Best Of Yugopolis", "status": "Official"}]},
+               "release/r": {"media": [{"tracks": [{"number": "11", "title": "O nic nie pytaj"}]}]}}
+    monkeypatch.setattr(mb, "_mb_json", lambda url, params: answers[url.rsplit("/ws/2/", 1)[-1]])
+
+    result = mb.get_album_tracks("Yugopolis", "The Best Of Yugopolis", ids={"musicbrainz_release_group_id": "rg"})
+
+    assert result.album_type == "compilation"
+    assert dm._tracklist_match(result, "Yugopolis", "The Best Of Yugopolis", "mb", "MB").album_type == "compilation"
+
+
 def test_itunes_reads_the_collections_songs_with_discs(monkeypatch):
     def fake(url, params):
         if "search" in url:
@@ -217,6 +232,18 @@ def test_incomplete_albums_most_filled_first_leaving_out_checked_and_complete(se
     session.commit()
 
     assert [album.title for album in at.incomplete_albums(session, {rows["Checked"].id})] == ["Big", "Small"]
+
+
+def test_a_compilation_overrides_the_album_type_and_is_never_incomplete(session):
+    artist, songs = _fleetwood(session, Dreams="Greatest Hits")
+    album = songs["Dreams"].album_entry
+    album.type = "album"  # what an earlier lookup said
+
+    at.update_album_row(album, dm.TracklistMatch("Greatest Hits", _match().tracks, 1988, "compilation"))
+    session.commit()
+
+    assert album.type == "compilation"
+    assert at.incomplete_albums(session) == []
 
 
 # ==================== Fetch albums / Fill incomplete albums ====================
@@ -358,6 +385,20 @@ def test_fill_incomplete_albums_fills_an_album_with_fewer_songs_than_tracks(sess
     album = session.query(Album).filter_by(title="Rumours").one()
     assert sorted(song.track_number for song in album.songs) == [1, 2, 3, 4]
     assert at.incomplete_albums(session) == []  # whole now
+
+
+def test_fill_incomplete_albums_adds_nothing_from_a_compilation(session, importing, monkeypatch):
+    _fleetwood(session, Dreams="Rumours")
+    compilation = _match()
+    compilation.album_type = "compilation"
+    monkeypatch.setattr(dm, "discover_album_tracks",
+                        lambda artist, album, modules, ids=None: dm.TracklistSearch(compilation))
+    _tick_all(monkeypatch)
+
+    review.fill_incomplete_albums()
+
+    album = session.query(Album).filter_by(title="Rumours").one()
+    assert (album.type, [song.title for song in album.songs], importing) == ("compilation", ["Dreams"], [])
 
 
 # ==================== Leina Radio's album requests ====================

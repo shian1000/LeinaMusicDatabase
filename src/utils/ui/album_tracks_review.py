@@ -9,7 +9,7 @@ The plan itself: utils/database/album_tracks.py."""
 
 import questionary
 
-from config.constants import DONE_CHECK_ALBUM, SPELL_CHECKED_TRACKLIST_MODULE
+from config.constants import ALBUM_TYPE_COMPILATION, DONE_CHECK_ALBUM, SPELL_CHECKED_TRACKLIST_MODULE
 from utils.common.output import ok, review_header, say, warn
 from utils.database.album_tracks import (
     ON_ALBUM,
@@ -18,6 +18,7 @@ from utils.database.album_tracks import (
     album_ids,
     find_album_row,
     incomplete_albums,
+    is_compilation,
     new_song_entry,
     place_added_song,
     plan_album,
@@ -169,6 +170,8 @@ def fetch_album(artist_name: str, album_title: str, ids: dict | None = None) -> 
         return None
     update_album_row(album, search.match)
     submit_global_database_session()
+    if search.match.album_type == ALBUM_TYPE_COMPILATION:
+        warn(f"{album_title} is a compilation (MusicBrainz): the songs added from it get it as their album.")
     plan = plan_album(session, artist, album_title, search.match, album)
     _save_album_genres(session, plan)
     submit_global_database_session()
@@ -224,6 +227,9 @@ def fill_incomplete_albums() -> None:
             continue
         looked.append(album.id)
         update_album_row(album, search.match)
+        if is_compilation(album):
+            say("    A compilation (MusicBrainz) - its songs keep the albums they came out on.")
+            continue
         plan = plan_album(session, album.artist, album.title, search.match, album)
         _save_album_genres(session, plan)
         if plan.changes:

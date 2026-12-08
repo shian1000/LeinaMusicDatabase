@@ -619,7 +619,11 @@ non-trivial work in that area.
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
   `album_tracks` is off) - albums looked up are marked done in
-  checks.db (one whose changes nobody ticked waits in the pending questions, asked again by the step
+  checks.db; a compilation is never filled (`is_compilation()`: MusicBrainz's "Compilation"
+  secondary type sets `albums.type` over an earlier "album" - read through the fetcher's
+  `_secondary_types()`, since its JSON says "secondary-types" and musicbrainzngs
+  "secondary-type-list"; a song has one album, so its new songs would get the compilation for
+  good, 2026-12-08), "Fetch albums" only warns (one whose changes nobody ticked waits in the pending questions, asked again by the step
   once answered "again" there). `inbox_album_requests.py` reads
   Leina Radio's `album_requests` (a "[album]" line of a song list file): never decided by the
   automatic pass, the review asks them before the songs to add (fetch / correct / reject / skip),

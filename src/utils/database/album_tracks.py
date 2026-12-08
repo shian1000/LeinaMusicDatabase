@@ -18,7 +18,7 @@ A track credited to someone else entirely (a soundtrack's) is left out.
 from dataclasses import dataclass, field
 
 
-from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, LANGUAGE_UNKNOWN, SINGLES_ALBUM
+from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, ALBUM_TYPE_COMPILATION, LANGUAGE_UNKNOWN, SINGLES_ALBUM
 from utils.common.artist_credits import split_synonyms
 from utils.common.sanitize import SOURCE_TRACKLIST, sanitize_metadata
 from utils.common.cover_names import title_with_cover
@@ -165,13 +165,14 @@ def put_on_album(song: Song, album_title: str, track) -> None:
 def update_album_row(album: Album | None, match) -> None:
     """What the tracklist says about the album, into the row: its total
     (always - the latest lookup's), and the year, type and other sites' ids
-    only where still empty."""
+    only where still empty - but a compilation always, over an "album" an
+    earlier lookup gave it (is_compilation())."""
     if album is None:
         return
     album.total_tracks = match.total_tracks
     if album.year is None and match.year:
         album.year = match.year
-    if album.type is None and match.album_type:
+    if match.album_type and (album.type is None or match.album_type == ALBUM_TYPE_COMPILATION):
         album.type = match.album_type
     for column, value in match.album_ids.items():
         if column in ALBUM_EXTERNAL_ID_COLUMNS and getattr(album, column) is None:
@@ -213,6 +214,13 @@ def place_added_song(song: Song, plan: AlbumPlan, track) -> None:
 
 # ==================== Fill incomplete albums ====================
 
+def is_compilation(album: Album | None) -> bool:
+    """A compilation's songs came out on other albums first, and a song has
+    one album: filling one in would give its new songs the compilation for
+    good ("O nic nie pytaj" got "The Best Of Yugopolis", not "Yugoton")."""
+    return album is not None and album.type == ALBUM_TYPE_COMPILATION
+
+
 def song_count(session, album: Album) -> int:
     return session.query(Song).filter(Song.album_id == album.id, Song.kind.is_(None)).count()
 
@@ -224,7 +232,7 @@ def incomplete_albums(session, skip=frozenset()) -> list[Album]:
     owner's likelier favourites."""
     albums = [album for album in session.query(Album).filter(Album.artist_id.isnot(None))
               if album.id not in skip and album.title != SINGLES_ALBUM and not is_singles(album.title)
-              and album.type not in ("single", "compilation")]
+              and album.type != "single" and not is_compilation(album)]
     counted = [(album, song_count(session, album)) for album in albums]
     return [album for album, count in sorted(counted, key=lambda pair: (-pair[1], pair[0].id))
             if count and (album.total_tracks is None or count < album.total_tracks)]
