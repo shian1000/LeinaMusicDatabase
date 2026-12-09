@@ -737,7 +737,11 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
     is `SONG_REQUEST_JOINED_TITLE_MIN_CHARS` long and 3 words or more, else only offered.
   - *Offered first, never settled by itself:* `case.possible` (`possible_song()`): a known artist's
     one song titled as the artist itself, the request's title about as alike to that name
-    (`SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY`: "Defekt Muzgó" / "Defekt mózgu"). The review shows
+    (`SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY`: "Defekt Muzgó" / "Defekt mózgu"); or its one song
+    whose title (any of `song_titles()`) the request's is, normalized, once the import's cleaning,
+    the cover credit (`read_cover()`, a nameless "(jazz cover)" too) and a trailing "by <the
+    artist / a synonym>" are cut (`_credited_title_song()`: CeZik's "Ona tańczy dla mnie (jazz
+    cover) by CeZik" = #382, 2026-12-09). The review shows
     "May be: #id ..." and offers "It is #id ... already - nothing to add" first (mdcli `same_as:<id>`,
     `settle_as_song()`: settled_song_requests, its videos, the answer recorded as added as that song).
     The automatic pass leaves such a request with a note.

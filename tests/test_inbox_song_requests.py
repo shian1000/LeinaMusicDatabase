@@ -1669,6 +1669,39 @@ def test_a_title_unlike_its_artist_offers_no_song(env, title):
     assert case.pending and case.possible is None
 
 
+def test_a_title_with_a_cover_credit_and_by_its_artist_offers_the_artists_song_first(env):
+    # 2026-12-09: CeZik's "Ona tańczy dla mnie (jazz cover) by CeZik" was
+    # offered to be added next to its #382 "Ona tańczy dla mnie"
+    session = env["session"]
+    weekend = _add(session, "Weekend")
+    song = _add(session, "CeZik", "Ona tańczy dla mnie", "Inna piosenka")
+    song.covered_artist_id = weekend.id
+    session.commit()
+
+    [case] = _real_cases(env, [{"title": "Ona tańczy dla mnie (jazz cover) by CeZik", "artist": "CeZik",
+                                "youtube_video_id": "YdXr6epIwF0", "duration_s": 184}])
+
+    assert case.pending and case.possible[0].id == song.id
+    from utils.ui import inbox_request_review as review
+    assert review._song_request_choices(case)[0].value == (review._SAME_SONG, song)
+
+
+@pytest.mark.parametrize("title", [
+    "Zupełnie inna piosenka (jazz cover) by CeZik",  # another title
+    "Ona tańczy dla mnie (jazz cover) by Weekend",   # "by" someone else
+])
+def test_a_cover_credited_title_naming_no_song_of_the_artist_offers_none(env, title):
+    _add(env["session"], "CeZik", "Ona tańczy dla mnie")
+    [case] = _real_cases(env, [{"title": title, "artist": "CeZik"}])
+    assert case.pending and case.possible is None
+
+
+def test_a_cover_credited_title_of_two_songs_offers_none(env):
+    _add(env["session"], "CeZik", "Ona tańczy dla mnie", "Ona tańczy dla mnie!")
+    [case] = _real_cases(env, [{"title": "Ona tańczy dla mnie (jazz cover) by CeZik", "artist": "CeZik"}])
+    assert case.pending and case.possible is None
+
+
 def test_the_automatic_pass_leaves_a_request_that_may_be_a_song(env, monkeypatch):
     from utils.common import automation_settings
     session = env["session"]

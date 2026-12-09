@@ -1168,8 +1168,9 @@ def possible_song(case: SongRequestCase, matcher) -> tuple | None:
     first: its known artist's one song titled as the artist itself, the
     request's title being about as alike to that name
     (SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY) - "Defekt Muzgó" / "Defekt
-    mózgu" is the band's song stored as "Defekt Muzgó" (2026-12-02). None
-    otherwise."""
+    mózgu" is the band's song stored as "Defekt Muzgó" (2026-12-02) -, else
+    the one song of it the title names once its cover credit and a trailing
+    "by <the artist>" are cut (_credited_title_song()). None otherwise."""
     from utils.common.text_utils import similarity
 
     artist, title = case.latest.artist, case.latest.title
@@ -1177,11 +1178,42 @@ def possible_song(case: SongRequestCase, matcher) -> tuple | None:
     if known is None:
         return None
     names = {normalize(n) for n in (known.name, getattr(known, "name_latin", None), *artist_synonyms(known)) if n}
+    if (credited := _credited_title_song(case, known, names)) is not None:
+        return credited
     songs = [s for s in getattr(known, "songs", None) or [] if normalize(s.title or "") in names]
     if len(songs) != 1 or not any(similarity(normalize(title), n) >= SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY
                                   for n in names):
         return None
     return songs[0], f'{known.name}\'s song titled as the artist itself - "{title}" may be its real title'
+
+
+def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | None:
+    """(song, why) when the request's title, read as the import reads it
+    (case.metadata()), its cover credit cut (read_cover(), even one naming
+    nobody: "(jazz cover)") and then a trailing "by <`known`>" (`names`: its
+    normalize()d name, Latin form and synonyms), is exactly (normalized) the
+    title of one of `known`'s songs: CeZik's "Ona tańczy dla mnie (jazz cover)
+    by CeZik" is its #382 "Ona tańczy dla mnie", a cover of Weekend
+    (2026-12-09: the review offered to add it again). None for none or
+    several."""
+    from utils.common.cover_names import read_cover
+    from utils.database.latin_names import song_titles
+
+    title = case.metadata().title or case.latest.title or ""
+    if (reading := read_cover(known.name, title)) is not None and reading.title:
+        title = reading.title
+    key = normalize(title)
+    for name in sorted(names, key=len, reverse=True):
+        if key.endswith(f" by {name}") and len(key) > len(name) + 4:
+            key = key[:-len(name) - 4].strip()
+            break
+    if not key:
+        return None
+    songs = [s for s in getattr(known, "songs", None) or [] if key in {normalize(t) for t in song_titles(s)}]
+    if len(songs) != 1:
+        return None
+    return songs[0], (f'{known.name}\'s song "{songs[0].title}" - the request\'s title is it '
+                      f'with a cover credit or "by {known.name}" added')
 
 
 def cleaned_reading(case: SongRequestCase) -> tuple | None:
