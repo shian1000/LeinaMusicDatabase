@@ -297,6 +297,13 @@ AUTOMATION_QUESTIONS = {
         # taking it names this fact (inbox_auto._add_requested_songs())
         "same_title_other_artist": ("another artist of the database has a song of this very title (\"Кино - "
                                     "Группа крови\" for \"Виктор Цой - Группа Крови\")", FACT_YES_NO),
+        # These three too: each held one of the requests of 2026-12-09
+        "artist_is_channel": ("its artist is only its video's channel name (\"Bat Orkhon\"; not a \" - Topic\" / "
+                              "VEVO channel nor an artist music.db or MusicBrainz knows)", FACT_YES_NO),
+        "title_looks_raw": ("its title still reads as a video's (\"Lyrics\", \"Nina Simone-I Loves You Porgy\", "
+                            "\"Top of the Pops 1965\")", FACT_YES_NO),
+        "artist_looks_joined": ("its artist would be a new one the split review proposes splitting (\"Gloria "
+                                "Estefan, Miami Sound Machine\"; not \"Hall & Oates\")", FACT_YES_NO),
         "has_youtube_video": ("Leina Radio named its YouTube video", FACT_YES_NO),
         "video_minutes": ("how long its video is, in minutes (a mix or a full album: 20 and more)", FACT_NUMBER),
         "names_from": ("where the names come from (the request, or read from a video's title...)", FACT_TEXT),

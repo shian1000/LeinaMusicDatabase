@@ -162,7 +162,11 @@ gets:
    `split_artists`) takes what the menu ticks at first - a "feat." / " x " credit, or every part
    an artist already - as the owner pressing Enter would (`prompts.scripted(menu_defaults=)`;
    2026-12-02 "Mezo & Tabb feat. Kasia Wilk" had stayed one artist). Answer `"none"` to keep a
-   name whole. The automatic pass itself still ticks nothing without its rule.
+   name whole. The automatic pass itself still ticks nothing without its rule, so it doesn't
+   add a requested song whose new artist that list would propose splitting (fact
+   `artist_looks_joined`, "Gloria Estefan, Miami Sound Machine", 2026-12-09) unless a rule of the
+   owner's for `split_artists` takes the split - it waits in the review; a duo MusicBrainz knows
+   whole ("Hall & Oates", "Sonny & Cher") is added as one.
 
 Answers: yes/no `true` / `false`; a pick - a piece of the option's text or its position; a
 checkbox - `"all"`, `"none"`, `"checked"` (as the menu ticks it at first) or a list of pieces /

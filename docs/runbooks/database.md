@@ -749,7 +749,26 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
     (`automation_settings.rule_names_fact()`). An artist it knows is trusted, as for
     `twin_of_added_song()` ("Carlos Santana" known beside "Santana"). The owner's existing rules
     are unchanged and keep adding everything else.
-  - *Readings ("Looks like")*: never one whose title is only a version word (`is_version_only()`:
+  - *Raw names and joined artists (2026-12-09):* the same kind of hold, each unless the taking rule
+    has a block on the fact: `artist_is_channel` (the artist is only the video's channel name,
+    normalized - math letters folded -, not " - Topic" / a VEVO or "Official" channel /
+    `channel_base_name()`, an artist music.db knows or one MusicBrainz knows by exactly that name:
+    "Bat Orkhon", "wigwambam", "iluvflorenceballard"), `title_looks_raw()` ("Lyrics" / "Official
+    Video" as words, a TV show - "Top of the Pops" -, "Nina Simone-I Loves You Porgy" with a known
+    artist or the channel-named artist's head before a run-on dash) and `artist_looks_joined`
+    (`artist_splitting.proposed_split_of_new_name()`: a new artist the import's split review would
+    propose splitting, which the automatic pass ticks nothing in - "Gloria Estefan, Miami Sound
+    Machine" became one artist; not a "feat."-less name with a one-word or "the ..." part MusicBrainz
+    knows whole, `looks_like_one_band()`: "Hall & Oates", "Sonny & Cher"; a rule of the owner's for
+    `split_artists` that takes the split lets it through). The video's channel comes from yt-dlp
+    (`video_info()`, once per video per run).
+  - *Readings ("Looks like")*: a video title "<known artist> | <rest>" (exactly two parts, no " - ",
+    `split_artist_pipe()`) reads as that artist's rest without its quoted / bracketed upload note
+    (`pipe_title_suggestion()`: 'Madonna | American Life "Director's Cut UNCENSORED Version"' ->
+    Madonna / American Life; the video's title fetched only for a request titled with a known
+    artist's name); a reading titled with the video's channel name is dropped
+    (`without_channel_titled()`: the swap "Madonna" / "𝒫𝑒𝓇𝒻𝓊𝓂𝑒 𝑀𝒶𝒹𝑜𝓃𝓃𝒶" was offered pre-selected).
+    Never one whose title is only a version word (`is_version_only()`:
     "Gothic" / "REMIX" out of "[REMIX] SIEKAM CEBULKĘ" / "GOTHIC REMIX", "Gothic" being a known
     artist), one whose artist is only a bracket, or one whose title is a bracket and a year only
     ("(Audio 1994)"); a request whose artist starts with a version / upload tag in brackets

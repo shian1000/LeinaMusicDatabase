@@ -415,7 +415,20 @@ hint which album it is.
 `musicbrainzngs.search_release_groups()` (release groups carry `first-release-date`, which
 recordings don't expose directly) filtered to `releasegroup:"<query>" AND artist:"<artist>"`. For a
 single it reuses the `search_recordings()` shape `get_album_name()` already uses, reading
-`date`/`first-release-date` off the chosen recording's release. If you add year support to another
+`date`/`first-release-date` off the chosen recording's release - its release group's first among
+the hits, not that edition's. For an album query a same-titled live / compilation group never
+comes before the artist's own one (Bob Dylan's "The Times They Are A‐Changin’" got a 1988
+compilation's year, 2026-12-09). The album lookup itself (`_pick_among()`) asks the own
+`first-release-date` of up to `_REDATED_GROUPS_MAX` release groups the hits date only by later
+editions (cached per run, `_group_first_years`, then used by every year check): "Thriller" was in
+the hits only as "Thriller 25" (2008) and is the 1982 album; an edition filed as a group of its own
+("Thriller 25 - Super Deluxe Edition") becomes the original album (`_original_album()`, the title
+without the edition part / anniversary number); a later best-of nobody typed Compilation ("Pure
+Country Classics: The #1 Hits", `_COMPILATION_TITLE_RE`) is never taken as a reissue; a
+disambiguation naming only a mix of the original ("original mono studio mix",
+`_TECHNICAL_MIX_RE`) is the song itself, not a remix; and a later search's pick replaces an earlier
+one only when better. A soundtrack that is the first release stays (The Bodyguard). Recorded
+answers: `tests/data/musicbrainz_2026-12-09.json`. If you add year support to another
 fetcher, decide up front whether it can search by album title at all (some scraped sources' search
 boxes behave differently for an album vs. a song query) — this isn't automatic.
 

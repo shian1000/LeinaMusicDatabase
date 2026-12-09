@@ -485,6 +485,41 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
     result.moved, result.left = finish_request_files(requests, cases, left_to=REVIEW)
 
 
+def _raw_request_hold(session, case, artist: str, title: str, rule: str) -> str | None:
+    """Why a request a rule of the owner's takes still waits for the owner,
+    as built-in holds next to same_title_other_artist's (each unless the rule
+    names the fact): an artist that is only the video's channel name, a title
+    that still reads as a video's ("Bat Orkhon" / "Strange Fruit Lyrics Billie
+    Holiday", "I Got You Babe" / "Sonny and Cher Top of the Pops 1965" were
+    added so by "Nowy artysta, krótki film", 2026-12-09), or a joined name the
+    import would make one artist ("Gloria Estefan, Miami Sound Machine": the
+    unattended split review ticks nothing) - unless a rule of the owner's for
+    "split_artists" takes that split. None when nothing holds it."""
+    facts = case.auto_facts
+
+    def holds(fact: str) -> bool:
+        return bool(facts.get(fact)) and not rule_names_fact("song_request", rule, fact)
+
+    if holds("artist_is_channel"):
+        return (f'its artist "{artist}" is only the name of the video\'s channel - who sings it? (a rule of yours '
+                "with a block on \"artist_is_channel\" decides that itself)")
+    if holds("title_looks_raw"):
+        return (f'its title "{title}" still reads as a video\'s (lyrics, a TV show, another artist run on with '
+                "a dash) - what is the song? (a rule of yours with a block on \"title_looks_raw\" decides that "
+                "itself)")
+    if holds("artist_looks_joined"):
+        from utils.database.artist_splitting import proposed_split_of_new_name
+        candidate = proposed_split_of_new_name(session, artist)
+        names = candidate.proposal.names if candidate is not None else []
+        split_facts = {"confident": candidate.proposal.confident, "parts": len(names),
+                       "all_parts_exist": len(candidate.existing) == len(names), "songs": 1} if names else {}
+        if not split_facts or user_rule_taking("split_artists", split_facts) is None:
+            return (f'"{artist}" looks like several artists (' + " + ".join(names) + "), which the automatic "
+                    "pass would add as one - split it here (a rule of yours for \"split_artists\", or one with a "
+                    "block on \"artist_looks_joined\", decides that itself)")
+    return None
+
+
 def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoResult) -> None:
     """The songs one of the owner's rules for "song_request" takes, added
     through the import with nobody to ask (its questions about a similar
@@ -538,6 +573,7 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
             held = ("the database has " + ", ".join(f'"{_song_label(s, case.latest)}" (#{s.id})' for s in others[:3])
                     + " - the same song under another artist? (a rule of yours with a block on "
                       "\"same_title_other_artist\" decides that itself)")
+        held = held or _raw_request_hold(session, case, artist, title, rule)
         # The artist spelt as the database or MusicBrainz spells it, as the title
         taken.append((case, artist_as_musicbrainz_spells(artist, title, matcher),
                       title_as_musicbrainz_spells(artist, title), rule, held))

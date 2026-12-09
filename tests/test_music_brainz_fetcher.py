@@ -1,4 +1,6 @@
 import os
+
+import pytest
 import sys
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -778,3 +780,139 @@ def test_a_release_that_isnt_a_later_edition_isnt_looked_up_again(monkeypatch):
 
     assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=True).year == 2020
     assert queries == []
+
+
+# ---- 2026-12-09: albums and years of the songs `requests answer` added ----
+# Recorded answers (tests/data/musicbrainz_2026-12-09.json, trimmed to the
+# fields the fetcher reads): the recording searches as _search_album() sent
+# them, the release-group searches and the release groups' own first dates
+
+import json
+from pathlib import Path
+
+RECORDED_2026_12_09 = json.loads((Path(__file__).parent / "data" / "musicbrainz_2026-12-09.json").read_text())
+
+
+class _Answer:
+    def __init__(self, data):
+        self.data = data
+
+    def json(self):
+        return self.data
+
+
+def _replay(monkeypatch, name, recordings=None):
+    """MusicBrainz answering as it did on 2026-12-09 for `name` (or with
+    `recordings` for every recording search); returns the release-group
+    searches sent."""
+    case = RECORDED_2026_12_09[name]
+    searches = {(s["query"], s["limit"]): s["recordings"] for s in case["searches"]}
+    asked = []
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: {
+        "recording-list": recordings if recordings is not None else searches.get((query, limit), [])})
+
+    def search_release_groups(query, limit):
+        asked.append(query)
+        groups = [g for r in case["release_groups"] for g in r["groups"]]
+        return {"release-group-list": [{**g, "secondary-type-list": g.get("secondary-type-list", [])} for g in groups]}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_release_groups", search_release_groups)
+    monkeypatch.setattr(music_brainz_fetcher, "mb_get", lambda url, params, **kwargs: _Answer(
+        {"first-release-date": case["group_dates"].get(url.rstrip("/").rsplit("/", 1)[-1])}))
+    return asked
+
+
+def test_thriller_is_the_1982_album_not_an_anniversary_edition(monkeypatch):
+    # The hits know the "Thriller" release group only by its "Thriller 25"
+    # editions (2008): its own first date makes it the original
+    _replay(monkeypatch, "mj")
+    result = music_brainz_fetcher._search_album("Michael Jackson", "Thriller")
+    assert (result.album, result.year, result.album_type) == ("Thriller", 1982, "album")
+    assert result.album_ids == {"musicbrainz_release_group_id": "f32fab67-77dd-3937-addc-9062e28e4c37"}
+
+
+def test_an_edition_filed_as_its_own_release_group_is_the_original_album(monkeypatch):
+    # 2026-12-09 the album lookup saved "Thriller 25 - Super Deluxe Edition", no year
+    edition = {"title": "Thriller", "artist-credit": [{"artist": {"id": "f27ec8db-af05-4f36-916e-3d57f91ecf5e"}}],
+               "release-list": [{"title": "Thriller 25 - Super Deluxe Edition", "status": "Official", "date": "2008",
+                                 "artist-credit": [{"artist": {"id": "f27ec8db-af05-4f36-916e-3d57f91ecf5e"}}],
+                                 "release-group": {"id": "thriller25", "title": "Thriller 25 - Super Deluxe Edition",
+                                                   "primary-type": "Album", "secondary-type-list": []}}]}
+    asked = _replay(monkeypatch, "mj", recordings=[edition])
+
+    result = music_brainz_fetcher._search_album("Michael Jackson", "Thriller")
+
+    assert (result.album, result.year) == ("Thriller", 1982)
+    assert result.album_ids == {"musicbrainz_release_group_id": "f32fab67-77dd-3937-addc-9062e28e4c37"}
+    assert 'releasegroup:"Thriller"' in asked[0] and 'releasegroup:"Thriller 25 - Super Deluxe Edition"' in asked[0]
+
+
+def test_hattie_carroll_takes_the_albums_first_year_not_a_later_editions(monkeypatch):
+    # The 1964 recording is the "original mono studio mix", which read as a
+    # remix; the album's only other recording is a 2015 "stereo remix"
+    _replay(monkeypatch, "dylan")
+    result = music_brainz_fetcher._search_album("Bob Dylan", "The Lonesome Death of Hattie Carroll")
+    assert (result.album, result.year) == ("The Times They Are A‐Changin’", 1964)
+
+
+def test_a_change_is_gonna_come_is_on_aint_that_good_news(monkeypatch):
+    _replay(monkeypatch, "cooke")
+    result = music_brainz_fetcher._search_album("Sam Cooke", "A Change Is Gonna Come")
+    assert (result.album, result.year) == ("Ain’t That Good News", 1964)
+
+
+def test_a_soundtrack_that_is_the_original_release_stays_the_album(monkeypatch):
+    _replay(monkeypatch, "whitney")
+    result = music_brainz_fetcher._search_album("Whitney Houston", "I Will Always Love You")
+    assert (result.album, result.year, result.album_type) == (
+        "The Bodyguard (Original Soundtrack Album)", 1992, "soundtrack")
+
+
+def test_a_later_untyped_best_of_is_no_songs_album(monkeypatch):
+    # Dolly Parton's "I Will Always Love You" (1974) got "Pure Country
+    # Classics: The #1 Hits" when the hits held no "Jolene"
+    dolly = [{"title": "I Will Always Love You", "artist-credit": [{"artist": {"id": "dolly"}}], "release-list": [
+        {**_release("Pure Country Classics: The #1 Hits", "Album", "2010"),
+         "release-group": {"id": "pure", "title": "Pure Country Classics: The #1 Hits", "primary-type": "Album"}},
+        {**_release("I Will Always Love You", "Single", "1974-03"),
+         "release-group": {"id": "single", "title": "I Will Always Love You", "primary-type": "Single"}}]}]
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    title, _recording_, _release_ = music_brainz_fetcher._pick_release_with_entry(dolly, "Dolly Parton",
+                                                                                  "I Will Always Love You")
+    assert title == "I Will Always Love You"
+
+
+@pytest.mark.parametrize("disambiguation, own", [
+    ("original stereo studio mix", True),
+    ("original mono studio mix", True),
+    ("stereo remix", True),
+    ("mono", True),
+    ("360 Reality Audio mix", False),
+    ("live, 1992", False),
+])
+def test_a_mix_of_the_original_recording_is_the_song(disambiguation, own):
+    recording = {"title": "Song", "disambiguation": disambiguation}
+    assert music_brainz_fetcher._is_queried_song(recording, "Song") is own
+
+
+def test_an_albums_year_isnt_a_compilation_of_the_same_title_listed_first(monkeypatch):
+    # Recorded release-group search for Bob Dylan's album (2026-12-09): the
+    # 1988 compilation of that title ranked first and gave the song 1988
+    groups = [
+        {"title": "The Times They Are A-Changin'", "first-release-date": "1988", "primary-type": "Album",
+         "secondary-type-list": ["Compilation"]},
+        {"title": "The Times They Are A‐Changin’", "first-release-date": "1964-02-10", "primary-type": "Album"},
+        {"title": "The Times They Are A-Changin' / Bob Dylan", "first-release-date": "1983-11",
+         "primary-type": "Album", "secondary-type-list": ["Compilation"]},
+        {"title": "The Times They Are A-Changin' b/w Like a Rolling Stone", "first-release-date": "2010-11-26",
+         "primary-type": "Single"},
+    ]
+    for group in groups:
+        group["artist-credit"] = [{"name": "Bob Dylan", "artist": {"name": "Bob Dylan"}}]
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_release_groups",
+                        lambda query, limit: {"release-group-list": groups})
+
+    result = music_brainz_fetcher.get_release_year("Bob Dylan", "The Times They Are A‐Changin’", is_single=False,
+                                                   delay=0)
+
+    assert (result.year, result.matched_title) == (1964, "The Times They Are A‐Changin’")

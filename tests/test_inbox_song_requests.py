@@ -1988,3 +1988,192 @@ def test_no_youtube_lookups_read_only_music_db(env, monkeypatch):
     ])
     cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), env["matcher"], fetch=False)
     assert {c.latest.title: c.duration_s for c in cases} == {"Legends": None, "Stored": 250}
+
+
+# ---- 2026-12-09: requests the owner's rule "Nowy artysta, krótki film" took ----
+
+def _nowy_artysta_rule(monkeypatch, env, on_musicbrainz=()):
+    """The owner's rule as it was on 2026-12-09, a fake import (the entries it
+    was handed) and MusicBrainz knowing exactly the artists `on_musicbrainz`."""
+    from utils.common import automation_settings, musicbrainz_artists
+    imported = _rule_adds_everything(monkeypatch, env)
+    automation_settings.save_user_rules([{
+        "name": "Nowy artysta, krótki film", "question": "song_request", "on": True,
+        "conditions": [{"fact": "names_from", "op": "is", "value": "the request"},
+                       {"fact": "has_youtube_video", "op": "is", "value": True},
+                       {"fact": "video_minutes", "op": "<=", "value": 10},
+                       {"fact": "closest_song_score", "op": "<=", "value": 0.79},
+                       {"fact": "artist_known", "op": "is", "value": False},
+                       {"fact": "logged_in", "op": "is", "value": True}]}])
+    known = {normalize_name(n) for n in on_musicbrainz}
+    monkeypatch.setattr(musicbrainz_artists, "artist_on_musicbrainz", lambda name: normalize_name(name) in known)
+    return imported
+
+
+def normalize_name(name):
+    from utils.common.normalizer import normalize
+    return normalize(name or "")
+
+
+# (artist, title, video id, video title, channel) as Leina Radio sent them on 2026-12-09
+RAW_REQUESTS_2026_12_09 = [
+    ("Bat Orkhon", "Strange Fruit Lyrics Billie Holiday", "c52ElU5tQNo", "Strange Fruit Lyrics   Billie Holiday",
+     "Bat Orkhon"),
+    ("wigwambam", "Nina Simone-I Loves You Porgy", "ETIPuORrPyo", "Nina Simone-I Loves You Porgy + Lyrics",
+     "wigwambam"),
+    ("iluvflorenceballard", "The Supremes-You Keep Me Hangin' On", "t3bjMtqpGBw",
+     "The Supremes-You Keep Me Hangin' On", "iluvflorenceballard"),
+    ("I Got You Babe", "Sonny and Cher Top of the Pops 1965", "BERd61bDY7k",
+     "I Got You Babe - Sonny and Cher Top of the Pops 1965", "James Spisak"),
+]
+
+
+def _send(env, rows, name="shianman_2026-12-09_10-00-00_001.db"):
+    for artist, title, video_id, video_title, channel in rows:
+        env["videos"][video_id] = {"title": video_title, "channel": channel}
+    _request(env["inbox"], name, [{"artist": a, "title": t, "youtube_video_id": v, "duration_s": 200}
+                                  for a, t, v, *_ in rows])
+
+
+def test_a_channel_named_artist_or_a_raw_title_is_held_not_added(env, monkeypatch):
+    session = env["session"]
+    nina = Artist(name="Nina Simone")
+    session.add(nina)
+    session.commit()
+    env["matcher"].artists.append(nina)
+    imported = _nowy_artysta_rule(monkeypatch, env, on_musicbrainz=("Janet Jackson", "Billie Holiday"))
+    clean = ("Janet Jackson", "Rhythm Nation", "OK1o8lmaz2A", "Janet Jackson - Rhythm Nation (Official Music Video)",
+             "JanetJacksonVEVO")
+    _send(env, [*RAW_REQUESTS_2026_12_09, clean])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert [(e.artist, e.title) for e in imported] == [("Janet Jackson", "Rhythm Nation")]
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    pr.load_case_checks(cases, 24)
+    # (the fake import's song ids aren't songs, so the added one isn't settled here)
+    notes = {c.latest.artist: c.auto_note for c in cases}
+    for artist in ("Bat Orkhon", "wigwambam", "iluvflorenceballard"):
+        assert "only the name of the video's channel" in notes[artist]
+    assert "still reads as a video's" in notes["I Got You Babe"]
+    from utils.common import automation_settings
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def test_the_raw_request_facts(env, monkeypatch):
+    session = env["session"]
+    nina = Artist(name="Nina Simone")
+    session.add(nina)
+    session.commit()
+    env["matcher"].artists.append(nina)
+    _nowy_artysta_rule(monkeypatch, env)
+    _send(env, RAW_REQUESTS_2026_12_09)
+    cases = sr.collect_song_request_cases(session, pr.read_new_requests(), matcher=env["matcher"], fetch=False)
+
+    facts = {c.latest.artist: sr.song_request_facts(c, c.latest.artist, c.latest.title, {}, env["matcher"], False)
+             for c in cases}
+
+    assert {a: (f["artist_is_channel"], f["title_looks_raw"]) for a, f in facts.items()} == {
+        "Bat Orkhon": (True, True), "wigwambam": (True, True), "iluvflorenceballard": (True, True),
+        "I Got You Babe": (False, True)}
+
+
+@pytest.mark.parametrize("title, raw", [
+    ("Strange Fruit Lyrics Billie Holiday", True),
+    ("Sonny and Cher Top of the Pops 1965", True),
+    ("Nina Simone-I Loves You Porgy", True),  # Nina Simone known
+    ("The Supremes-You Keep Me Hangin' On", False),  # unknown, the artist no channel
+    ("Re-Light My Fire", False),
+    ("Rhythm Nation", False),
+    ("Lyrical Ballad", False),
+])
+def test_a_title_reading_as_a_videos(env, title, raw):
+    nina = Artist(name="Nina Simone")
+    env["matcher"].artists.append(nina)
+    assert sr.title_looks_raw(title, env["matcher"]) is raw
+
+
+def test_a_joined_artist_name_isnt_added_as_one_artist(env, monkeypatch):
+    # 2026-12-09: "Gloria Estefan, Miami Sound Machine" / "Conga" became one
+    # artist; duos MusicBrainz knows whole are still added
+    session = env["session"]
+    imported = _nowy_artysta_rule(monkeypatch, env, on_musicbrainz=(
+        "Gloria Estefan", "Miami Sound Machine", "Gloria Estefan & Miami Sound Machine", "Sonny & Cher",
+        "Hall & Oates"))
+    _send(env, [("Gloria Estefan, Miami Sound Machine", "Conga", "conga001", "Gloria Estefan - Conga",
+                 "GloriaEstefanVEVO"),
+                ("Sonny & Cher", "I Got You Babe", "babe0001", "Sonny & Cher - I Got You Babe", "SonnyCherVEVO"),
+                ("Hall & Oates", "Maneater", "maneat01", "Daryl Hall & John Oates - Maneater", "HallandOatesVEVO")])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert sorted((e.artist, e.title) for e in imported) == [("Hall & Oates", "Maneater"),
+                                                             ("Sonny & Cher", "I Got You Babe")]
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    [case] = [c for c in cases if c.latest.title == "Conga"]
+    pr.load_case_checks([case], 24)
+    assert "looks like several artists (Gloria Estefan + Miami Sound Machine)" in case.auto_note
+    from utils.common import automation_settings
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def test_a_joined_artist_name_is_added_when_a_split_rule_takes_the_split(env, monkeypatch):
+    from utils.common import automation_settings
+    session = env["session"]
+    imported = _nowy_artysta_rule(monkeypatch, env)
+    automation_settings.save_user_rules([*automation_settings.user_rules(), {
+        "name": "Two parts", "question": "split_artists", "on": True,
+        "conditions": [{"fact": "parts", "op": "=", "value": 2}]}])
+    _send(env, [("Gloria Estefan, Miami Sound Machine", "Conga", "conga001", "Gloria Estefan - Conga",
+                 "GloriaEstefanVEVO")])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert [(e.artist, e.title) for e in imported] == [("Gloria Estefan, Miami Sound Machine", "Conga")]
+    automation_settings.CONFIG_PATH.unlink()
+
+
+MADONNA_CHANNEL = "𝒫𝑒𝓇𝒻𝓊𝓂𝑒 𝑀𝒶𝒹𝑜𝓃𝓃𝒶"
+
+
+@pytest.mark.parametrize("video_title, reading", [
+    # 2026-12-09: the review offered "Madonna" / the channel's name, pre-selected
+    ('Madonna | American Life "Director\'s Cut UNCENSORED Version"', ("Madonna", "American Life")),
+    ("Madonna | American Life (Official Video)", ("Madonna", "American Life")),
+    # No such title: the swap titled with the channel's name goes, nothing instead
+    ("Madonna live in some city", None),
+])
+def test_a_known_artist_and_a_pipe_in_the_video_title(env, video_title, reading):
+    session = env["session"]
+    _add(session, "Madonna", "Frozen")
+    env["videos"]["1CWXjk40yWE"] = {"title": video_title, "channel": MADONNA_CHANNEL}
+
+    [case] = _real_cases(env, [{"title": "Madonna", "artist": MADONNA_CHANNEL, "youtube_video_id": "1CWXjk40yWE"}],
+                         fetch=True)
+
+    assert case.pending
+    assert case.suggested == reading
+    assert all(normalize_name(t) != normalize_name(MADONNA_CHANNEL) for _, t in case.suggestions)
+    if reading:
+        from utils.ui import inbox_request_review as review
+        assert review._song_request_choices(case)[0].value == (review._ADD_SUGGESTED, reading)
+
+
+def test_the_pipe_reading_settles_a_song_the_database_has(env):
+    session = env["session"]
+    song = _add(session, "Madonna", "American Life")
+    env["videos"]["1CWXjk40yWE"] = {"title": 'Madonna | American Life "Director\'s Cut UNCENSORED Version"',
+                                    "channel": MADONNA_CHANNEL}
+
+    [case] = _real_cases(env, [{"title": "Madonna", "artist": MADONNA_CHANNEL, "youtube_video_id": "1CWXjk40yWE"}],
+                         fetch=True)
+
+    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+
+
+def test_split_artist_pipe():
+    from utils.common.sanitize.text import split_artist_pipe
+    assert split_artist_pipe("Madonna | American Life") == ("Madonna", "American Life")
+    assert split_artist_pipe("MIUOSH | SMOLIK | NOSPR - Wizje") is None
+    assert split_artist_pipe("A | B | C") is None
+    assert split_artist_pipe("Artist - Title | Channel") is None

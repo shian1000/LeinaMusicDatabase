@@ -194,6 +194,48 @@ def find_split_candidates(session, artists: list[Artist] | None = None, skip=fro
     return candidates
 
 
+def proposed_split_of_new_name(session, name: str) -> SplitCandidate | None:
+    """The split find_split_candidates() would propose for an import's new
+    artist called `name`, before the artist is made (a song request the
+    automatic pass would add: "Gloria Estefan, Miami Sound Machine" became one
+    artist, the unattended split review ticking nothing, 2026-12-09); None
+    when it wouldn't propose one. Asks MusicBrainz as it does (cached).
+    The candidate has no artist row and counts the one song to be added."""
+    by_name = _artists_by_name(session) if session is not None else {}
+    if normalize(name) in by_name:
+        return None  # an artist already: the import adds no new one
+    joined = Artist(name=name)  # never added to the session
+    proposal = (
+        propose_artist_split(name)
+        or _propose_split_on_existing_parts(joined, by_name, UPPERCASE_X_SEPARATOR, require_all=True)
+        or _propose_split_on_existing_parts(joined, by_name, JOINING_WORD_SEPARATOR, require_all=False)
+    )
+    on_musicbrainz = False
+    if proposal is None and (parts := _parts_on_musicbrainz(name)):
+        proposal, on_musicbrainz = SplitProposal(name, parts, [], False), True
+    if proposal is None:
+        return None
+    existing = {n: by_name[normalize(n)] for n in proposal.names if normalize(n) in by_name}
+    return SplitCandidate(joined, proposal, existing, 1, on_musicbrainz, {})
+
+
+def looks_like_one_band(candidate: SplitCandidate) -> bool | None:
+    """Whether a proposed split's name is likelier one act's own name than
+    several artists: not "feat." / " x ", a part a single word or a "the
+    ..." ("Hall & Oates", "Sonny & Cher", "Kool & the Gang", "Earth, Wind &
+    Fire"), and MusicBrainz knowing an artist called exactly the whole name.
+    Parts of several words each ("Gloria Estefan, Miami Sound Machine") are
+    several artists whatever MusicBrainz says - its "Gloria Estefan & Miami
+    Sound Machine" normalizes the same. None when MusicBrainz couldn't be
+    asked."""
+    from utils.common.musicbrainz_artists import artist_on_musicbrainz
+
+    proposal = candidate.proposal
+    if proposal.confident or not any(" " not in n.strip() or n.lower().startswith("the ") for n in proposal.names):
+        return False
+    return artist_on_musicbrainz(proposal.original)
+
+
 def _shares_a_song(a: Artist, b: Artist) -> bool:
     """Whether some song credits both artists (main or additional)."""
     from utils.database.song_artists import song_all_artists

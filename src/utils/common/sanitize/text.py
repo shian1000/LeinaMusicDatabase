@@ -413,6 +413,18 @@ def lists_artists_with_pipes(text: str) -> bool:
                 and _SPACED_SEPARATOR_RE.search(text, pipe.end()))
 
 
+def split_artist_pipe(text: str) -> tuple[str, str] | None:
+    """(left, right) of a whole video title of exactly two "|" parts and no
+    " - ": "Madonna | American Life \"Director's Cut UNCENSORED Version\""
+    (strip_pipe_suffix() kept "Madonna" alone, and the song request review
+    read the channel's name as its title, 2026-12-09). Whether the left part
+    is an artist is the caller's to tell; None for any other text."""
+    if _SPACED_SEPARATOR_RE.search(text or ""):
+        return None
+    parts = [part.strip() for part in _PIPE_RE.split(text or "")]
+    return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
+
+
 _EVENT_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 
 

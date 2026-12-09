@@ -156,6 +156,7 @@ SUGGESTED_FROM_CLEANED = "the title without what an upload adds"
 SUGGESTED_FROM_CO_ARTIST = "the title starts with another known artist"
 SUGGESTED_FROM_TAGGED = "the request's artist is the start of the video's title, the channel its artist"
 SUGGESTED_FROM_DESCRIBED = "the title only describes the song, the artist part is its title, the channel its artist"
+SUGGESTED_FROM_PIPE = "the video's title is \"<known artist> | <title>\""
 
 # Answers
 ADD = "added"
@@ -1055,7 +1056,30 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
         if reading:
             (case.suggested, case.suggested_from), case.also_suggested = reading, []
             _settle(session, case, known, matcher)
+            continue
+        reading = pipe_title_suggestion(case, matcher)
+        if reading:
+            case.suggested, case.suggested_from, case.also_suggested = reading, SUGGESTED_FROM_PIPE, []
+            if _settle(session, case, known, matcher):
+                continue
+        _drop_channel_titled(case)
     return list(cases.values())
+
+
+def _drop_channel_titled(case: SongRequestCase) -> None:
+    """The case's readings less those titled with its video's channel name
+    (without_channel_titled()); the channel is asked of yt-dlp only when a
+    reading is titled with the request's artist, as a swap is."""
+    asked = normalize(case.latest.artist or "")
+    if not asked or not any(normalize(_BRACKETED.sub("", t or "")) == asked for _, t in case.suggestions):
+        return
+    left = without_channel_titled(case.suggestions, _video_channel(case))
+    if len(left) == len(case.suggestions):
+        return
+    if case.suggested not in left:
+        case.suggested, case.suggested_from = (left[0], case.suggested_from) if left else (None, None)
+        left = left[1:]
+    case.also_suggested = [r for r in left if r != case.suggested]
 
 
 def fill_video_lengths(session, cases, ask_youtube: bool = True) -> None:
@@ -1189,16 +1213,138 @@ def cleaned_reading(case: SongRequestCase) -> tuple | None:
 _video_infos: dict = {}
 
 
-def _video_channel(case: SongRequestCase) -> str | None:
-    """The channel of the case's first YouTube video whose data can be had
-    (yt-dlp, once per video per run); None without one."""
+def video_info(case: SongRequestCase) -> dict | None:
+    """The yt-dlp metadata of the case's first YouTube video whose data can
+    be had (once per video per run); None without one."""
     for video_id in case.youtube_video_ids:
         if video_id not in _video_infos:
             _video_infos[video_id] = fetch_video_info(video_id)
         info = _video_infos[video_id]
-        if info and (channel := info.get("channel") or info.get("uploader")):
-            return channel
+        if info and (info.get("channel") or info.get("uploader")):
+            return info
     return None
+
+
+def _video_channel(case: SongRequestCase) -> str | None:
+    """The channel of the case's first YouTube video whose data can be had
+    (yt-dlp, once per video per run); None without one."""
+    info = video_info(case)
+    return (info.get("channel") or info.get("uploader")) if info else None
+
+
+def artist_is_channel(artist: str | None, channel: str | None, matcher) -> bool | None:
+    """Whether the request's `artist` is only its video's channel name
+    (normalize()d, which folds "𝒫𝑒𝓇𝒻𝓊𝓂𝑒 𝑀𝒶𝒹𝑜𝓃𝓃𝒶"'s math letters too):
+    "Bat Orkhon" / "Strange Fruit Lyrics Billie Holiday", "wigwambam" / "Nina
+    Simone-I Loves You Porgy" were added under those channels' names by the
+    owner's rule "Nowy artysta, krótki film" (2026-12-09). False for a
+    channel that does name its artist - " - Topic", a channel affix
+    ("JanetJacksonVEVO", channel_base_name()), an artist music.db knows, or
+    one MusicBrainz knows by exactly that name (an artist's own channel is
+    often called just the artist). None when the channel isn't known or
+    MusicBrainz couldn't be asked."""
+    if not channel or not artist:
+        return None
+    if not normalize(channel) or normalize(artist) != normalize(channel):
+        return False
+    if (re.search(r"\s-\s*topic\s*$", channel, re.IGNORECASE) or is_generic_channel_artist(channel)
+            or channel_base_name(channel) is not None or _known_exactly(artist, matcher) is not None):
+        return False
+    from utils.common.musicbrainz_artists import artist_on_musicbrainz
+    known = artist_on_musicbrainz(artist)
+    return None if known is None else not known
+
+
+# What a video's title has and a song's title never does, as a word of its own:
+# "Strange Fruit Lyrics Billie Holiday" (2026-12-09)
+_RAW_TITLE_WORDS_RE = re.compile(
+    r"(?<!\w)(?:lyrics?|official\s+(?:music\s+)?video|official\s+audio|music\s+video|video\s*clip)(?!\w)",
+    re.IGNORECASE)
+# A TV show a video was recorded at: "Sonny and Cher Top of the Pops 1965"
+# (Leina Radio cut "I Got You Babe - Sonny and Cher Top of the Pops 1965" at
+# its dash, 2026-12-09)
+_TV_SHOW_RE = re.compile(
+    r"(?<!\w)(?:top of the pops|totp|beat[- ]?club|musikladen|ed sullivan(?: show)?|soul train|american bandstand|"
+    r"ready,? steady,? go!?|old grey whistle test|later\.*\s+with jools holland|saturday night live|"
+    r"the tonight show|the late show|tiny desk(?: concert)?|ZDF[- ]?Hitparade)(?!\w)",
+    re.IGNORECASE)
+# A dash run on to both words around it: "Nina Simone-I Loves You Porgy"
+_GLUED_DASH_RE = re.compile(r"^(?P<head>[^\-–—]*?\w)[-–—](?P<rest>\w.*)$")
+
+
+def title_looks_raw(title: str | None, matcher, channel_artist: bool | None = False) -> bool:
+    """Whether a request's `title` (as it would be stored) still reads as a
+    video's raw title, not a song's: upload words ("Lyrics", "Official
+    Video") as words of the title, a TV show ("Top of the Pops"), or
+    "<artist>-<title>" with the dash run on to both words, the head an artist
+    music.db knows by exactly that name - or any head when the request's
+    artist is only the channel's name (`channel_artist`, artist_is_channel()):
+    "Nina Simone-I Loves You Porgy", "The Supremes-You Keep Me Hangin' On"
+    (2026-12-09). A hyphenated word alone ("Re-Light My Fire") is no such
+    head."""
+    title = (title or "").strip()
+    if not title:
+        return False
+    if _RAW_TITLE_WORDS_RE.search(title) or _TV_SHOW_RE.search(title):
+        return True
+    glued = _GLUED_DASH_RE.match(title)
+    if glued is None or _TITLE_ARTIST_SEPARATOR.search(title):
+        return False
+    head = glued["head"].strip()
+    return _known_exactly(head, matcher) is not None or bool(channel_artist and " " in head)
+
+
+# A note after a song's title in quotes or a bracket, saying which upload it
+# is: 'American Life "Director's Cut UNCENSORED Version"' (2026-12-09)
+_TRAILING_NOTE_RE = re.compile(r"\s*(?:[\"“”„«»]([^\"“”„«»]+)[\"“”„«»]|[(\[]([^()\[\]]+)[)\]])\s*$")
+_NOTE_WORDS_RE = re.compile(r"(?<!\w)(?:version|cut|uncensored|censored|explicit|official|video|audio|clip|hd|hq|"
+                            r"4k|remastered|remaster|lyrics?|visuali[sz]er|director'?s)(?!\w)", re.IGNORECASE)
+
+
+def _without_upload_notes(title: str) -> str:
+    """`title` without the quoted or bracketed upload notes it ends with
+    (_NOTE_WORDS_RE) - a version a note names stays ("(Live)", "(Remix)");
+    `title` itself when nothing would be left."""
+    from utils.common.sanitize.text import VERSION_MARKER_RE
+    while (note := _TRAILING_NOTE_RE.search(title)) and title[:note.start()].strip():
+        text = note[1] or note[2]
+        if not _NOTE_WORDS_RE.search(text) or VERSION_MARKER_RE.search(text):
+            break
+        title = title[:note.start()].rstrip()
+    return title
+
+
+def pipe_title_suggestion(case: SongRequestCase, matcher) -> tuple | None:
+    """(artist, title) of a request's YouTube title "<known artist> | <rest>"
+    (exactly two parts, no " - ": sanitize's split_artist_pipe()), the rest
+    without its trailing upload notes: the request "𝒫𝑒𝓇𝒻𝓊𝓂𝑒 𝑀𝒶𝒹𝑜𝓃𝓃𝒶" /
+    "Madonna" of 'Madonna | American Life "Director's Cut UNCENSORED
+    Version"' -> ("Madonna", "American Life") - the review offered "Madonna"
+    / "𝒫𝑒𝓇𝒻𝓊𝓂𝑒 𝑀𝒶𝒹𝑜𝓃𝓃𝒶", pre-selected (2026-12-09). The request's own
+    title when it has a "|", else the video's (yt-dlp), fetched only when the
+    request's title is a known artist's name (Leina Radio cut the rest at
+    the "|"). The artist as the database spells it; None otherwise."""
+    from utils.common.sanitize.text import split_artist_pipe
+    own = case.latest.title or ""
+    parts = split_artist_pipe(own)
+    if parts is None:
+        if not case.youtube_video_ids or _known_exactly(_BRACKETED.sub("", own).strip(), matcher) is None:
+            return None
+        info = video_info(case)
+        parts = split_artist_pipe(info.get("title") or "") if info else None
+    if parts is None or (known := _known_exactly(parts[0], matcher)) is None:
+        return None
+    title = _without_upload_notes(parts[1])
+    return None if _no_title_left(title) or is_version_only(title) else (known.name, title)
+
+
+def without_channel_titled(readings: list, channel: str | None) -> list:
+    """`readings` ((artist, title) each) less those titled with the video's
+    channel name (normalize()d, which folds Unicode math letters: "𝒫𝑒𝓇𝒻𝓊𝓂𝑒
+    𝑀𝒶𝒹𝑜𝓃𝓃𝒶" is "perfume madonna") - a swap of a channel-named request is
+    no song (2026-12-09)."""
+    key = normalize(channel or "")
+    return [r for r in readings if not key or normalize(_BRACKETED.sub("", r[1] or "")) != key]
 
 
 def _channel_artist(channel: str, matcher) -> str:
@@ -1968,6 +2114,21 @@ def same_title_other_artist(case: SongRequestCase, artist: str, title: str, matc
     return [s for s in found.values() if own is None or s.artist_id != own.id]
 
 
+def artist_looks_joined(artist: str, matcher) -> bool | None:
+    """Whether the import would make `artist` a new artist its split review
+    proposes splitting (artist_splitting.proposed_split_of_new_name()) and
+    the name isn't likelier one act's own (looks_like_one_band(): "Hall &
+    Oates", "Sonny & Cher" stay whole) - the automatic pass, ticking nothing
+    there, would add "Gloria Estefan, Miami Sound Machine" as one artist
+    (2026-12-09). None when MusicBrainz couldn't tell."""
+    from utils.database.artist_splitting import looks_like_one_band, proposed_split_of_new_name
+    candidate = proposed_split_of_new_name(getattr(matcher, "session", None), artist)
+    if candidate is None:
+        return False
+    one_band = looks_like_one_band(candidate)
+    return None if one_band is None else not one_band
+
+
 def song_request_facts(case: SongRequestCase, artist: str, title: str, senders: dict, matcher,
                        sender_may_add: bool, titles: TitleIndex | None = None) -> dict:
     """What the owner's rules for adding a requested song compare
@@ -1975,7 +2136,9 @@ def song_request_facts(case: SongRequestCase, artist: str, title: str, senders: 
     would be added (`artist` - `title`). Asks MusicBrainz (check_spelling(),
     cached on disk). When MusicBrainz couldn't be reached, its facts are
     unknown (None) - musicbrainz_found too, so no rule holds on them.
-    `titles`: the songs by title, for same_title_other_artist (None without)."""
+    The video's channel comes from yt-dlp (video_info(), once per run) for
+    artist_is_channel. `titles`: the songs by title, for
+    same_title_other_artist (None without)."""
     from utils.common.text_utils import check_spelling, spelling_lookup_failed
 
     spelling = check_spelling(artist, title)
@@ -1988,6 +2151,9 @@ def song_request_facts(case: SongRequestCase, artist: str, title: str, senders: 
     guesses = matcher.best_guesses(case.metadata(artist, title), 1, 0.0)
     users = {senders.get(r.file_name) for r in case.reports} - {None}
     known = _known_exactly(artist, matcher)
+    info = video_info(case) if case.youtube_video_ids else None
+    channel_artist = artist_is_channel(artist, (info.get("channel") or info.get("uploader")) if info else None,
+                                       matcher)
     return {
         "musicbrainz_found": found,
         "musicbrainz_title_similarity": title_similarity,
@@ -1998,6 +2164,9 @@ def song_request_facts(case: SongRequestCase, artist: str, title: str, senders: 
         "closest_song_of_artist_score": _closest_title_of(known, title),
         "same_title_other_artist": (bool(same_title_other_artist(case, artist, title, matcher, titles))
                                     if titles is not None else None),
+        "artist_is_channel": channel_artist,
+        "title_looks_raw": title_looks_raw(case.metadata(artist, title).title, matcher, channel_artist),
+        "artist_looks_joined": known is None and artist_looks_joined(artist, matcher),
         "has_youtube_video": bool(case.youtube_video_ids),
         "video_minutes": round(case.duration_s / 60, 1) if case.duration_s else None,
         "names_from": case.suggested_from if case.suggested == (artist, title) else "the request",

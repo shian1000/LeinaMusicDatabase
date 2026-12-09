@@ -109,7 +109,9 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
     # manager drops its album anyway.
     def album_rank(pair):
         recording, release = pair
-        return not _is_queried_song(recording, title), _release_group_year(recordings, release) or 9999
+        # An album of no secondary type before a soundtrack of the same year
+        return (not _is_queried_song(recording, title), _release_group_year(recordings, release) or 9999,
+                bool(_secondary_types(release.get("release-group"))))
 
     # The song's own recordings before a version's, even a reissue of its
     # album: Muse's "Sing for Absolution" got "Black Holes and Revelations"
@@ -133,7 +135,20 @@ def _pick_among(recordings, counts, album_rank) -> tuple:
             albums = [(recording, release) for recording in recordings for release in recording.get("release-list", [])
                       if counts(release, recording, reissues)
                       and release.get("release-group", {}).get("primary-type", "") == "Album"
-                      and _is_various_artists_release(release) == various_artists]
+                      and _is_various_artists_release(release) == various_artists
+                      # A later best-of nobody typed Compilation: Dolly Parton's
+                      # "I Will Always Love You" (1974) got "Pure Country
+                      # Classics: The #1 Hits" (2026-12-09)
+                      and not (reissues and _COMPILATION_TITLE_RE.search(_release_title(release)))]
+            if albums and reissues:
+                # Dated only by later editions in the hits, an album may still be
+                # the original: its release group's own first date says so (one
+                # request each, the first few groups). Michael Jackson's
+                # "Thriller" was among the hits only as "Thriller 25" (2008)
+                redated = _redated_originals(albums, album_rank, lambda pair: counts(pair[1], pair[0], False))
+                if redated:
+                    recording, release = min(redated, key=album_rank)
+                    return _release_title(release), recording, release
             if albums:
                 recording, release = min(albums, key=album_rank)
                 return _release_title(release), recording, release
@@ -149,6 +164,32 @@ def _pick_among(recordings, counts, album_rank) -> tuple:
                 ))
                 return _release_title(best), recording, best
     return None, None, None
+
+
+# An album title saying it collects hits ("Pure Country Classics: The #1
+# Hits", "Number Ones", "The Essential ..."), taken only when it is no reissue
+_COMPILATION_TITLE_RE = re.compile(
+    r"\b(?:greatest hits|best of|the best|#\s?1 hits|no\.?\s?1 hits|number ones|hits collection|the hits|"
+    r"classics|collection|essential|anthology|definitive|gold|hit-?giganten)\b", re.IGNORECASE)
+# How many release groups dated only by later editions are asked for their own first date
+_REDATED_GROUPS_MAX = 3
+
+
+def _redated_originals(albums, album_rank, original) -> list:
+    """The (recording, release) pairs of `albums` (later releases, by the
+    hits) that `original` counts once their release group's own
+    first-release-date is known (_release_group_first_year(), the first
+    _REDATED_GROUPS_MAX groups by `album_rank`)."""
+    asked = []
+    for pair in sorted(albums, key=album_rank):
+        group_id = pair[1].get("release-group", {}).get("id")
+        if not group_id or group_id in asked:
+            continue
+        if len(asked) >= _REDATED_GROUPS_MAX:
+            break
+        asked.append(group_id)
+        _release_group_first_year(group_id)
+    return [pair for pair in albums if pair[1].get("release-group", {}).get("id") in asked and original(pair)]
 
 
 def _as_int(value) -> int | None:
@@ -207,13 +248,15 @@ def _tracks_loader(release):
 
 def _release_group_year(recordings, release) -> int | None:
     """The earliest year of the search hits' releases of `release`'s release
-    group - the picked one may be a later edition (a remaster). The search
-    answer doesn't carry the group's own first-release-date."""
+    group - the picked one may be a later edition (a remaster) - or the
+    group's own first-release-date when it was asked already
+    (_release_group_first_year()) and is earlier. The search answer doesn't
+    carry the group's own first-release-date."""
     group_id = release.get("release-group", {}).get("id")
     years = [_extract_year(other.get("date")) for recording in recordings
              for other in recording.get("release-list", [])
              if group_id and other.get("release-group", {}).get("id") == group_id]
-    years = [year for year in years if year]
+    years = [year for year in years if year] + ([_group_first_years[group_id]] if group_id in _group_first_years else [])
     return min(years) if years else _extract_year(release.get("date"))
 
 
@@ -250,16 +293,25 @@ def _release_kind(release_group) -> str | None:
     return next((kind for name, kind in _SECONDARY_TYPE_VERSION_KINDS.items() if name in types), None)
 
 
+# release group id -> the year of its own first-release-date, as asked this run
+_group_first_years: dict = {}
+
+
 def _release_group_first_year(group_id: str | None) -> int | None:
     """The year of the release group's own first-release-date (one request,
-    through mb_get()), None when it can't be had."""
+    through mb_get(), once per group per run), None when it can't be had."""
     if not group_id:
         return None
+    if group_id in _group_first_years:
+        return _group_first_years[group_id]
     response = mb_get(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"fmt": "json"})
     try:
-        return _extract_year(response.json().get("first-release-date")) if response is not None else None
+        year = _extract_year(response.json().get("first-release-date")) if response is not None else None
     except ValueError:
         return None
+    if year:
+        _group_first_years[group_id] = year
+    return year
 
 
 def _album_year(recordings, recording, release, first_appearances) -> int | None:
@@ -273,7 +325,7 @@ def _album_year(recordings, recording, release, first_appearances) -> int | None
     if year is None or (first and year > first):
         own = _release_group_first_year(release.get("release-group", {}).get("id"))
         year = min(y for y in (year, own) if y) if (year or own) else None
-    return _original_album_year(release, recording, year)
+    return year
 
 
 def _album_result(title: str, recording, release, artist: str, recordings) -> DiscoveryResult:
@@ -285,10 +337,18 @@ def _album_result(title: str, recording, release, artist: str, recordings) -> Di
     # is among the hits only as its 1991 edition, after a lone 1979 best-of
     first_appearances = _first_appearances(recordings, lone_compilations=True)
     reissue = _is_reissue(release, recording, recordings, first_appearances)
+    year = None if reissue else _album_year(recordings, recording, release, first_appearances)
+    # A later edition filed as a release group of its own is the original
+    # album, its year the original's ("Thriller 25 - Super Deluxe Edition" ->
+    # "Thriller", 1982; 2026-12-09) - then the track's place may differ
+    original = _original_album(release, recording, year or _release_group_year(recordings, release))
+    if original is not None:
+        title, year, group_id = original
+        track_number = disc_number = None
     return DiscoveryResult(album=title, matched_title=matched_title, matched_artist=matched_artist,
                            track_number=track_number, disc_number=disc_number,
-                           load_tracks=_tracks_loader(release),
-                           year=None if reissue else _album_year(recordings, recording, release, first_appearances),
+                           load_tracks=None if original is not None else _tracks_loader(release),
+                           year=year,
                            album_type=_album_type(release),
                            album_ids={"musicbrainz_release_group_id": group_id} if group_id else {},
                            release_kind=_release_kind(release.get("release-group")))
@@ -388,11 +448,23 @@ def _is_queried_song(recording, title: str | None) -> bool:
     if title is None:
         return True
     recording_title = recording.get("title", "")
+    disambiguation = recording.get("disambiguation") or ""
     if not read_version(title):
-        for named in (recording_title, f"{recording_title} ({recording.get('disambiguation') or ''})"):
+        for named in (recording_title, *([f"{recording_title} ({disambiguation})"]
+                                         if not _TECHNICAL_MIX_RE.match(disambiguation) else [])):
             if (reading := read_version(named)) and sure_version(reading):
                 return False
     return title_resembles(title, recording_title, allow_subtitle=False)
+
+
+# A recording's disambiguation naming only a mix of the original recording,
+# no version of the song: Sam Cooke's "A Change Is Gonna Come" on "Ain't That
+# Good News" (1964) is the "original stereo studio mix", Bob Dylan's "The
+# Lonesome Death of Hattie Carroll" the "original mono studio mix" - read as
+# remixes, they lost to "Shake" (1965) and a 2015 edition's year (2026-12-09)
+_TECHNICAL_MIX_RE = re.compile(
+    r"^\s*(?:original\s+)?(?:(?:mono|stereo)\s+)?(?:(?:studio|album|lp|single)\s+)?(?:re)?mix\s*$"
+    r"|^\s*(?:original\s+)?(?:mono|stereo)(?:\s+(?:version|mix|remaster(?:ed)?))?\s*$", re.IGNORECASE)
 
 
 def _release_counts(release, recording, artist: str | None) -> bool:
@@ -450,7 +522,7 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
     (_WITHOUT_LIVE_RECORDINGS)."""
     query = f'recording:{lucene_quote(song)} AND artist:{lucene_quote(artist)}'
     slog(query, priority=1)
-    found = None
+    found, found_rank = None, None
     for query, limit in ((query, 5), (query, 25), (query + _WITHOUT_LIVE_RECORDINGS, 25)):
         with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
             response = musicbrainzngs.search_recordings(query=query, limit=limit)
@@ -458,11 +530,17 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
         result, result_recording, result_release = _pick_release_with_entry(recordings, artist, song)
         slog(result)
         if result:
-            found = _album_result(result, result_recording, result_release, artist, recordings)
-            if (result_release.get("release-group", {}).get("primary-type") == "Album"
-                    and _is_queried_song(result_recording, song)
-                    and not _is_various_artists_release(result_release)
-                    and not _is_reissue(result_release, result_recording, recordings, _first_appearances(recordings))):
+            rank = (result_release.get("release-group", {}).get("primary-type") == "Album",
+                    _is_queried_song(result_recording, song),
+                    not _is_various_artists_release(result_release),
+                    not _is_reissue(result_release, result_recording, recordings, _first_appearances(recordings)))
+            # A later search's pick only when better: the one without live
+            # recordings had only a 2015 stereo remix's edition of Bob Dylan's
+            # "The Times They Are A-Changin'" (the 25 hits had the 1964 one), 2026-12-09
+            if found_rank is None or rank > found_rank:
+                found = _album_result(result, result_recording, result_release, artist, recordings)
+                found_rank = rank
+            if all(rank):
                 return found
         if len(recordings) < limit:  # that was every hit
             break
@@ -526,37 +604,76 @@ def _extract_year(date_str: str | None) -> int | None:
 
 
 # A release's disambiguation or title saying it is a later edition of an album
-_LATER_EDITION_RE = re.compile(r"\b(?:remaster(?:ed)?|re-?issue[ds]?|anniversary|expanded|deluxe)\b", re.IGNORECASE)
+_LATER_EDITION_RE = re.compile(r"\b(?:remaster(?:ed)?|re-?issue[ds]?|anniversary|expanded|deluxe|edition)\b",
+                               re.IGNORECASE)
+# What an edition adds to the album's title: "Thriller 25 - Super Deluxe
+# Edition", "Album (Deluxe)", "Album: 30th Anniversary Edition"
+_EDITION_PART_RE = re.compile(r"\s*(?:[-–—:(\[]\s*)?[^-–—:(\[]*\b(?:edition|deluxe|remaster(?:ed)?|anniversary|"
+                              r"expanded|re-?issue)\b.*$", re.IGNORECASE)
+# ... and the anniversary's number left after the album's title ("Thriller 25", "Bad 25")
+_ANNIVERSARY_NUMBER_RE = re.compile(r"\s+\d{1,2}$")
 
 
-def _original_album_year(release, recording, year: int | None) -> int | None:
-    """For a release that says it is a later edition ("Remastered"), the
-    earliest year of an album of the same title by the same artist
-    (MusicBrainz artist id) when earlier than `year`, else `year`. MusicBrainz
-    files some reissues as a release group of their own, which the searches
-    by name may be all that find: Hiroshi Yoshimura's "Green" (1986, credited
-    "吉村弘") was found only as its 2020 "Hiroshi Yoshimura = 吉村弘" edition
-    (2026-12-01). One more request, only for such a release."""
-    if not year or not _LATER_EDITION_RE.search(f'{release.get("disambiguation") or ""} {release.get("title") or ""}'):
-        return year
-    ids = sorted(_artist_ids(release.get("artist-credit")) or _artist_ids((recording or {}).get("artist-credit")))
+def _edition_base_titles(title: str) -> list[str]:
+    """The album titles a later edition's title may stand for, itself first:
+    "Thriller 25 - Super Deluxe Edition" -> [it, "Thriller 25", "Thriller"]."""
+    titles = [title]
+    base = _EDITION_PART_RE.sub("", title).strip()
+    if base and base != title:
+        titles.append(base)
+        number_cut = _ANNIVERSARY_NUMBER_RE.sub("", base).strip()
+        if number_cut and number_cut != base:
+            titles.append(number_cut)
+    return titles
+
+
+def _original_album(release, recording, year: int | None) -> tuple | None:
+    """(title, year, release group id) of the earliest album of the same
+    title by the same artist (MusicBrainz artist id) - primary type as the
+    release's, no secondary type - when earlier than `year` (or `year` is
+    unknown), for a release that says it is a later edition ("Remastered",
+    "Super Deluxe Edition"); the title without the edition's part counts:
+    "Thriller 25 - Super Deluxe Edition" is "Thriller" (1982; the album
+    lookup saved the edition, no year, 2026-12-09). MusicBrainz files some
+    reissues as a release group of their own, which the searches by name may
+    be all that find: Hiroshi Yoshimura's "Green" (1986, credited "吉村弘")
+    was found only as its 2020 "Hiroshi Yoshimura = 吉村弘" edition
+    (2026-12-01). One more request, only for such a release; None otherwise."""
     title = _release_title(release)
-    if not ids or not title:
-        return year
-    query = f'releasegroup:{lucene_quote(title)} AND ({" OR ".join(f"arid:{i}" for i in ids)})'
+    if not title or not _LATER_EDITION_RE.search(f'{release.get("disambiguation") or ""} {release.get("title") or ""} '
+                                                 f'{title}'):
+        return None
+    ids = sorted(_artist_ids(release.get("artist-credit")) or _artist_ids((recording or {}).get("artist-credit")))
+    if not ids:
+        return None
+    titles = _edition_base_titles(title)
+    names = " OR ".join(f"releasegroup:{lucene_quote(t)}" for t in titles)
+    query = f'{names if len(titles) == 1 else f"({names})"} AND ({" OR ".join(f"arid:{i}" for i in ids)})'
     try:
         with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
             groups = musicbrainzngs.search_release_groups(query=query, limit=10).get("release-group-list", [])
     except musicbrainzngs.WebServiceError as e:
         flog(f"[MusicBrainz] error for the first edition of '{title}': {e}")
-        return year
+        return None
     primary = release.get("release-group", {}).get("primary-type")
-    years = [_extract_year(group.get("first-release-date")) for group in groups
-             if title_resembles(title, group.get("title", ""), allow_subtitle=False)
+    found = [(_extract_year(group.get("first-release-date")), group.get("title", ""), group.get("id"))
+             for group in groups
+             if any(title_resembles(t, group.get("title", ""), allow_subtitle=False) for t in titles)
              and group.get("primary-type") == primary
              and not any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(group))]
-    years = [y for y in years if y and MIN_PLAUSIBLE_RELEASE_YEAR <= y < year]
-    return min(years, default=year)
+    found = [f for f in found if f[0] and MIN_PLAUSIBLE_RELEASE_YEAR <= f[0] and (not year or f[0] < year)]
+    if not found:
+        return None
+    first_year, group_title, group_id = min(found, key=lambda f: f[0])
+    return group_title, first_year, group_id
+
+
+def _original_album_year(release, recording, year: int | None) -> int | None:
+    """_original_album()'s year when there is one, else `year`."""
+    if not year:
+        return year
+    original = _original_album(release, recording, year)
+    return original[1] if original else year
 
 
 def _release_year_from_artist_recordings(artist: str, album: str, delay: float) -> YearDiscoveryResult | None:
@@ -625,12 +742,13 @@ def get_release_year(artist: str, query: str, is_single: bool, delay: float = 1.
             # The same releases as for the album (get_album_name()), never a
             # reissue's year, the earliest of a recording titled like the song
             # first - not the first listed: Josipa Lisac's "O jednoj mladosti"
-            # (1973) got a 2018 studio session's year
+            # (1973) got a 2018 studio session's year. A release's year is its
+            # release group's first among the hits, not that edition's
             dated = [(not _is_queried_song(recording, query), year, recording, release)
                      for recording in recordings for release in recording.get("release-list", [])
                      if _release_counts(release, recording, artist)
                      and not _is_reissue(release, recording, recordings, first_appearances)
-                     and (year := _release_year(release))]
+                     and (year := _release_group_year(recordings, release) or _release_year(release))]
             if not dated:
                 return None
             _, year, recording, release = min(dated, key=lambda entry: entry[:2])
@@ -651,10 +769,16 @@ def get_release_year(artist: str, query: str, is_single: bool, delay: float = 1.
         # it ("SODA POP FANCLUB 4") says nothing. The plain title first, then
         # one that only adds a bracketed subtitle ("Berjozkele (Kołysanki ...)")
         # - so "AM" isn't dated by an "AM (Live)" ranked above it.
+        # In each, an album of the artist's own (no live / compilation / remix
+        # group) before such a group, then MusicBrainz's order: Bob Dylan's
+        # "The Times They Are A‐Changin’" (1964) got 1988 (2026-12-09)
+        def own_first(groups):
+            return sorted(groups, key=lambda g: any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(g)))
         ordered = (
-            [g for g in release_groups if title_resembles(query, g.get("title", ""), allow_subtitle=False)]
-            + [g for g in release_groups if not title_resembles(query, g.get("title", ""), allow_subtitle=False)
-               and title_resembles(query, g.get("title", ""))]
+            own_first([g for g in release_groups if title_resembles(query, g.get("title", ""), allow_subtitle=False)])
+            + own_first([g for g in release_groups if not title_resembles(query, g.get("title", ""),
+                                                                         allow_subtitle=False)
+                         and title_resembles(query, g.get("title", ""))])
         )
         for release_group in ordered:
             title = release_group.get("title", "")
