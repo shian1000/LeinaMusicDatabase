@@ -22,6 +22,7 @@ from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, ALBUM_TYPE_COMPILATION, 
 from utils.common.artist_credits import split_synonyms
 from utils.common.sanitize import SOURCE_TRACKLIST, sanitize_metadata
 from utils.common.cover_names import title_with_cover
+from utils.common.script_utils import main_script
 from utils.common.song_entry import SongEntry
 from utils.common.version_names import version_marker
 from utils.database.albums import album_key, is_singles
@@ -58,6 +59,9 @@ class AlbumPlan:
     album: Album | None = None
     tracks: list[TrackPlan] = field(default_factory=list)
     other_artists: list = field(default_factory=list)  # AlbumTracks credited to someone else
+    # The tracklist holds none of the album's stored songs (is_another_release()):
+    # its changes are only offered unticked, the row updated once one is taken
+    unsure: bool = False
 
     def of_state(self, state: str) -> list[TrackPlan]:
         return [plan for plan in self.tracks if plan.state == state]
@@ -152,6 +156,18 @@ def save_track_genres(session, plan: AlbumPlan, pairs) -> int:
     return saved
 
 
+def is_another_release(session, plan: AlbumPlan) -> bool:
+    """Whether the tracklist holds none of the songs music.db has on the album:
+    then it may be another release found by the name - another artist's
+    ("Hey - Hey": the Korean singer's), a live one or outtakes (Jeff Buckley's
+    "Hallelujah": Glastonbury) - which added songs that aren't on ours (about
+    10 of 39 such albums, 2026-12-04/05); the other 29 were right, our songs
+    only spelt otherwise or on the wrong album. So the owner decides
+    (AlbumPlan.unsure). An album with no song stored has nothing to check it by."""
+    return (plan.album is not None and song_count(session, plan.album) > 0
+            and not plan.of_state(ON_ALBUM))
+
+
 def put_on_album(song: Song, album_title: str, track) -> None:
     """The song on the album at the track's place (the album row follows the
     text, albums.py's listener)."""
@@ -179,11 +195,22 @@ def update_album_row(album: Album | None, match) -> None:
             setattr(album, column, value)
 
 
-def album_ids(album: Album | None) -> dict:
-    """The row's stored external ids, for discover_album_tracks()."""
-    if album is None:
-        return {}
-    return {column: getattr(album, column) for column in ALBUM_EXTERNAL_ID_COLUMNS if getattr(album, column)}
+def album_ids(album: Album | None, artist=None) -> dict:
+    """The row's stored external ids, for discover_album_tracks(), its
+    artist's (or `artist`'s) origin as "artist_origin" - MusicBrainz has
+    several artists of some names, told apart by their country - and as
+    "script" the writing system its songs' titles are in (the album's, else
+    the artist's: script_utils.main_script()), for the edition written in it
+    (KAZKA's "KARMA" came out in Latin and Cyrillic the same day)."""
+    ids = {column: getattr(album, column) for column in ALBUM_EXTERNAL_ID_COLUMNS
+           if album is not None and getattr(album, column)}
+    artist = album.artist if album is not None and album.artist is not None else artist
+    if artist is not None and artist.origin:
+        ids["artist_origin"] = artist.origin
+    songs = (album.songs if album is not None else []) or (artist.songs if artist is not None else [])
+    if script := main_script(song.title for song in songs):
+        ids["script"] = script
+    return ids
 
 
 def new_song_entry(plan: AlbumPlan, track) -> SongEntry:

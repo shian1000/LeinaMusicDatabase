@@ -477,3 +477,15 @@ def test_an_unticked_proposal_waits_in_the_pending_questions_too(monkeypatch):
     gr.fill_missing_genres()
 
     assert looked_up == [7002] and [q.ids for q in pending_questions("genres")] == [[7002]]
+
+
+def test_a_found_genre_is_measured_against_the_artists_other_songs():
+    # The genres_artist facts the owner's iTunes rules read: Frank Sinatra's songs
+    # are jazz and swing, iTunes' "pop" for him isn't taken; an artist without any is unknown
+    from collections import Counter
+    import menu.main_menu  # noqa: F401  (import order, see AGENTS.md)
+    from utils.ui import genre_review as gr
+    sinatra = Counter({"": 5, "jazz": 4, "swing": 4, "pop": 1})
+    assert gr._artist_agreement(sinatra, "pop") == {"artist_songs": 5, "artist_share": 0.2}
+    assert gr._artist_agreement(sinatra, "jazz, swing") == {"artist_songs": 5, "artist_share": 0.8}
+    assert gr._artist_agreement(None, "rock") == {"artist_songs": 0, "artist_share": None}

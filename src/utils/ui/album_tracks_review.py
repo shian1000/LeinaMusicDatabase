@@ -11,6 +11,7 @@ import questionary
 
 from config.constants import ALBUM_TYPE_COMPILATION, DONE_CHECK_ALBUM, SPELL_CHECKED_TRACKLIST_MODULE
 from utils.common.output import ok, review_header, say, warn
+from utils.common.debug import flog
 from utils.database.album_tracks import (
     ON_ALBUM,
     TO_ADD,
@@ -18,6 +19,7 @@ from utils.database.album_tracks import (
     album_ids,
     find_album_row,
     incomplete_albums,
+    is_another_release,
     is_compilation,
     new_song_entry,
     place_added_song,
@@ -50,7 +52,8 @@ def _place(track) -> str:
 
 def _change_label(change) -> str:
     plan, item = change
-    head = f"{plan.artist_name} - {plan.album_title}, track {_place(item.track)}: "
+    head = (f"{plan.artist_name} - {plan.album_title}"
+            + (f" [{UNSURE_NOTE}]" if plan.unsure else "") + f", track {_place(item.track)}: ")
     if item.state == TO_ADD:
         return head + f"add \"{item.track.title}\""
     if item.state == TO_ALBUM:
@@ -59,8 +62,11 @@ def _change_label(change) -> str:
     return head + f"#{item.song.id} \"{item.song.title}\" already on the album, set its track number (now {old or 'none'})"
 
 
-def _facts(change) -> dict:
+def _facts(change) -> dict | None:
+    """None for another release's change: no rule of the owner's takes it."""
     plan, item = change
+    if plan.unsure:
+        return None
     return {"new_song": item.state == TO_ADD, "album_songs": sum(t.state == ON_ALBUM for t in plan.tracks),
             "total_tracks": plan.match.total_tracks}
 
@@ -68,6 +74,8 @@ def _facts(change) -> dict:
 def _show_plan(plan) -> None:
     say(f"\n{plan.artist_name} - {plan.album_title}: {plan.match.total_tracks} track(s) "
         f"({plan.match.source})")
+    if plan.unsure:
+        warn(f"    {UNSURE_NOTE} - nothing ticked")
     for item in plan.tracks:
         song = f" = #{item.song.id}" if item.song is not None else ""
         say(f"    {_place(item.track):>5}. {item.track.title}{song} [{item.state}]")
@@ -80,6 +88,20 @@ def _save_album_genres(session, plan) -> None:
     (committed with the album's total)."""
     if saved := save_track_genres(session, plan, [(item.track, item.song) for item in plan.of_state(ON_ALBUM)]):
         say(f"    genre saved for {saved} song(s) from the tracklist ({plan.match.source})")
+
+
+UNSURE_NOTE = "the tracklist has none of the album's songs: another release?"
+
+
+def _offer_unsure(session, plan) -> bool:
+    """Whether the tracklist is another release's (is_another_release()): then
+    its changes are offered unticked, the album row left as it is until one
+    is taken (review_and_apply())."""
+    plan.unsure = is_another_release(session, plan)
+    if plan.unsure:
+        flog(f"[Album tracks] the tracklist found for '{plan.artist_name} - {plan.album_title}' "
+             f"({plan.match.album}, {plan.match.source}) has none of its songs - offered unticked")
+    return plan.unsure
 
 
 def _later(change):
@@ -104,7 +126,8 @@ def review_and_apply(plans: list, later=None) -> list:
     review_header("ALBUM TRACKS", "Songs of the database put on the album at the tracklist's place, the tracks "
                                   "it lacks added as new songs.")
     picked = tick_items("Which should be done? (space toggles, enter confirms)", changes, _change_label,
-                        checked=True, rule="album_tracks", facts=_facts, later=later)
+                        checked=lambda change: not change[0].unsure, rule="album_tracks", facts=_facts,
+                        later=later)
     if not picked:
         say("Nothing done.")
         return []
@@ -116,6 +139,8 @@ def review_and_apply(plans: list, later=None) -> list:
             put_on_album(item.song, plan.album_title, item.track)
     session, _ = require_global_database_sessions()
     for plan in dict.fromkeys(plan for plan, _ in picked):
+        if plan.unsure and plan.album is not None:
+            update_album_row(plan.album, plan.match)  # taken: the owner's release after all
         save_track_genres(session, plan, [(item.track, item.song) for p, item in picked
                                           if p is plan and item.state == TO_ALBUM])
     submit_global_database_session()
@@ -163,16 +188,17 @@ def fetch_album(artist_name: str, album_title: str, ids: dict | None = None) -> 
     artist = find_matching_artist(artist_name, session)
     album = find_album_row(session, artist, album_title)
     search = discover_album_tracks(artist.name if artist else artist_name, album.title if album else album_title,
-                                   modules, {**(ids or {}), **album_ids(album)})
+                                   modules, {**(ids or {}), **album_ids(album, artist)})
     if search.match is None:
         warn(f"No tracklist found for {artist_name} - {album_title}"
              + (" (a source couldn't be asked - try again later)." if search.failed else "."))
         return None
-    update_album_row(album, search.match)
-    submit_global_database_session()
+    plan = plan_album(session, artist, album_title, search.match, album)
+    if not _offer_unsure(session, plan):
+        update_album_row(album, search.match)
+        submit_global_database_session()
     if search.match.album_type == ALBUM_TYPE_COMPILATION:
         warn(f"{album_title} is a compilation (MusicBrainz): the songs added from it get it as their album.")
-    plan = plan_album(session, artist, album_title, search.match, album)
     _save_album_genres(session, plan)
     submit_global_database_session()
     if artist is None:
@@ -226,11 +252,14 @@ def fill_incomplete_albums() -> None:
                 looked.append(album.id)
             continue
         looked.append(album.id)
-        update_album_row(album, search.match)
-        if is_compilation(album):
+        plan = plan_album(session, album.artist, album.title, search.match, album)
+        if _offer_unsure(session, plan):
+            say(f"    {UNSURE_NOTE} - offered unticked")
+        else:
+            update_album_row(album, search.match)
+        if is_compilation(album) or search.match.album_type == ALBUM_TYPE_COMPILATION:
             say("    A compilation (MusicBrainz) - its songs keep the albums they came out on.")
             continue
-        plan = plan_album(session, album.artist, album.title, search.match, album)
         _save_album_genres(session, plan)
         if plan.changes:
             plans.append(plan)

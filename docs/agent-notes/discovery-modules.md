@@ -743,7 +743,11 @@ started for a song MusicBrainz already gave its artist's genres. Queries are
 The UI (`utils/ui/genre_review.py`) saves sure answers at once and asks the rest in one list,
 rule `genres_artist`: only MusicBrainz's artist level ticked, so the automation (Genres is in
 `LOOKUP_STEPS`) never saves the new modules' genres unless the owner adds a rule of their own with
-the `module` / `level` facts. Misses are per module (`{module id: [song ids]}`; the old list was
+the `module` / `level` facts. Its `artist_songs` / `artist_share` facts (`_artist_agreement()`:
+how many of the artist's songs have a genre, the share with the found main genre) let such a
+rule take iTunes' broad store genre only where it agrees with the artist ("pop" for Frank
+Sinatra, whose songs are jazz and swing, is 0.2); the owner's rules since 2026-12-09 take iTunes'
+song genre at a share of 0.5 from 2 songs, or for an artist with no genre yet. Misses are per module (`{module id: [song ids]}`; the old list was
 MusicBrainz's): a module isn't asked again about a song it had nothing for, a song is skipped
 only when every enabled module had nothing - so a module switched on later asks every song once.
 An answer the owner unticks counts as that module's miss too (else the next run asked the same
@@ -854,6 +858,37 @@ hits before a "Various Artists" one: a film soundtrack is typed Album + Soundtra
 Compilation, so it passes the filter, and MusicBrainz listed "Windkracht 10 Soundtrack" ahead of
 "Victory" on Daan's "Housewife" - and otherwise ranks EP over Single, earliest first (rule and reason in its docstring; pinned by
 `tests/test_music_brainz_fetcher.py`).
+
+**An album's tracklist searched by name tells apart artists of one name by their country.**
+`_album_groups()` (Fetch albums / Fill incomplete albums, no stored release group) searches by
+artist and album name only, and two MusicBrainz artists of that name score alike: "Genesis -
+Genesis" got the Colombian Génesis's 1972 album and "Hey - Hey" the Korean singer's 2001 one, and
+the `album_tracks` rule added their songs to our Genesis / Hey (2026-12-04/05). So when the
+fitting groups belong to several artists of the queried name, `_one_artists_groups()` keeps the
+one whose MusicBrainz country (area / begin area / country code → `origin_names.country_name()`)
+is the artist's stored origin, passed as `ids["artist_origin"]` by `album_tracks.album_ids()`;
+no origin, or no single fit, takes nothing (flog). A wrong release group already stored on the
+row is still taken as it is - but a tracklist holding none of the songs music.db has on the album
+(`album_tracks.is_another_release()`: no track `ON_ALBUM`) is the owner's to judge, whatever
+found it: its changes are offered unticked, labelled "another release?", with no facts (`_facts()`
+None), so neither the built-in `album_tracks` rule nor an owner's rule takes them unattended; the
+row gets the total / year / ids only once a change is ticked (`review_and_apply()`), and an album
+nobody answered waits in the pending questions. Of the 39 albums that got 443 songs before the
+check (2026-12-04/05), only ~10 were wrong (another artist's album, Glastonbury live tracks,
+studio outtakes); the other 29 were right, our songs only spelt otherwise ("White Wedding" /
+"White Wedding (Part 1)") or on the wrong album (Blur's "Tender" on Think Tank) - so the check
+asks rather than refuses.
+
+**Of a release group's first-day editions, the one in the songs' script.** MusicBrainz often has
+an album out the same day in two scripts (KAZKA's "KARMA": Latin "SAINT", "CRY" and Cyrillic
+"СВЯТА", "ПЛАКАЛА"); the first in its answer was taken, and the Latin tracks were added as
+songs of their own next to our Cyrillic ones (2026-12-04). `album_tracks.album_ids()` now passes
+the script most of the album's stored titles (else the artist's) are in
+(`script_utils.main_script()`), and `_first_edition()` takes the first-day edition whose
+tracks' titles are in it (one more browse with `inc=recordings`, only when the first day has
+several editions). By the titles, not the release's `text-representation.script`: KARMA's Polish
+edition says Cyrillic and is titled in Latin. Only among the first day's: a later edition in that
+script may be a reissue with bonus tracks.
 
 **Other modules' years are held against MusicBrainz's first appearance.** A store's date is its
 edition's: Spotify has Anawa's 1973 album (Andrzej Zaucha, "Stwardnieje ci łza") only as a 2014

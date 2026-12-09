@@ -613,7 +613,8 @@ non-trivial work in that area.
   artist editor's "synonyms" entry and Artist actions → "Add synonym" / "Remove synonym" use it.
   `album_tracks.py` — an album's whole tracklist (migration 0029, `albums.total_tracks`, public):
   the `get_album_tracks()` discovery kind `TRACKLISTS` (MusicBrainz's first plain official
-  edition of the release group, video discs left out; iTunes; MusicBrainz's answer carries each
+  edition of the release group - of that first day's, the one in the script the songs are stored
+  in, `album_ids()`'s "script": KAZKA's "KARMA" came out in Latin and Cyrillic -, video discs left out; iTunes; MusicBrainz's answer carries each
   recording's genres too, saved on the album's songs without one, `save_track_genres()`), checked by
   `discoveries_manager.discover_album_tracks()`; `plan_album()` puts each track against the
   artist's songs by `track_key()` (on the album / without a real album → put on it / on another
@@ -625,7 +626,13 @@ non-trivial work in that area.
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
   `album_tracks` is off) - albums looked up are marked done in
-  checks.db; a compilation is never filled (`is_compilation()`: MusicBrainz's "Compilation"
+  checks.db; a tracklist holding none of the album's stored songs may be another release: its
+  changes are offered unticked with no facts, so no rule takes them, the row is updated only once
+  one is ticked, else it waits in the pending questions (`is_another_release()` → `AlbumPlan.unsure`;
+  MusicBrainz's name search also tells apart artists of one name by
+  `artists.origin`, `_one_artists_groups()`: ~10 of 39 albums filled with no stored song matching got wrong songs,
+  2026-12-04/05, Hey's from the Korean singer -
+  discovery-modules note); a compilation is never filled (`is_compilation()`: MusicBrainz's "Compilation"
   secondary type sets `albums.type` over an earlier "album" - read through the fetcher's
   `_secondary_types()`, since its JSON says "secondary-types" and musicbrainzngs
   "secondary-type-list"; a song has one album, so its new songs would get the compilation for

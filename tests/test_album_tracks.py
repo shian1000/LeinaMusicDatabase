@@ -130,6 +130,60 @@ def test_musicbrainz_says_a_stored_release_group_is_a_compilation(monkeypatch):
     assert dm._tracklist_match(result, "Yugopolis", "The Best Of Yugopolis", "mb", "MB").album_type == "compilation"
 
 
+@pytest.mark.parametrize("origin, taken", [("Poland - Pomerania - Szczecin", "pl"), ("South Korea", "kr"),
+                                           (None, None), ("Japan", None)])
+def test_musicbrainz_tells_apart_artists_of_one_name_by_their_country(monkeypatch, origin, taken):
+    # Both "Hey"s' self-titled albums score 100 and the Korean singer's came first:
+    # Fill incomplete albums added her songs to the Polish band (2026-12-04)
+    def group(rg, artist_id):
+        return {"id": rg, "title": "Hey", "primary-type": "Album", "score": 100,
+                "artist-credit": [{"name": "Hey", "artist": {"id": artist_id, "name": "Hey"}}]}
+    answers = {"release-group": {"release-groups": [group("kr", "a-kr"), group("pl", "a-pl")]},
+               "artist/a-kr": {"country": "KR", "area": {"name": "South Korea"}},
+               "artist/a-pl": {"country": "PL", "area": {"name": "Poland"}},
+               "release": {"releases": [{"id": "r", "title": "Hey", "status": "Official"}]},
+               "release/r": {"media": [{"tracks": [{"number": "1", "title": "Najważniejsze"}]}]}}
+    monkeypatch.setattr(mb, "_mb_json", lambda url, params: answers[url.rsplit("/ws/2/", 1)[-1]])
+
+    result = mb.get_album_tracks("Hey", "Hey", ids={"artist_origin": origin} if origin else {})
+
+    assert (result.album_ids["musicbrainz_release_group_id"] if result else None) == taken
+
+
+def test_the_artists_origin_goes_with_the_albums_ids(session):
+    artist = Artist(name="Hey", origin="Poland - Pomerania - Szczecin")
+    album = Album(title="Hey", artist=artist, musicbrainz_release_group_id="rg")
+    assert at.album_ids(album) == {"musicbrainz_release_group_id": "rg",
+                                             "artist_origin": "Poland - Pomerania - Szczecin"}
+    assert at.album_ids(None, artist) == {"artist_origin": "Poland - Pomerania - Szczecin"}
+
+
+def test_the_songs_script_goes_with_the_albums_ids(session):
+    artist = Artist(name="KAZKA")
+    album = Album(title="KARMA", artist=artist)
+    Song(title="Плакала", artist=artist, album_entry=album)
+    Song(title="ТАНЦІ", artist=artist, album_entry=album)
+    Song(title="KARMA", artist=artist, album_entry=album)
+    assert at.album_ids(album) == {"script": "CYRILLIC"}
+    assert at.album_ids(None, Artist(name="Hey")) == {}
+
+
+@pytest.mark.parametrize("script, edition", [("CYRILLIC", "cyrl"), ("LATIN", "latn"), (None, "latn")])
+def test_musicbrainz_takes_the_first_days_edition_whose_tracks_are_in_the_songs_script(script, edition, monkeypatch):
+    def release(id, date, stated, titles):
+        return {"id": id, "title": "KARMA", "status": "Official", "date": date,
+                "text-representation": {"script": stated},
+                "media": [{"tracks": [{"title": title} for title in titles]}]}
+    releases = [release("later-cyrl", "2019-05-14", "Cyrl", ["Карма", "Свята"]),
+                release("latn", "2018-04-27", "Latn", ["KARMA", "SAINT"]),
+                release("says-cyrl", "2018-04-27", "Cyrl", ["KARMA", "SAINT"]),  # MusicBrainz's slip
+                release("cyrl", "2018-04-27", "Cyrl", ["КАРМА", "СВЯТА"])]
+    monkeypatch.setattr(mb, "_mb_json", lambda url, params: {"releases": releases})
+    assert mb._first_edition("rg", "KARMA", script)["id"] == edition
+    # A later edition in the script is a reissue: the first day's wins
+    assert mb._first_edition("rg", "KARMA", "GREEK")["id"] == "latn"
+
+
 def test_itunes_reads_the_collections_songs_with_discs(monkeypatch):
     def fake(url, params):
         if "search" in url:
@@ -196,6 +250,76 @@ def test_each_track_is_on_the_album_to_put_on_it_on_another_album_or_to_add(sess
     assert [t.title for t in plan.other_artists] == ["Somebody Else's Song"]
     # The song on the album has no number yet: offered too; the one elsewhere isn't
     assert [p.track.title for p in plan.changes] == ["Second Hand News", "Dreams", "Don't Stop", "Gold Dust Woman"]
+
+
+def test_a_tracklist_without_any_of_the_albums_songs_is_another_release(session):
+    # "Hey - Hey" got the Korean singer's tracklist, "Hallelujah" Jeff Buckley's Glastonbury
+    # set: none of the album's stored songs on it, and 443 songs were added (2026-12-04/05)
+    artist, _ = _fleetwood(session, **{"Tusk": "Rumours"})
+    assert at.is_another_release(session, at.plan_album(session, artist, "Rumours", _match()))
+    session.add(Song(title="Dreams", artist=artist, album="Rumours"))
+    session.commit()
+    assert not at.is_another_release(session, at.plan_album(session, artist, "Rumours", _match()))
+
+
+def test_an_album_without_songs_has_nothing_to_check_the_tracklist_by(session):
+    artist, _ = _fleetwood(session)
+    assert not at.is_another_release(session, at.plan_album(session, artist, "Rumours", _match()))
+
+
+def _another_release(session, monkeypatch):
+    """A stored "Rumours" holding only "Tusk", which its tracklist lacks."""
+    _fleetwood(session, **{"Tusk": "Rumours"})
+    album = session.query(Album).one()
+    monkeypatch.setattr(review, "_modules", lambda: ["module"])
+    monkeypatch.setattr(review, "incomplete_albums", lambda s, skip: [album])
+    monkeypatch.setattr(dm, "discover_album_tracks", lambda *args, **kwargs: dm.TracklistSearch(_match()))
+    return album
+
+
+@pytest.mark.parametrize("ticked", [False, True])
+def test_another_releases_tracklist_is_offered_unticked_and_saved_only_when_taken(
+        session, importing, monkeypatch, ticked):
+    import questionary
+    from utils.database import done_checks
+    album = _another_release(session, monkeypatch)
+    offered = []
+
+    def checkbox(question, choices):
+        offered.extend(choices)
+        return SimpleNamespace(ask=lambda: [choice.value for choice in choices] if ticked else [])
+    monkeypatch.setattr(questionary, "checkbox", checkbox)
+
+    review.fill_incomplete_albums()
+
+    assert offered and not any(choice.checked for choice in offered)
+    assert all(review.UNSURE_NOTE in choice.title for choice in offered)
+    if ticked:
+        assert (album.total_tracks, len(importing)) == (4, 4)
+    else:
+        assert (album.total_tracks, album.musicbrainz_release_group_id, album.year) == (None, None, None)
+        assert session.query(Song).count() == 1
+        session.commit()
+        assert done_checks.pending_questions("incomplete_albums")  # the owner decides later
+
+
+def test_unattended_no_rule_takes_another_releases_tracklist(session, importing, monkeypatch):
+    from utils.common import automation_settings
+    from utils.database import done_checks
+    from utils.ui import prompts
+    album = _another_release(session, monkeypatch)
+    monkeypatch.setattr(prompts, "rule_on", lambda rule: True)
+    monkeypatch.setattr(automation_settings, "user_rules", lambda: [
+        {"name": "Every album", "question": "album_tracks", "on": True,
+         "conditions": [{"fact": "total_tracks", "op": ">=", "value": 1}]}])
+
+    with prompts.unattended():
+        review.fill_incomplete_albums()
+
+    assert importing == [] and album.total_tracks is None
+    session.commit()
+    question, = done_checks.pending_questions("incomplete_albums")
+    assert question.ids == [album.id]
 
 
 def test_a_live_version_isnt_taken_for_the_studio_track(session):

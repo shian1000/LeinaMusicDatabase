@@ -19,6 +19,7 @@ The precise Belarusian Cyrillic <-> Lacinka transliteration for YouTube
 search lives separately in utils/youtube/transliteration.py.
 """
 import re
+from collections import Counter
 import unicodedata
 
 from utils.common.normalizer import normalize
@@ -52,6 +53,18 @@ def scripts_in(text: str | None) -> set[str]:
 
 def has_non_latin(text: str | None) -> bool:
     return bool(scripts_in(text) - {"LATIN"})
+
+
+def main_script(texts) -> str | None:
+    """The writing system most of `texts` are in (a text with letters of
+    another one than Latin counts as that one: "ТАНЦІ", "Плакала"); None
+    without a letter."""
+    counts = Counter()
+    for text in texts:
+        scripts = scripts_in(text)
+        if scripts:
+            counts[min(scripts - {"LATIN"} or scripts)] += 1
+    return counts.most_common(1)[0][0] if counts else None
 
 
 # ---- romanization for matching -------------------------------------------

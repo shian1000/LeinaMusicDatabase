@@ -36,6 +36,7 @@ from utils.database.genres import (
 from utils.discoveries.discoveries_manager import discover_genre, load_discovery_modules
 from utils.discoveries.discovery_settings import GENRES
 from utils.common.musicbrainz_client import MBStats
+from utils.common.normalizer import normalize
 from utils.common.output import escape, review_header, show
 
 # The file's first form, a list of song ids, was MusicBrainz's alone
@@ -172,6 +173,17 @@ def _genre_question(song, question: str, genres: str | None = None, source: str 
                     proposals=[(f"{genres}{f'  ({source})' if source else ''}", genres)] if genres else [], typed=True)
 
 
+def _artist_agreement(counts, genres: str | None) -> dict:
+    """How many of the artist's songs have a genre, and the share of them
+    with the found main genre: iTunes' broad "pop" for Frank Sinatra, whose
+    other songs are jazz and swing, is 0.2."""
+    songs = (counts or {}).get("", 0)
+    main = next(iter(split_genres(genres)), None)
+    have = sum(count for genre, count in (counts or {}).items()
+               if genre and main and normalize(genre) == normalize(main))
+    return {"artist_songs": songs, "artist_share": round(have / songs, 3) if songs else None}
+
+
 def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misses: dict) -> int:
     """One checkbox list of the genres no sure source gave: an artist's
     (ticked), and a never_sure module's (not); the ticked ones are saved. One
@@ -183,13 +195,16 @@ def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misse
                   "Pre-selected: MusicBrainz's genres of the song's artist (it had none for the song or its album). "
                   "Not: what Wikipedia, iTunes or Google say - their genres are broad or unsourced.",
                   "Untick the ones that don't fit the song (space toggles, enter confirms).")
+    by_artist = artist_genres(session)
     selected = tick_items("Save these genres:", unsure,
                           lambda pair: f"{_label(pair[0])}: {pair[1].genres}  ({_source(pair[1], names)})",
                           checked=lambda pair: not pair[1].result.never_sure, rule="genres_artist",
                           facts=lambda pair: {"genres": pair[1].genres,
                                               "genre_count": len(split_genres(pair[1].genres)),
                                               "module": pair[1].module_id, "level": pair[1].result.level,
-                                              "artist_level": pair[1].result.level == GENRE_LEVEL_ARTIST},
+                                              "artist_level": pair[1].result.level == GENRE_LEVEL_ARTIST,
+                                              **_artist_agreement(by_artist.get(pair[0].artist_id),
+                                                                  pair[1].genres)},
                           later=lambda pair: _genre_question(pair[0], "Genres no sure source gave - save them?",
                                                              pair[1].genres, _source(pair[1], names)))
     if selected is None:

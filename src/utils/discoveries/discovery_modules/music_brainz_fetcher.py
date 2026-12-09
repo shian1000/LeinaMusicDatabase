@@ -7,6 +7,7 @@ import musicbrainzngs
 from utils.common.debug import flog, slog
 from utils.common.text_utils import is_blacklisted_album, title_resembles, similarity
 from utils.common.normalizer import name_key, normalize
+from utils.common.script_utils import main_script
 from utils.database.genres import canonical_genre, genre_key, is_known_genre
 from utils.database.latin_names import artist_synonyms, song_titles
 from utils.discoveries.discovery_result import (AlbumTrack, DiscoveryResult, GenreDiscoveryResult, LanguageDiscoveryResult,
@@ -893,32 +894,88 @@ def get_genre(artist: str, title: str, songs=None) -> GenreDiscoveryResult | Non
 _VIDEO_MEDIA_FORMATS = ("dvd", "blu-ray", "vhs")
 
 
-def _album_groups(artist: str, album: str) -> list[dict]:
+def _main_artist_id(group: dict) -> str | None:
+    """The MusicBrainz id of the release group's first credited artist."""
+    credits = [c for c in group.get("artist-credit") or [] if isinstance(c, dict)]
+    return (credits[0].get("artist") or {}).get("id") if credits else None
+
+
+def _mb_artist_country(artist_id: str) -> str | None:
+    """The artist's country as artists.origin stores it (country_name()), or None."""
+    from utils.common.origin_names import country_name
+    data = _mb_json(f"{MUSICBRAINZ_WS_ROOT}artist/{artist_id}", {})
+    names = [(data.get("area") or {}).get("name"), (data.get("begin-area") or {}).get("name")]
+    if data.get("country"):
+        import pycountry
+        found = pycountry.countries.get(alpha_2=data["country"])
+        names += [getattr(found, "common_name", None), getattr(found, "name", None)] if found else []
+    return next((country for country in (country_name(n) for n in names if n) if country), None)
+
+
+def _one_artists_groups(groups: list[dict], artist: str, origin: str | None) -> list[dict]:
+    """`groups` when they all belong to one MusicBrainz artist named `artist`.
+    Several artists of that name ("Genesis": the English band, the Colombian
+    one; "Hey": the Polish band, the Korean singer) score alike, and the
+    search's order picked the wrong one twice (2026-12-04/05): then only the
+    one whose country is the artist's stored origin, else none at all."""
+    from utils.common.origin_names import country_name
+    named = {_main_artist_id(g) for g in groups
+             if normalize(_credit(g)) == normalize(artist) and _main_artist_id(g)}
+    if len(named) < 2:
+        return groups
+    country = country_name((origin or "").split(" - ")[0]) if origin else None
+    fitting = {artist_id for artist_id in named if country and _mb_artist_country(artist_id) == country}
+    if len(fitting) != 1:
+        flog(f"[{MODULE_NAME}] {len(named)} artists called '{artist}' have an album like that"
+             f" - {'none' if not fitting else 'several'} from '{origin or 'an unknown origin'}'; nothing taken")
+        return []
+    return [g for g in groups if _main_artist_id(g) in fitting]
+
+
+def _album_groups(artist: str, album: str, origin: str | None = None) -> list[dict]:
     """The artist's albums / EPs titled `album`, the likeliest first: an equal
     title before a resembling one, an album before an EP, a studio album
-    before a live one or a compilation."""
+    before a live one or a compilation. `origin`: the artist's stored origin,
+    which tells apart artists of one name (_one_artists_groups())."""
     query = f"releasegroup:{lucene_quote(album)} AND artist:{lucene_quote(artist)}"
     groups = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group", {"query": query, "limit": 10}).get("release-groups", [])
     wanted = normalize(album)
     fitting = [group for group in groups
                if group.get("primary-type") in ("Album", "EP") and group.get("id")
                and (normalize(group.get("title", "")) == wanted or title_resembles(album, group.get("title", "")))]
+    fitting = _one_artists_groups(fitting, artist, origin)
     return sorted(fitting, key=lambda group: (normalize(group.get("title", "")) != wanted,
                                               group.get("primary-type") != "Album",
                                               bool(_secondary_types(group)),
                                               -int(group.get("score") or 0)))
 
 
-def _first_edition(group_id: str, group_title: str) -> dict | None:
+def _first_edition(group_id: str, group_title: str, script: str | None = None) -> dict | None:
     """The release group's earliest official edition, one titled as the group
-    first (not the "Deluxe Edition" with bonus tracks), else its earliest."""
+    first (not the "Deluxe Edition" with bonus tracks), else its earliest; of
+    those on its first day, one whose tracks are written in `script`
+    (script_utils' name: the stored songs') first - KAZKA's "KARMA" came out in Latin and Cyrillic the same day, and
+    the owner stores names in their own alphabet."""
     releases = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release",
                         {"release-group": group_id, "inc": "media", "limit": 100}).get("releases", [])
     official = [release for release in releases if release.get("status") in ("Official", None)] or releases
     if not official:
         return None
     plain = [release for release in official if normalize(release.get("title", "")) == normalize(group_title)]
-    return min(plain or official, key=lambda release: release.get("date") or "9999")
+    candidates = plain or official
+    first = min(release.get("date") or "9999" for release in candidates)
+    earliest = [release for release in candidates if (release.get("date") or "9999") == first]
+    if script is None or len(earliest) < 2:
+        return earliest[0]
+    # By the tracks' titles, not the release's stated script: KARMA's
+    # "Cyrillic" Polish edition is titled in Latin. Only among the first
+    # day's: a later edition may be a reissue with bonus tracks.
+    with_tracks = {release["id"]: release for release in _mb_json(
+        f"{MUSICBRAINZ_WS_ROOT}release", {"release-group": group_id, "inc": "recordings", "limit": 100}
+    ).get("releases", [])}
+    return next((release for release in earliest
+                 if main_script(track.get("title") for medium in with_tracks.get(release["id"], {}).get("media", [])
+                                for track in medium.get("tracks", [])) == script), earliest[0])
 
 
 def _picked_genres(entity: dict) -> list[str]:
@@ -930,18 +987,20 @@ def _picked_genres(entity: dict) -> list[str]:
 def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> TracklistDiscoveryResult | None:
     """The album's tracklist from its first official edition. `ids`: the
     album's stored external ids - a stored release group is taken as it is,
-    no search. Raises when MusicBrainz can't be asked (asked again next time)."""
+    no search -, the artist's stored origin ("artist_origin") and the script
+    its songs are written in ("script", for the edition). Raises when
+    MusicBrainz can't be asked (asked again next time)."""
     group_id = (ids or {}).get("musicbrainz_release_group_id")
     if group_id:
         group = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"inc": "artist-credits genres"})
     else:
-        groups = _album_groups(artist, album)
+        groups = _album_groups(artist, album, (ids or {}).get("artist_origin"))
         if not groups:
             flog(f"[{MODULE_NAME}] no album '{album}' by '{artist}'")
             return None
         group = groups[0]
         group_id = group["id"]
-    edition = _first_edition(group_id, group.get("title", album))
+    edition = _first_edition(group_id, group.get("title", album), (ids or {}).get("script"))
     if edition is None:
         flog(f"[{MODULE_NAME}] the album '{album}' by '{artist}' has no release")
         return None

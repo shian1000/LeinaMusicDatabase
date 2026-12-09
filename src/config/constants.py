@@ -397,7 +397,9 @@ AUTOMATION_QUESTIONS = {
         "module": ("the module that found them (music_brainz_fetcher, wikipedia_fetcher, itunes_fetcher, "
                    "google_search_fetcher)", FACT_TEXT),
         "level": ("what they're the genres of (song / album / artist)", FACT_TEXT),
-        "artist_level": ("the artist's genres", FACT_YES_NO)}),
+        "artist_level": ("the artist's genres", FACT_YES_NO),
+        "artist_songs": ("how many of the artist's other songs have a genre", FACT_NUMBER),
+        "artist_share": ("the share of them with the found main genre (0-1)", FACT_NUMBER)}),
     "lyrics_same_title": ("Fill missing lyrics: lyrics found for a song only resembling ours", {
         "title_similarity": ("the titles alike" + _SIMILARITY, FACT_NUMBER),
         "artist_similarity": ("the artists alike" + _SIMILARITY, FACT_NUMBER),
