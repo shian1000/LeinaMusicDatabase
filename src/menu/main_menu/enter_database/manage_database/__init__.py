@@ -11,7 +11,7 @@ from menu.main_menu.enter_database.manage_database.resolve_duplicates import (
     remove_duplicate_artists, remove_duplicate_songs, resolve_duplicated_artists)
 from menu.main_menu.enter_database.manage_database.merge_divide_menu import merge_artists_menu, divide_artists_menu
 from menu.main_menu.enter_database.manage_database.clean_names import clean_names
-from utils.common.text_utils import (check_spelling, similarity, spelling_change_worth_asking,
+from utils.common.text_utils import (check_spelling, name_numbers, similarity, spelling_change_worth_asking,
                                      spelling_correction_to_propose, spelling_lookup_failed)
 from utils.database.database_getter import get_songs_from_db_session
 from utils.ui.artist_split_review import review_artist_splits
@@ -107,7 +107,8 @@ def _find_local_spellcheck_match(song):
 
 def _spelling_facts(old: str, new: str) -> dict:
     """What the owner's rules for a spell check correction compare (constants.AUTOMATION_QUESTIONS)."""
-    return {"similarity": round(similarity(old, new), 3), "same_when_normalized": normalize(old) == normalize(new)}
+    return {"similarity": round(similarity(old, new), 3), "same_when_normalized": normalize(old) == normalize(new),
+            "numbers_differ": name_numbers(old) != name_numbers(new)}
 
 
 def _spelling_question(song, saves: str, old: str, new: str) -> Question:

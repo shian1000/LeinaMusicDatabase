@@ -183,6 +183,21 @@ def test_a_rule_holds_when_it_is_on_for_that_question_and_every_block_holds():
     assert automation.user_rule_taking("spell_check_title", {"similarity": 0.95, "same_when_normalized": False}) is None
 
 
+def test_a_spelling_fix_changing_a_number_is_told_apart():
+    import importlib
+    import menu.main_menu  # noqa: F401 - before manage_database (circular import)
+    manage_database = importlib.import_module("menu.main_menu.enter_database.manage_database")
+    from utils.common.text_utils import name_numbers
+    assert name_numbers("Visions of a New World (Phase II)") == [2]
+    assert name_numbers("Homosexuality, Pt. 1") == [1] and name_numbers("Utwór IV") == [4]
+    assert name_numbers("I'm Free") == [] and name_numbers("Remix") == []  # the pronoun, a word
+    # 0.95-0.99 alike, yet another song
+    assert manage_database._spelling_facts("Homosexuality, Pt. 1", "Homosexuality, Pt. 2")["numbers_differ"]
+    assert manage_database._spelling_facts("Phase I", "Phase II")["numbers_differ"]
+    assert not manage_database._spelling_facts("Open Letter (To a Landord)",
+                                               "Open Letter (To a Landlord)")["numbers_differ"]
+
+
 def test_unattended_the_owners_rule_takes_items_the_built_in_one_doesnt(monkeypatch):
     automation.save_user_rules([_rule("covers", ("covered_artist_exists", "is", True), name="known artist")])
     items = [{"name": "sure", "known": True}, {"name": "guess", "known": True}, {"name": "unknown", "known": False}]

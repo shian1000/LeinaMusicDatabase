@@ -537,6 +537,29 @@ def similarity_at_least(a: str, b: str, floor: float) -> float:
     return matcher.ratio()
 
 
+# A number in a name: digits, or a Roman numeral written as a word of its own
+# in capitals ("Phase II", "Utwór IV") - lower-case "mix" / "civil" aren't
+_NAME_NUMBER = re.compile(r"\b(?:\d+|M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))\b")
+_ROMAN = {"M": 1000, "D": 500, "C": 100, "L": 50, "X": 10, "V": 5, "I": 1}
+
+
+def name_numbers(name: str) -> list[int]:
+    """The numbers a name holds, in order: "Visions (Phase II)" -> [2],
+    "Pt. 1" -> [1], a lone "I" left out. Two names one typo apart but with other numbers are other
+    songs ("Part 1" / "Part 2" are 0.95 alike)."""
+    numbers = []
+    for match in _NAME_NUMBER.finditer(name or ""):
+        word = match.group()
+        if not word or word == "I":  # mostly the pronoun ("I'm Free"); "Phase I" / "Phase II" still differ
+            continue
+        if word.isdigit():
+            numbers.append(int(word))
+        else:
+            values = [_ROMAN[letter] for letter in word]
+            numbers.append(sum(-v if i + 1 < len(values) and v < values[i + 1] else v for i, v in enumerate(values)))
+    return numbers
+
+
 def title_resembles(query: str, candidate: str, allow_subtitle: bool = True) -> bool:
     """Is `candidate` (a title a fetcher matched) the `query` we searched for?
     Equal after normalize() always counts - a short title with a stray mark

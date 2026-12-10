@@ -369,10 +369,14 @@ AUTOMATION_QUESTIONS = {
         "songs": ("how many songs", FACT_NUMBER)}),
     "spell_check_artist": ("Spell check: an artist name MusicBrainz spells otherwise", {
         "similarity": ("old and new name alike" + _SIMILARITY, FACT_NUMBER),
-        "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO)}),
+        "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO),
+        "numbers_differ": ("the numbers in them differ (\"Part 1\" / \"Part 2\", \"Phase I\" / \"Phase II\")",
+                           FACT_YES_NO)}),
     "spell_check_title": ("Spell check: a title MusicBrainz spells otherwise", {
         "similarity": ("old and new title alike" + _SIMILARITY, FACT_NUMBER),
-        "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO)}),
+        "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO),
+        "numbers_differ": ("the numbers in them differ (\"Part 1\" / \"Part 2\", \"Phase I\" / \"Phase II\")",
+                           FACT_YES_NO)}),
     "album_tracks": ("Fetch albums / Fill incomplete albums: a track to add or a song to put on its album", {
         "new_song": ("the track is a new song (no = a song of the database)", FACT_YES_NO),
         "album_songs": ("how many songs of the album the database has on it", FACT_NUMBER),
