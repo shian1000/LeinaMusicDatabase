@@ -44,7 +44,8 @@ TABLES_BY_DB = {
 
 
 def app_state() -> str:
-    """"running", "not running" or "unknown". Takes the app lock exclusively
+    """"running" (an app), "writer" (the automatic pass, mdcli or a script),
+    "not running" or "unknown". Takes the app lock exclusively
     for an instant (an app starting at that moment waits that long) and
     never creates the lock file."""
     if not app_lock.LOCK_FILE.exists():
@@ -54,7 +55,11 @@ def app_state() -> str:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                return "running"
+                try:  # an app holds it shared; the pass, mdcli or a script exclusive
+                    fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    return "running"
+                except BlockingIOError:
+                    return "writer"
             fcntl.flock(handle, fcntl.LOCK_UN)
             return "not running"
     except OSError:
@@ -108,8 +113,10 @@ def inspect_one(name: str, path: Path) -> None:
 def main() -> None:
     state = app_state()
     print("main.py running: " + {
-        "running": "YES (or the automatic inbox pass) -- avoid direct out-of-band writes, "
+        "running": "YES -- avoid direct out-of-band writes, "
                    "see AGENTS.md -> Database safety",
+        "writer": "no, but the automatic pass, mdcli or a script is writing now -- avoid direct out-of-band "
+                  "writes, see AGENTS.md -> Database safety",
         "not running": "no",
         "unknown": f"UNKNOWN -- couldn't check {app_lock.LOCK_FILE}; treat it as running",
     }[state])

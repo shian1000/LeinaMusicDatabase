@@ -585,7 +585,14 @@ instrumental claim, not words) has Polish songs
 Tekstowo lacks. `cuspajz_fetcher` (`cuspajz.com/tekstovi-pjesama/pjesma/<artist>/<title>.html`,
 Tekstowo's slugs with "đ" as "d"; a page it lacks redirects to its index, which has no `<title>` "A — T —
 Tekst", so that counts as nothing found; the text in `article p.text`) is for the songs of the former
-Yugoslavia. Not added: Boomplay (403 without a browser). For what no module finds, Song actions → "Lyrics" takes a pasted text, or reads a page the owner
+Yugoslavia. `tekstovi_pjesama_fetcher` (tekstovi-pjesama.com, 2026-12-10: Elemental's 2026 album no
+other module had) can't build a song's address from the names - it holds no artist, and a title
+several artists share gets a number ("/pjesma/kuca/" is En Face's, Elemental's "/pjesma/kuca-2/") - and
+its search finds only articles, so it reads the artist's page (`/autor/<slug>/`, Cuspajz's slug, every
+song on one page, `div.item-title a`, cached per run) and opens only the song of the same name when
+there is one ("Dobar dan" resembles "Dobra djeca"), else up to `TEKSTOVI_PJESAMA_PAGES_MAX` resembling
+ones; names from `<title>` "A - T - Tekst pjesme", a `<p>` per stanza with its singer's line
+("Refren:", "Remi:") left out. Not added: Boomplay (403 without a browser). For what no module finds, Song actions → "Lyrics" takes a pasted text, or reads a page the owner
 found (`lyrics_pages.lyrics_from_page()`): a site a module reads goes through that module's
 `page_lyrics()` / `track_data()`, any other the page's block holding the most lines with no block
 inside it (`<br>` and newlines alike: lyricsondemand's `div.lcontent`, altwall's Windows-1251 `<p>`,

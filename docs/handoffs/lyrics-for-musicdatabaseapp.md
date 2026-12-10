@@ -38,7 +38,7 @@ databases, **no token**:
     was merged into another since the phone's `music.db`.
   - `source`: where the text came from (`lrclib_fetcher`,
     `library_tags_fetcher`, `genius_lyrics_fetcher`, `musixmatch_fetcher`,
-    `lyricstranslate_fetcher`, `tekstowo_fetcher`, `fajnanuta_fetcher`, `cuspajz_fetcher`, `manual` = pasted by the owner, `original` = a
+    `lyricstranslate_fetcher`, `tekstowo_fetcher`, `fajnanuta_fetcher`, `cuspajz_fetcher`, `tekstovi_pjesama_fetcher`, `manual` = pasted by the owner, `original` = a
     live/remix version showing its original's words). Only informative;
     unknown values may come.
 - 404: MusicDatabase has no lyrics for the song (or it was deleted, or the

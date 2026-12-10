@@ -21,7 +21,8 @@ database for sharing** and **Publish now** (GitHub), as commands answering in JS
   `usage`, `not_found`, `ambiguous`, `needs_answer`, `in_use`, `bad_value`, `bad_arguments`,
   `no_inbox`, `bad_answers_file`, `migration_pending`, ...). Everything the app's functions print
   (progress, the import's summary) goes to stderr. Exit codes: 0 done, 1 refused / failed, 2 bad
-  arguments, 3 the app is open.
+  arguments, 3 the lock is held (the app is open, or the automatic pass / another mdcli / a script
+  is writing - the error says which, `app_lock.lock_holder()`).
 - **The lock:** a command that writes takes the automation's exclusive lock
   (`app_lock.try_exclusive_lock()`) for its whole run, so it is refused (exit 3) while MusicDatabase
   is open and never runs alongside the automatic pass; an app started meanwhile waits for it, like

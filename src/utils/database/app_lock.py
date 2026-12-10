@@ -62,7 +62,7 @@ def app_waiting() -> bool:
 
 def try_exclusive_lock():
     """For the automatic pass: the locked file (close it to release), or
-    None while an app is open."""
+    None while an app is open or another writer has it (lock_holder())."""
     handle = _open()
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -70,3 +70,34 @@ def try_exclusive_lock():
         handle.close()
         return None
     return handle
+
+
+APP, WRITER = "app", "writer"
+
+
+def lock_holder() -> str | None:
+    """Who keeps try_exclusive_lock() from having the lock: APP (a running app
+    holds it shared), WRITER (the automatic pass, mdcli or a script holds it
+    exclusive), None when nobody does - so a refusal can say which, rather
+    than "MusicDatabase is open" while only the timer runs."""
+    handle = _open()
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return None
+        except BlockingIOError:
+            pass
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return APP
+        except BlockingIOError:
+            return WRITER
+    finally:
+        handle.close()
+
+
+def busy_reason() -> str:
+    """Why try_exclusive_lock() was refused, for the user."""
+    if lock_holder() == WRITER:
+        return "the automation, mdcli or a script is writing the databases right now"
+    return "MusicDatabase is open"

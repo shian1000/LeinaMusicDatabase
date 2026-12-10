@@ -437,11 +437,24 @@ def test_a_writing_command_is_refused_while_the_app_is_open(env):
     try:
         code, result = _run("song", "set", 4601, "year", "2021")
         assert code == cli.EXIT_LOCKED and result["code"] == "locked"
+        assert "MusicDatabase is open" in result["error"]
         code, result = _run("song", "show", 4601)  # reading is fine
         assert code == 0 and result["song"]["year"] == 2023
     finally:
         handle.close()
     assert env["factory"]().get(Song, 4601).year == 2023
+
+
+def test_a_writing_command_refused_while_another_writer_runs_says_so(env):
+    handle = app_lock.try_exclusive_lock()  # what the automatic pass, mdcli or a script holds
+    try:
+        assert app_lock.lock_holder() == app_lock.WRITER
+        code, result = _run("song", "set", 4601, "year", "2021")
+        assert code == cli.EXIT_LOCKED and "MusicDatabase is open" not in result["error"]
+        assert "the automation, mdcli or a script" in result["error"]
+    finally:
+        handle.close()
+    assert app_lock.lock_holder() is None
 
 
 # ==================== prompts.scripted() ====================

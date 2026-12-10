@@ -29,6 +29,7 @@ python tools/db_inspect.py
 **Known limitations:** row/migration counts only — it doesn't run `PRAGMA integrity_check`,
 validate foreign keys, or inspect what's actually inside `archive/` snapshots beyond counting
 them. Whether the app runs is read from its lock (`utils/database/app_lock.py`, flock, so
-Linux/macOS only): "yes" also while the automatic pass runs, "unknown" (treat as running) when
+Linux/macOS only): "yes" for an open app, "no, but … writing now" while the automatic pass, mdcli or a script
+holds it, "unknown" (treat as running) when
 the lock can't be checked. It takes the lock exclusively for an instant, so an app starting at
 that moment waits that long; it never creates the lock file.

@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src
 from config.constants import AUTOMATION_CONFIG_FILE, RUN_ALL_CONFIG_FILE, SANITIZE_CONFIG_FILE
 from utils.common import automation_window
 from utils.common.automation_settings import due, files_changed, mark_run, visible_terminal
-from utils.database.app_lock import app_waiting, try_exclusive_lock
+from utils.database.app_lock import app_waiting, busy_reason, try_exclusive_lock
 from utils.database.backup import DB_FILES
 from utils.database.inbox_requests import new_request_paths
 
@@ -127,14 +127,14 @@ def _main() -> int:
     if visible_terminal() and not automation_window.in_window():
         lock = try_exclusive_lock()
         if lock is None:
-            print("MusicDatabase is open - the automation waits until it's closed; skipped.")
+            print(f"Skipped: {busy_reason()} - the automation runs again at its next tick.")
             return 0
         lock.close()  # the window's run takes it
         if automation_window.run_in_window(os.path.abspath(__file__)):
             return 0
     lock = try_exclusive_lock()
     if lock is None:
-        print("MusicDatabase is open - the automation waits until it's closed; skipped.")
+        print(f"Skipped: {busy_reason()} - the automation runs again at its next tick.")
         return 0
     try:
         from utils.database.automation_log import logged_run

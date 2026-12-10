@@ -98,13 +98,15 @@ def _line_per_child(soup) -> str | None:
 def _readers() -> dict:
     """{site: reader(soup) -> text or None} of the sites a lyrics module reads."""
     from utils.discoveries.discovery_modules import (cuspajz_fetcher, fajnanuta_fetcher, genius_lyrics_fetcher,
-                                                     lyricstranslate_fetcher, musixmatch_fetcher, tekstowo_fetcher)
+                                                     lyricstranslate_fetcher, musixmatch_fetcher, tekstowo_fetcher,
+                                                     tekstovi_pjesama_fetcher)
     return {
         "genius.com": lambda soup: genius_lyrics_fetcher.page_lyrics(str(soup)),
         "lyricstranslate.com": lyricstranslate_fetcher.page_lyrics,
         "tekstowo.pl": tekstowo_fetcher.page_lyrics,
         "fajnanuta.pl": fajnanuta_fetcher.page_lyrics,
         "cuspajz.com": cuspajz_fetcher.page_lyrics,
+        "tekstovi-pjesama.com": tekstovi_pjesama_fetcher.page_lyrics,
         "musixmatch.com": lambda soup: ((musixmatch_fetcher.track_data(soup) or {}).get("lyrics") or {}).get("body"),
         # Macedonian folk songs: the original under "lang-mk", translations beside it
         "pesna.org": lambda soup: _text_of(soup.select_one("div[id^='lang-'] .whitespace-pre-line")),

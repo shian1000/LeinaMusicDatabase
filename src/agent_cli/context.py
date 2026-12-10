@@ -27,7 +27,7 @@ def database(write: bool):
     refused while MusicDatabase is open or the automatic pass runs - and
     commits what the command left uncommitted; read-only commands roll back.
     Refused while music.db waits for a migration the app hasn't applied."""
-    from utils.database.app_lock import try_exclusive_lock
+    from utils.database.app_lock import busy_reason, try_exclusive_lock
     from utils.database.database_sessions import close_global_database_sessions, open_and_set_global_database_sessions
     from utils.database.migrations import has_pending_migrations
 
@@ -35,8 +35,7 @@ def database(write: bool):
     if write:
         lock = try_exclusive_lock()
         if lock is None:
-            raise CliError("MusicDatabase is open (or the automation is running) - close it first; nothing done.",
-                           code="locked")
+            raise CliError(f"Refused: {busy_reason()} - nothing done.", code="locked")
     try:
         if has_pending_migrations("music"):
             raise CliError("music.db waits for a migration - start MusicDatabase once first; nothing done.",

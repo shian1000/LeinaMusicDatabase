@@ -89,7 +89,9 @@ file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
   (`inbox_request_review._choices()` / `_found_choices()` / `_correction_choices()` /
   `_song_request_choices()`) mapped to stable keys, then the same apply functions in the same
   order. A new menu answer needs its key in `agent_cli/request_review.py`, or `list` fails on it.
-- Writing commands hold `app_lock.try_exclusive_lock()` (refused, exit 3, while the app is open).
+- Writing commands hold `app_lock.try_exclusive_lock()` (refused, exit 3, while the app is open or
+  the automatic pass / another mdcli / a script writes - `app_lock.busy_reason()` says which, as the
+  timer's "Skipped" line does).
 - Questions the menus ask on the way run inside `prompts.scripted(answers)`: unattended mode with
   the answers file's `followups` looked up first (by rule / `"<module>.<function>"` / a piece of
   the text, or of the `about` a yes/no question names its entry and song / artist by); `questionary` /
@@ -153,7 +155,7 @@ non-trivial work in that area.
   modules (`library_tags_fetcher` = the song's own mp3 USLT tags, `lrclib_fetcher`,
   `genius_lyrics_fetcher` = Genius's site search + lyrics page, `musixmatch_fetcher`,
   `lyricstranslate_fetcher`, `tekstowo_fetcher`, `fajnanuta_fetcher` and `cuspajz_fetcher` = the page
-  their names make; no keys, the last six plain text only), asked `discoveries_manager._lyrics_queries()` in turn (the
+  their names make, `tekstovi_pjesama_fetcher` = the song on its artist's page; no keys, the last seven plain text only), asked `discoveries_manager._lyrics_queries()` in turn (the
   name, synonyms, a joined name's parts, the main artists and them joined by "&" × the title, it
   without brackets, the other titles; a cover's covered artist; last a medley's songs one by one -
   a text of one of them is only reviewed), checked by

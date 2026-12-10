@@ -38,7 +38,7 @@ def test_an_open_app_is_seen(lock):
 def test_a_running_automatic_pass_is_seen(lock):
     handle = app_lock.try_exclusive_lock()
     try:
-        assert db_inspect.app_state() == "running"
+        assert db_inspect.app_state() == "writer"  # told apart from an open app
     finally:
         handle.close()
 

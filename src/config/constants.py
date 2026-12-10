@@ -565,6 +565,7 @@ DEFAULT_DISCOVERY_MODULE_LYRICS_ORDER = [
     "tekstowo_fetcher",
     "fajnanuta_fetcher",
     "cuspajz_fetcher",
+    "tekstovi_pjesama_fetcher",
 ]
 
 # The same for the modules with get_language(): the stored lyrics first (no network),
@@ -1247,6 +1248,10 @@ FAJNANUTA_LYRICS_URL = "https://fajnanuta.pl/tekst-piosenki-tlumaczenie"
 FAJNANUTA_MIN_INTERVAL = 1.0
 CUSPAJZ_LYRICS_URL = "https://cuspajz.com/tekstovi-pjesama/pjesma"
 CUSPAJZ_MIN_INTERVAL = 1.0
+# Tekstovi pjesama: the artist's page, then at most this many of its songs' pages
+TEKSTOVI_PJESAMA_URL = "https://tekstovi-pjesama.com"
+TEKSTOVI_PJESAMA_MIN_INTERVAL = 1.0
+TEKSTOVI_PJESAMA_PAGES_MAX = 2
 
 # ==================== API Constants ====================
 

@@ -26,7 +26,7 @@ from utils.database.datatables import Artist, Base, Song
 from utils.discoveries import discoveries_manager as dm
 from utils.discoveries.discovery_modules import (genius_lyrics_fetcher, library_tags_fetcher, lrclib_fetcher,
                                                  cuspajz_fetcher, fajnanuta_fetcher, lyricstranslate_fetcher,
-                                                 musixmatch_fetcher, tekstowo_fetcher)
+                                                 musixmatch_fetcher, tekstowo_fetcher, tekstovi_pjesama_fetcher)
 from utils.discoveries.discovery_result import LyricsDiscoveryResult
 from utils.discoveries import lyrics_pages
 from utils.ui import lyrics_review
@@ -682,6 +682,29 @@ def test_cuspajz_reads_the_page_its_names_make_and_its_index_is_nothing(monkeypa
     monkeypatch.setattr(lyrics_pages.requests, "get", lambda url, **kw: _Page(200, "<title>Tekstovi pjesama</title>"))
     assert cuspajz_fetcher.get_lyrics("Nobody", "Nothing") == []
     assert cuspajz_fetcher.slug("Đorđe Balašević") == "dorde-balasevic"
+
+
+def test_tekstovi_pjesama_finds_the_song_on_its_artists_page(monkeypatch):
+    artist_page = ("<div class='item-title'><a href='https://tekstovi-pjesama.com/pjesma/dobar-dan-2/'>Dobar dan</a></div>"
+                   "<div class='item-title'><a href='https://tekstovi-pjesama.com/pjesma/kuca-2/'>Kuća</a></div>")
+    song_page = ("<title>Elemental - Kuća - Tekst pjesme - Tekstovi pjesama</title>"
+                 "<div class='tdb_single_content'><div class='tdb-block-inner'>"
+                 "<p>Remi:<br/>\nprvi stih<br/>\ndrugi stih</p><p>Refren:<br/>\nkuća moja</p></div></div>")
+    pages = {"https://tekstovi-pjesama.com/autor/elemental/": artist_page,
+             "https://tekstovi-pjesama.com/pjesma/kuca-2/": song_page}
+    asked = []
+    monkeypatch.setattr(tekstovi_pjesama_fetcher._pacer, "min_interval", 0)
+    monkeypatch.setattr(tekstovi_pjesama_fetcher, "_artist_songs", {})
+    monkeypatch.setattr(lyrics_pages.requests, "get",
+                        lambda url, **kw: asked.append(url) or (_Page(200, pages[url]) if url in pages else _Page(404)))
+    [found] = tekstovi_pjesama_fetcher.get_lyrics("Elemental", "Kuća")
+    assert (found.matched_artist, found.matched_title) == ("Elemental", "Kuća")
+    assert found.plain == "prvi stih\ndrugi stih\n\nkuća moja"  # who sings a stanza left out
+    assert tekstovi_pjesama_fetcher.get_lyrics("Elemental", "Za crne dane") == []
+    assert tekstovi_pjesama_fetcher.get_lyrics("Nobody", "Nothing") == []
+    # The artist's page asked once; only the song of the same name opened
+    assert asked == ["https://tekstovi-pjesama.com/autor/elemental/", "https://tekstovi-pjesama.com/pjesma/kuca-2/",
+                     "https://tekstovi-pjesama.com/autor/nobody/"]
 
 
 def test_pasted_lyrics_are_saved_as_the_owners(lyrics_db, monkeypatch):

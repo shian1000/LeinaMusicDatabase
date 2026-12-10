@@ -24,7 +24,7 @@ LIBRARIES = [
                "ones apart."),
     ("musicbrainzngs", "MusicBrainz searches for a song's recordings: its album and release year."),
     ("wikipedia", "Wikipedia lookups for a song's album and release year."),
-    ("requests", "Plain web requests: MusicBrainz (spelling, genres and languages), Wikipedia, song lyrics (LRCLIB, Genius, Musixmatch, LyricsTranslate, Tekstowo, Fajnanuta, Cuspajz), "
+    ("requests", "Plain web requests: MusicBrainz (spelling, genres and languages), Wikipedia, song lyrics (LRCLIB, Genius, Musixmatch, LyricsTranslate, Tekstowo, Fajnanuta, Cuspajz, Tekstovi pjesama), "
                  "a song's language on Musixmatch, the public catalog's GitHub release, the check for a newer yt-dlp, and the iTunes "
                  "and YouTube Music album searches."),
     ("beautifulsoup4", "Reads the web pages the lookups get back (Wikipedia, Spotify, Google, "
