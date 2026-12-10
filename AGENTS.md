@@ -235,7 +235,7 @@ non-trivial work in that area.
   have (`song_requests`): added automatically only by a rule of the owner's for
   `song_request` (owner's choice 2026-11-13, ending "never automatically";
   `song_request_facts()`, the import run unattended; MusicBrainz unreachable = its facts None) - else the owner adds them (the review
-  may suggest a swap or split MusicBrainz knows, `musicbrainz_suggestion()`, asked per case right
+  may suggest a swap or split MusicBrainz knows, `musicbrainz_suggestion()` - before it the video's channel name for an artist only stylised from it, `suggest_from_channel_spelling()` -, asked per case right
   before it's shown, never the pass; a rejection is undone by its menu's "Reopen rejected
   requests", `reopen_rejected_requests()`; through
   `run_import_batch()`; a "ft. X" / "(feat. X)" in the title becomes the metadata's `feat_artists`, which

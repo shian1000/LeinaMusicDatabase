@@ -66,6 +66,7 @@ from utils.database.inbox_song_requests import (
     reopen_rejected_requests,
     reject_song_request,
     settle_as_song,
+    suggest_from_channel_spelling,
     suggest_from_musicbrainz,
     videos_saved_text,
 )
@@ -805,11 +806,12 @@ def _review_song_requests(session, requests, after_import=None) -> tuple[list, b
         show(f"\n{len(open_cases)} song(s) Leina Radio played that aren't in the database:")
     approved = []
     stopped = False
-    # MusicBrainz's suggestion for one case at a time, right before it's
-    # shown - never all of them before the first question
+    # The channel's name for a stylised artist, else MusicBrainz's
+    # suggestion, for one case at a time, right before it's shown - never
+    # all of them before the first question
     lookups = MusicBrainzLookups()
     for i, case in enumerate(open_cases, 1):
-        suggest_from_musicbrainz(case, matcher, lookups)
+        suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, lookups)
         _show_song_request(case, f"[{i}/{len(open_cases)}]")
         answer = _ask_song_request(case)
         if answer == _STOP:

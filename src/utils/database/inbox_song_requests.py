@@ -99,6 +99,8 @@ from sqlalchemy import inspect as sa_inspect
 from config.constants import (
     ADDITIONAL_VIDEO_IMPORT,
     ARTIST_JOINING_WORDS,
+    SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS,
+    SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY,
     DUPLICATE_TITLE_EXTRA_JUNK,
     DUPLICATE_VERSION_WORDS,
     MIX_MIN_DURATION_S,
@@ -159,6 +161,7 @@ SUGGESTED_FROM_CO_ARTIST = "the title starts with another known artist"
 SUGGESTED_FROM_TAGGED = "the request's artist is the start of the video's title, the channel its artist"
 SUGGESTED_FROM_DESCRIBED = "the title only describes the song, the artist part is its title, the channel its artist"
 SUGGESTED_FROM_PIPE = "the video's title is \"<known artist> | <title>\""
+SUGGESTED_FROM_CHANNEL_SPELLING = "the request's artist is the video's channel name spelt otherwise"
 
 # Answers
 ADD = "added"
@@ -1539,6 +1542,62 @@ def described_channel_suggestion(case: SongRequestCase, matcher) -> tuple | None
     if kind == "version":
         name = f"{name} ({_BRACKETED.sub('', title).strip() or title.strip('()[] ')})"
     return (_channel_artist(channel, matcher), name), SUGGESTED_FROM_DESCRIBED
+
+
+def _letters_key(name: str | None) -> str:
+    """normalize()d `name` (no accents, lower case) with letters only: what
+    a stylised spelling and the real name are compared by."""
+    return "".join(ch for ch in normalize(name or "") if ch.isalpha())
+
+
+def channel_spelling_reading(artist: str | None, channel: str | None, matcher) -> str | None:
+    """The channel's name as the artist, when the request's `artist` - one
+    the database doesn't know - is only a stylised spelling of it:
+    "Šventinão bankuchenão" on the channel "Šventinis bankuchenas"
+    (2026-12-10; "sventinaobankuchenao" / "sventinisbankuchenas", 0.85).
+    The channel is read without " - Topic" or a channel affix
+    (channel_base_name(): "AdeleVEVO"), as the database spells it. None for
+    an equal name (artist_is_channel()'s case, a Topic / VEVO channel of the
+    artist), a generic channel, an unrelated one ("Zas" on "Dat Guy") or
+    names too short to tell (SONG_REQUEST_CHANNEL_SPELLING_*)."""
+    from utils.common.sanitize.text import strip_topic_channel
+    from utils.common.text_utils import similarity
+
+    if not artist or not channel or is_generic_channel_artist(channel) or is_generic_channel_artist(artist):
+        return None
+    if matcher.artist(artist) is not None:
+        return None
+    name = strip_topic_channel(channel).strip()
+    name = channel_base_name(name) or name
+    asked, named = _letters_key(artist), _letters_key(name)
+    if not asked or not named or asked == named or asked == _letters_key(channel):
+        return None
+    if min(len(asked), len(named)) < SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS:
+        return None
+    if similarity(asked, named) < SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY:
+        return None
+    return _database_spelling(name, matcher)
+
+
+def suggest_from_channel_spelling(case: SongRequestCase, matcher) -> bool:
+    """For the owner's review, right before the case is shown (before
+    suggest_from_musicbrainz()): an open YouTube case with nothing suggested
+    whose artist is a stylised spelling of its video's channel name
+    (channel_spelling_reading()) gets (channel name, title as asked) -
+    shown and offered first like any reading, never used to settle it nor by
+    the automatic pass. The channel is yt-dlp's (video_info(), once per
+    video per run). Whether it got one."""
+    report = case.latest
+    if (not case.pending or case.suggested or report.source == SOURCE_SPOTIFY or not case.youtube_video_ids
+            or not report.artist or not report.title):
+        return False
+    if matcher.artist(report.artist) is not None or is_generic_channel_artist(report.artist):
+        return False  # before asking yt-dlp anything
+    name = channel_spelling_reading(report.artist, _video_channel(case), matcher)
+    if name is None:
+        return False
+    case.suggested, case.suggested_from = (name, report.title), SUGGESTED_FROM_CHANNEL_SPELLING
+    return True
 
 
 class MusicBrainzLookups:

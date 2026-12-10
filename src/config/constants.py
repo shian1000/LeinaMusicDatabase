@@ -1416,6 +1416,15 @@ SONG_REQUEST_JOINED_TITLE_MIN_CHARS = 12
 # Muzgó" / "Defekt mózgu", the stored song titled like the band): offered
 # as "already in the database" first, never settled by itself
 SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY = 0.75
+# A YouTube request whose artist the database doesn't know is only a
+# stylised spelling of its video's channel name ("Šventinão bankuchenão" on
+# the channel "Šventinis bankuchenas", 2026-12-10): the review offers the
+# channel's name as the artist when the two, letters only (normalize()d, no
+# spaces), are at least this alike (0-1, text_utils.similarity()) but not
+# equal, the shorter at least SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS long
+# ("Kina" / "Kino" is two bands). Never applied unattended.
+SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY = 0.8
+SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS = 6
 
 # When the database knows neither the request's artist nor its title as an
 # artist, the review asks MusicBrainz (check_spelling(), cached) whether the

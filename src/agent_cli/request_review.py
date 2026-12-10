@@ -29,6 +29,7 @@ from utils.database.inbox_song_requests import (
     reject_deleted_song_request,
     reject_song_request,
     settle_as_song,
+    suggest_from_channel_spelling,
     suggest_from_musicbrainz,
 )
 from utils.ui import inbox_request_review as review
@@ -573,7 +574,7 @@ def list_cases(lookups: bool = True) -> dict:
         mb = MusicBrainzLookups()
         for case in open_songs:
             if lookups:
-                suggest_from_musicbrainz(case, matcher, mb)
+                suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, mb)
             result["cases"].append(song_case_json(case))
         albums = collect_album_request_cases(session, readable)
         result["settled"] += [{"case_id": c.key, "kind": "album_request", "status": c.note}
@@ -680,7 +681,7 @@ def answer(path: str, fill_missing=None) -> dict:
         mb = MusicBrainzLookups()
         for case in [c for c in songs if c.pending and c.key in wanted]:
             ir.load_case_checks([case], INBOX_CHECK_MAX_AGE_HOURS)
-            suggest_from_musicbrainz(case, matcher, mb)
+            suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, mb)
 
             def apply_song(given, case=case):
                 picked = _song_answer(case, given)

@@ -906,15 +906,18 @@ def _musicbrainz_knows(monkeypatch, answers: dict) -> list:
     return asked
 
 
-def _review_cases(env, rows):
+def _review_cases(env, rows, channel_first=False):
     """The cases as the review shows them: each given MusicBrainz's suggestion
-    right before it's shown (suggest_from_musicbrainz())."""
+    right before it's shown (suggest_from_musicbrainz()) - with
+    `channel_first`, the channel spelling reading before it, as the review
+    does (suggest_from_channel_spelling())."""
     _request(env["inbox"], "2026-11-25_10-00-00_001.db", rows)
     cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), matcher=env["matcher"],
                                           fetch=False)
     lookups = sr.MusicBrainzLookups()
     for case in cases:
-        sr.suggest_from_musicbrainz(case, env["matcher"], lookups)
+        (channel_first and sr.suggest_from_channel_spelling(case, env["matcher"])) or \
+            sr.suggest_from_musicbrainz(case, env["matcher"], lookups)
     return cases
 
 
@@ -952,6 +955,58 @@ def test_musicbrainz_suggests_the_artist_a_title_starts_with(env, monkeypatch, c
     assert case.suggested_from == sr.SUGGESTED_FROM_MUSICBRAINZ_TITLE
     if cached_recording:  # no lookup but the request's own (and the swap's)
         assert ("Sylvie Vartan", "L'amour c'est comme une cigarette") not in asked
+
+
+def _channel_review_cases(env, monkeypatch, rows, channels):
+    """The cases as the review shows them (fetch=False before, as the
+    collection would have found nothing for them): each given the channel
+    spelling reading right before it's shown, then MusicBrainz's.
+    `channels`: video id -> its channel."""
+    _musicbrainz_knows(monkeypatch, {})
+    for video_id, channel in channels.items():
+        env["videos"][video_id] = {"title": "whatever", "channel": channel}
+    return _review_cases(env, rows, channel_first=True)
+
+
+def test_a_stylised_spelling_of_the_channel_name_is_offered_as_the_artist(env, monkeypatch):
+    # 2026-12-10 (shianman_2026-12-10_10-24-22_038.db): the band's real name
+    # is the channel's, the ã / ão endings a joke; the review offered only
+    # add / correct / reject / skip
+    from agent_cli import request_review as rr
+    from utils.ui import inbox_request_review as review
+
+    [case] = _channel_review_cases(env, monkeypatch, [
+        {"title": "Vãsaraš atostogaš", "artist": "Šventinão bankuchenão", "youtube_video_id": "OVN0qDpWof0"}],
+        {"OVN0qDpWof0": "Šventinis bankuchenas"})
+
+    assert case.suggested == ("Šventinis bankuchenas", "Vãsaraš atostogaš")
+    assert case.suggested_from == sr.SUGGESTED_FROM_CHANNEL_SPELLING
+    assert case.pending  # a suggestion only, nothing settled by it
+    assert rr.song_case_json(case)["looks_like"] == [{"artist": "Šventinis bankuchenas",
+                                                      "title": "Vãsaraš atostogaš"}]
+    assert review._song_request_choices(case)[0].value == (
+        review._ADD_SUGGESTED, ("Šventinis bankuchenas", "Vãsaraš atostogaš"))
+
+
+@pytest.mark.parametrize("artist, channel", [
+    ("Zas", "Dat Guy"),  # an uploader's channel
+    ("Isjunk Sviesa", "BETABU ir KO"),
+    ("Kina", "Kino"),  # too short to tell two names from a spelling
+    ("Brodka", "Brodka - Topic"),  # the artist's own channels, the same name
+    ("Myslovitz", "MyslovitzVEVO"),
+    ("Okean Elzy", "Okean Elzi"),  # an artist the database knows is no spelling
+])
+def test_the_channel_name_isnt_offered_for_an_unrelated_or_the_same_name(env, monkeypatch, artist, channel):
+    [case] = _channel_review_cases(env, monkeypatch, [
+        {"title": "Some Song", "artist": artist, "youtube_video_id": "vidChannel1"}], {"vidChannel1": channel})
+
+    assert case.suggested_from != sr.SUGGESTED_FROM_CHANNEL_SPELLING
+    assert not sr.channel_spelling_reading(artist, channel, env["matcher"])
+
+
+def test_the_channel_spelling_reading_without_a_topic_suffix(env):
+    assert sr.channel_spelling_reading("Šventinão bankuchenão", "Šventinis bankuchenas - Topic",
+                                       env["matcher"]) == "Šventinis bankuchenas"
 
 
 def test_musicbrainz_suggests_nothing_when_it_has_the_request_as_asked_or_only_unlike(env, monkeypatch):

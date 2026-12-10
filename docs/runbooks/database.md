@@ -679,6 +679,16 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   before the first question (2026-11-26, rate limit and 503 retries). Each case may make at
   most `SONG_REQUEST_MUSICBRAINZ_MAX_LOOKUPS` lookups MusicBrainz must answer (cached ones are
   free), and once one goes unanswered the rest of the review asks it nothing.
+  Right before MusicBrainz, the review offers a YouTube request's channel name as its artist
+  when the artist (unknown to music.db) is only a stylised spelling of it
+  (`suggest_from_channel_spelling()`, `channel_spelling_reading()`; the channel from yt-dlp,
+  `video_info()`): "Šventinão bankuchenão" / "Vãsaraš atostogaš" on the channel "Šventinis
+  bankuchenas" -> Šventinis bankuchenas / "Vãsaraš atostogaš" (2026-12-10). Compared letters
+  only (normalize()d, no spaces; the channel without " - Topic" / an affix), at least
+  `SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY` alike but not equal, the shorter at least
+  `SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS` letters; never for an uploader's unlike channel
+  ("Zas" on "Dat Guy"), a generic Topic channel or an equal Topic / VEVO one. Like MusicBrainz's,
+  it is pre-selected as every reading is, settles nothing and the automatic pass never uses it.
   The title is read without the punctuation at its ends and without a first / last " - " part
   naming only a record label and a year (`without_label_parts()`: "Ella Baila Sola" / "-
   Eslabon Armado y Peso Pluma - DEL Records 2023" had been suggested as artist "- Eslabon
