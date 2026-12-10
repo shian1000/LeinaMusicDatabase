@@ -1530,6 +1530,22 @@ TITLE_JUNK_SUFFIXES = [
     "4k",
 ]
 
+# A subtitled / sing-along lyrics upload's annotation ("English Sub & Singable
+# Lyrics", "Eng Subs", "with English subtitles"): a song request's reading whose
+# title is only these words, with at least one marker word among them, has no
+# title (real case 2026-12-09: "[ Fatal Frame 2 ] Chou - Amano Tsukiko - English
+# Sub & Singable Lyrics" read as Amano Tsukiko / "English Sub & Singable
+# Lyrics"). A bare "Lyrics" has no marker word and stays a title (see above).
+# Normalized words; only for that check, never to rename anything.
+SUBTITLE_UPLOAD_MARKER_WORDS = frozenset({
+    "sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "singable", "romaji", "romanized",
+    "romanised", "translation", "translated", "napisy", "napisami",
+})
+SUBTITLE_UPLOAD_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | frozenset({
+    "eng", "english", "polish", "pl", "esp", "spanish", "jp", "jpn", "japanese", "kanji", "cc", "full",
+    "lyrics", "lyric", "video", "official", "with", "and", "in", "plus", "z", "polskimi", "pol",
+})
+
 
 # ==================== Name cleanup (utils/common/sanitize/) ====================
 

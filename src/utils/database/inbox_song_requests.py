@@ -113,6 +113,8 @@ from config.constants import (
     SONG_REQUEST_MUSICBRAINZ_MAX_LOOKUPS,
     SONG_REQUEST_MUSICBRAINZ_MIN_SIMILARITY,
     SONG_REQUEST_TITLE_ARTIST_MAX_WORDS,
+    SUBTITLE_UPLOAD_MARKER_WORDS,
+    SUBTITLE_UPLOAD_WORDS,
     TITLE_JUNK_SUFFIXES,
 )
 from utils.common.debug import flog, mlog
@@ -371,6 +373,10 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
     reading = _suggested_artist_title(artist, title, matcher)
     if reading is None or is_version_only(reading[1]) or not _BRACKETED.sub("", reading[0] or "").strip():
         return None
+    # A side cut out of a bracket is no name: "Need for speed Underground 2
+    # (Snoop dogg feat. the doors" / "Riders on the Storm)" (2026-12-09)
+    if not all(_brackets_balanced(side) for side in reading):
+        return None
     return None if _no_title_left(reading[1]) else reading
 
 
@@ -382,10 +388,20 @@ _YEAR_WORD_RE = re.compile(r"\b(?:19|20)\d\d\b")
 _JUNK_ONLY_KEYS = {normalize(p) for p in TITLE_JUNK_SUFFIXES}
 
 
+def _subtitle_upload_only(text: str) -> bool:
+    """Whether `text` is only a subtitled / lyrics upload's words, one of
+    them a marker ("English Sub & Singable Lyrics", "Eng Subs"); "Lyrics"
+    alone isn't."""
+    words = normalize(text).split()
+    return (bool(words) and all(w in SUBTITLE_UPLOAD_WORDS for w in words)
+            and any(w in SUBTITLE_UPLOAD_MARKER_WORDS for w in words))
+
+
 def _no_title_left(title: str | None) -> bool:
-    # Upload junk counts as none: "(Controlling Crowds) *CD Quality*", "(Live) HD"
+    # Upload junk counts as none: "(Controlling Crowds) *CD Quality*", "(Live) HD",
+    # "English Sub & Singable Lyrics"
     bare = _STARRED_UPLOAD_TAG_RE.sub("", _BRACKETED.sub("", title or ""))
-    if not _PUNCTUATION_RE.sub("", bare) or normalize(bare) in _JUNK_ONLY_KEYS:
+    if not _PUNCTUATION_RE.sub("", bare) or normalize(bare) in _JUNK_ONLY_KEYS or _subtitle_upload_only(bare):
         return True
     return bare != (title or "") and not _PUNCTUATION_RE.sub("", _YEAR_WORD_RE.sub("", bare))
 
@@ -741,18 +757,59 @@ def _known_exactly(name: str, matcher):
     return known if name_key(name) in {name_key(n) for n in names if n} else None
 
 
+_CLOSING_BRACKETS = {"(": ")", "[": "]", "{": "}"}
+
+
+def _bracket_depth(text: str) -> int:
+    """How many brackets ((), [], {}) are open at the end of `text`; a
+    closing one without its opening one is skipped."""
+    stack = []
+    for char in text:
+        if char in _CLOSING_BRACKETS:
+            stack.append(_CLOSING_BRACKETS[char])
+        elif stack and char == stack[-1]:
+            stack.pop()
+    return len(stack)
+
+
+def _brackets_balanced(text: str | None) -> bool:
+    """Whether every (), [] and {} of `text` is closed in order."""
+    stack = []
+    for char in text or "":
+        if char in _CLOSING_BRACKETS:
+            stack.append(_CLOSING_BRACKETS[char])
+        elif char in ")]}":
+            if not stack or stack.pop() != char:
+                return False
+    return not stack
+
+
+def _split_outside_brackets(separator: re.Pattern, title: str) -> list[str]:
+    """`title` split at the first `separator` outside any bracket - a dash
+    inside one never splits ("Summer Paradise (Future Funk - Vaporwave
+    Mix)", "Need for speed Underground 2 (Snoop dogg feat. the doors -
+    Riders on the Storm)", 2026-12-09); [title] when there's none."""
+    for match in separator.finditer(title):
+        if _bracket_depth(title[:match.start()]) == 0:
+            return [title[:match.start()], title[match.end():]]
+    return [title]
+
+
 def _split_title(title: str, colon: bool = True) -> tuple[str, str] | None:
     """(artist part, title part) of a video title, by " - " first, else
-    (`colon`) by ": " after at most SONG_REQUEST_COLON_ARTIST_MAX_WORDS words."""
-    parts = _TITLE_ARTIST_SEPARATOR.split(title, maxsplit=1)
+    (`colon`) by ": " after at most SONG_REQUEST_COLON_ARTIST_MAX_WORDS words;
+    never inside a bracket, nor into a side with unbalanced brackets."""
+    parts = _split_outside_brackets(_TITLE_ARTIST_SEPARATOR, title)
     if len(parts) < 2:
         if not colon:
             return None
-        parts = _TITLE_ARTIST_COLON.split(title, maxsplit=1)
+        parts = _split_outside_brackets(_TITLE_ARTIST_COLON, title)
         if len(parts) < 2 or len(parts[0].split()) > SONG_REQUEST_COLON_ARTIST_MAX_WORDS:
             return None
     left, right = parts[0].strip(), parts[1].strip()
-    return (left, right) if left and right else None
+    if not (left and right and _brackets_balanced(left) and _brackets_balanced(right)):
+        return None
+    return left, right
 
 
 def fetch_video_description(video_id: str) -> str | None:

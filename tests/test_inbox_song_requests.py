@@ -1944,6 +1944,60 @@ def test_no_title_left_counts_upload_junk_as_none(title, none_left):
     assert sr._no_title_left(title) == none_left
 
 
+# ==================== Leina Radio's requests, 2026-12-09 ====================
+
+def test_a_dash_inside_a_bracket_never_splits_the_title(env):
+    # A YouTube uploader's channel; the dash is inside the bracket
+    title = "Need for speed Underground 2 (Snoop dogg feat. the doors - Riders on the Storm)"
+
+    assert sr._split_title(title) is None
+    assert sr.suggested_artist_title("Portgas D Ace", title, env["matcher"]) is None
+    [case] = _real_cases(env, [{"title": title, "artist": "Portgas D Ace", "youtube_video_id": "nfsu2"}],
+                         name="shianman_2026-12-09_10-00-00_001.db")
+    assert not any("(Snoop dogg" in (s[0] or "") or s[1].endswith("Storm)") for s in case.suggestions)
+    assert case.suggested is None or sr._brackets_balanced(case.suggested[0])
+
+
+@pytest.mark.parametrize("title, split", [
+    # A dash outside the brackets still splits, one inside them doesn't
+    ("Snoop Dogg - Riders on the Storm (feat. The Doors - Remix)",
+     ("Snoop Dogg", "Riders on the Storm (feat. The Doors - Remix)")),
+    ("Summer Paradise (Future Funk - Vaporwave - Electronic Mix)", None),
+    ("[Snoop - Dogg] Riders on the Storm", None),
+    ("Snoop Dogg (2004) - Riders on the Storm", ("Snoop Dogg (2004)", "Riders on the Storm")),
+    # ... and never into a side with unbalanced brackets
+    ("Snoop Dogg) - Riders on the Storm", None),
+])
+def test_split_title_skips_dashes_inside_brackets(title, split):
+    assert sr._split_title(title) == split
+
+
+def test_a_title_of_subtitle_and_lyrics_words_is_no_reading(env):
+    artist, title = "[ Fatal Frame 2 ] Chou", "Amano Tsukiko - English Sub & Singable Lyrics"
+
+    assert sr.suggested_artist_title(artist, title, env["matcher"]) is None
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "chou01"}],
+                         name="shianman_2026-12-09_10-00-00_002.db")
+    assert ("Amano Tsukiko", "English Sub & Singable Lyrics") not in case.suggestions
+    assert case.suggested != ("Amano Tsukiko", "English Sub & Singable Lyrics")
+
+
+@pytest.mark.parametrize("title, none_left", [
+    ("English Sub & Singable Lyrics", True), ("Eng Subs", True), ("with English subtitles", True),
+    ("Lyrics + English Translation", True), ("Subbed", True),
+    # Real titles with such words stay (no subtitle word, or other words too)
+    ("English Lyrics", False), ("Love Song Lyrics", False), ("Englishman in New York", False),
+    ("Yellow Submarine", False), ("Sub Rosa", False),
+])
+def test_no_title_left_counts_subtitled_lyrics_uploads_as_none(title, none_left):
+    assert sr._no_title_left(title) == none_left
+
+
+def test_a_real_title_with_lyrics_words_still_splits(env):
+    assert sr.suggested_artist_title("SomeUploader", "Amano Tsukiko - Lyrics of Love", env["matcher"]) == (
+        "Amano Tsukiko", "Lyrics of Love")
+
+
 # ==================== The videos' lengths for the owner's rules (video_minutes) ====================
 
 def _lengths_api(monkeypatch, found=None, error=None):
