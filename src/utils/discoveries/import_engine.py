@@ -428,7 +428,10 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
 
     new_artist_name = metadata.artist
     new_artist_origin = metadata.origin
-    normalized_name = normalize(new_artist_name)
+    # The cache key keeps accents: one batch (Fill incomplete albums) filled
+    # "Génesis" and then "Genesis", and normalize()'s "genesis" gave the
+    # British band's new songs to the Colombian one (2026-12-09)
+    normalized_name = (new_artist_name or "").strip().casefold()
 
     # Check cache first - this is the fastest path for repeated artists
     if normalized_name in artist_cache:
