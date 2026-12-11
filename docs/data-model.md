@@ -195,8 +195,8 @@ aliases       other spellings, comma-separated
   database → "Fill in Latin forms of names in other alphabets" (a checkbox list of suggestions
   from `utils/common/romanize.py`, then the rest typed one by one), or a reviewed correction - and
   by the automation's `latin_forms` rule, which takes only a suggestion whose system the alphabet,
-  the song's language or letters only one language has settle (`romanize.latin_basis()`; owner,
-  2026-11-22/25). Never taken unasked: a system guessed or read from the artist's origin, and
+  the song's language or letters only one language has - in the name itself or in the artist's
+  other names (`artist_letters`) - settle (`romanize.latin_basis()`; owner, 2026-11-22/25). Never taken unasked: a system guessed or read from the artist's origin, and
   Arabic, whose vowels mishkal only guesses (Modern Standard Arabic - dialect titles like
   "تملي معاك" come out wrong). Japanese loanwords keep cutlet's English spelling ("ファンタジー" →
   "Fantasy", owner's choice over strict Hepburn); one it gets wrong ("トラック" → "truck") goes into

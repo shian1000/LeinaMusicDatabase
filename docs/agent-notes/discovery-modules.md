@@ -879,25 +879,25 @@ Compilation, so it passes the filter, and MusicBrainz listed "Windkracht 10 Soun
 "Victory" on Daan's "Housewife" - and otherwise ranks EP over Single, earliest first (rule and reason in its docstring; pinned by
 `tests/test_music_brainz_fetcher.py`).
 
-**An album's tracklist searched by name tells apart artists of one name by their country.**
+**An album's tracklist must hold a song music.db has on the album.**
 `_album_groups()` (Fetch albums / Fill incomplete albums, no stored release group) searches by
 artist and album name only, and two MusicBrainz artists of that name score alike: "Genesis -
 Genesis" got the Colombian Génesis's 1972 album and "Hey - Hey" the Korean singer's 2001 one, and
-the `album_tracks` rule added their songs to our Genesis / Hey (2026-12-04/05). So when the
-fitting groups belong to several artists of the queried name, `_one_artists_groups()` keeps the
-one whose MusicBrainz country (area / begin area / country code → `origin_names.country_name()`)
-is the artist's stored origin, passed as `ids["artist_origin"]` by `album_tracks.album_ids()`;
-no origin, or no single fit, takes nothing (flog). A wrong release group already stored on the
-row is still taken as it is - but a tracklist holding none of the songs music.db has on the album
-(`album_tracks.is_another_release()`: no track `ON_ALBUM`) is the owner's to judge, whatever
-found it: its changes are offered unticked, labelled "another release?", with no facts (`_facts()`
-None), so neither the built-in `album_tracks` rule nor an owner's rule takes them unattended; the
-row gets the total / year / ids only once a change is ticked (`review_and_apply()`), and an album
-nobody answered waits in the pending questions. Of the 39 albums that got 443 songs before the
-check (2026-12-04/05), only ~10 were wrong (another artist's album, Glastonbury live tracks,
-studio outtakes); the other 29 were right, our songs only spelt otherwise ("White Wedding" /
-"White Wedding (Part 1)") or on the wrong album (Blur's "Tender" on Think Tank) - so the check
-asks rather than refuses.
+the `album_tracks` rule added their songs to our Genesis / Hey (2026-12-04/05). Both lookups pass
+`discover_album_tracks(..., fits=album_tracks.tracklist_fits())`: a tracklist with no track
+`ON_ALBUM` (`is_another_release()`) is passed over. A module whose `get_album_tracks()` takes
+`fits` tries its further candidates with it - MusicBrainz up to `TRACKLIST_GROUPS_TRIED` release
+groups of the name, every artist's, the one whose country is the stored origin first
+(`_one_artists_groups()`, `ids["artist_origin"]` from `album_ids()`) -, and the manager moves on
+to the next module after one that doesn't fit (iTunes). Nothing fitting = no tracklist: never
+offered, no pending question (owner, 2026-12-11: every change of a fitting tracklist is taken,
+rule `album_tracks` and the timer's step on; it was offered unticked before). An album with no
+stored song has nothing to check by and takes the first; without `fits` (a direct call)
+`_one_artists_groups()` still takes nothing for several artists and no single fitting origin.
+The cost of the check: of 39 albums filled before any check, ~10 were wrong (another artist's
+album, Glastonbury live tracks, outtakes) and 29 right with our songs only spelt otherwise
+("White Wedding" / "White Wedding (Part 1)") or on the wrong album (Blur's "Tender" on Think
+Tank) - those now find no tracklist.
 
 **Of a release group's first-day editions, the one in the songs' script.** MusicBrainz often has
 an album out the same day in two scripts (KAZKA's "KARMA": Latin "SAINT", "CRY" and Cyrillic

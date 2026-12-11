@@ -267,59 +267,57 @@ def test_an_album_without_songs_has_nothing_to_check_the_tracklist_by(session):
     assert not at.is_another_release(session, at.plan_album(session, artist, "Rumours", _match()))
 
 
-def _another_release(session, monkeypatch):
-    """A stored "Rumours" holding only "Tusk", which its tracklist lacks."""
+def test_a_tracklist_without_the_albums_songs_is_passed_over_for_the_next_module():
+    # The owner, 2026-12-11: never offer another release - look further, else nothing
+    modules = [("a", "A", _Module(_answer(tracks=(AlbumTrack("Tusk", 1),)))), ("b", "B", _Module(_answer()))]
+    fits = lambda match: any(t.title == "Dreams" for t in match.tracks)
+
+    assert dm.discover_album_tracks("Fleetwood Mac", "Rumours", modules, fits=fits).match.source == "b"
+    assert dm.discover_album_tracks("Fleetwood Mac", "Rumours", modules[:1], fits=fits).match is None
+
+
+def test_musicbrainz_tries_the_other_artists_album_when_the_first_doesnt_fit(monkeypatch):
+    # Two "Hey"s and no stored origin: the check by the album's songs picks the Polish band's
+    def group(rg, artist_id):
+        return {"id": rg, "title": "Hey", "primary-type": "Album", "score": 100,
+                "artist-credit": [{"name": "Hey", "artist": {"id": artist_id, "name": "Hey"}}]}
+    answers = {"release-group": {"release-groups": [group("kr", "a-kr"), group("pl", "a-pl")]},
+               "artist/a-kr": {"country": "KR"}, "artist/a-pl": {"country": "PL"},
+               "release": {"releases": [{"id": "r", "title": "Hey", "status": "Official"}]},
+               "release/r": {"media": [{"tracks": [{"number": "1", "title": "Najważniejsze"}]}]}}
+    groups_asked = []
+
+    def mb_json(url, params):
+        key = url.rsplit("/ws/2/", 1)[-1]
+        if key == "release":
+            groups_asked.append(params["release-group"])
+        return answers[key]
+    monkeypatch.setattr(mb, "_mb_json", mb_json)
+
+    result = mb.get_album_tracks("Hey", "Hey", fits=lambda result: groups_asked[-1] == "pl")
+
+    assert result.album_ids["musicbrainz_release_group_id"] == "pl" and groups_asked == ["kr", "pl"]
+    assert mb.get_album_tracks("Hey", "Hey", fits=lambda result: False) is None
+
+
+def test_fill_incomplete_albums_checks_each_tracklist_by_the_albums_songs(session, importing, monkeypatch):
+    from utils.database import done_checks
     _fleetwood(session, **{"Tusk": "Rumours"})
     album = session.query(Album).one()
     monkeypatch.setattr(review, "_modules", lambda: ["module"])
     monkeypatch.setattr(review, "incomplete_albums", lambda s, skip: [album])
-    monkeypatch.setattr(dm, "discover_album_tracks", lambda *args, **kwargs: dm.TracklistSearch(_match()))
-    return album
+    seen = {}
 
-
-@pytest.mark.parametrize("ticked", [False, True])
-def test_another_releases_tracklist_is_offered_unticked_and_saved_only_when_taken(
-        session, importing, monkeypatch, ticked):
-    import questionary
-    from utils.database import done_checks
-    album = _another_release(session, monkeypatch)
-    offered = []
-
-    def checkbox(question, choices):
-        offered.extend(choices)
-        return SimpleNamespace(ask=lambda: [choice.value for choice in choices] if ticked else [])
-    monkeypatch.setattr(questionary, "checkbox", checkbox)
+    def discover(artist, album_title, modules, ids=None, fits=None):
+        seen["fits"] = fits(_match())  # Rumours' tracklist lacks the stored "Tusk"
+        return dm.TracklistSearch()
+    monkeypatch.setattr(dm, "discover_album_tracks", discover)
 
     review.fill_incomplete_albums()
 
-    assert offered and not any(choice.checked for choice in offered)
-    assert all(review.UNSURE_NOTE in choice.title for choice in offered)
-    if ticked:
-        assert (album.total_tracks, len(importing)) == (4, 4)
-    else:
-        assert (album.total_tracks, album.musicbrainz_release_group_id, album.year) == (None, None, None)
-        assert session.query(Song).count() == 1
-        session.commit()
-        assert done_checks.pending_questions("incomplete_albums")  # the owner decides later
-
-
-def test_unattended_no_rule_takes_another_releases_tracklist(session, importing, monkeypatch):
-    from utils.common import automation_settings
-    from utils.database import done_checks
-    from utils.ui import prompts
-    album = _another_release(session, monkeypatch)
-    monkeypatch.setattr(prompts, "rule_on", lambda rule: True)
-    monkeypatch.setattr(automation_settings, "user_rules", lambda: [
-        {"name": "Every album", "question": "album_tracks", "on": True,
-         "conditions": [{"fact": "total_tracks", "op": ">=", "value": 1}]}])
-
-    with prompts.unattended():
-        review.fill_incomplete_albums()
-
-    assert importing == [] and album.total_tracks is None
+    assert seen["fits"] is False and importing == [] and album.total_tracks is None
     session.commit()
-    question, = done_checks.pending_questions("incomplete_albums")
-    assert question.ids == [album.id]
+    assert not done_checks.pending_questions("incomplete_albums")
 
 
 def test_a_live_version_isnt_taken_for_the_studio_track(session):
@@ -394,7 +392,7 @@ def importing(session, monkeypatch):
     monkeypatch.setattr(ie, "run_import_batch", fake_import)
     monkeypatch.setattr(review, "_modules", lambda: ["module"])
     monkeypatch.setattr(dm, "discover_album_tracks",
-                        lambda artist, album, modules, ids=None: dm.TracklistSearch(_match()))
+                        lambda artist, album, modules, ids=None, fits=None: dm.TracklistSearch(_match()))
     return imported
 
 
@@ -441,7 +439,7 @@ def test_songs_added_from_another_tracklist_are_spell_checked_later(session, imp
     from utils.database import done_checks
     match = _match()
     match.source = "itunes_fetcher"
-    monkeypatch.setattr(dm, "discover_album_tracks", lambda artist, album, modules, ids=None: dm.TracklistSearch(match))
+    monkeypatch.setattr(dm, "discover_album_tracks", lambda artist, album, modules, ids=None, fits=None: dm.TracklistSearch(match))
     _tick_all(monkeypatch)
 
     review.fetch_album("Fleetwood Mac", "Rumours")
@@ -516,7 +514,7 @@ def test_fill_incomplete_albums_adds_nothing_from_a_compilation(session, importi
     compilation = _match()
     compilation.album_type = "compilation"
     monkeypatch.setattr(dm, "discover_album_tracks",
-                        lambda artist, album, modules, ids=None: dm.TracklistSearch(compilation))
+                        lambda artist, album, modules, ids=None, fits=None: dm.TracklistSearch(compilation))
     _tick_all(monkeypatch)
 
     review.fill_incomplete_albums()

@@ -410,15 +410,18 @@ AUTOMATION_QUESTIONS = {
         "level": ("what they're the genres of (song / album / artist)", FACT_TEXT),
         "artist_level": ("the artist's genres", FACT_YES_NO),
         "artist_songs": ("how many of the artist's other songs have a genre", FACT_NUMBER),
-        "artist_share": ("the share of them with the found main genre (0-1)", FACT_NUMBER)}),
+        "artist_share": ("the share of them with the found main genre (0-1)", FACT_NUMBER),
+        "artist_has_genre": ("one of the genres is among the artist's other songs' genres", FACT_YES_NO)}),
     "lyrics_same_title": ("Fill missing lyrics: lyrics found for a song only resembling ours", {
         "title_similarity": ("the titles alike" + _SIMILARITY, FACT_NUMBER),
         "artist_similarity": ("the artists alike" + _SIMILARITY, FACT_NUMBER),
         "same_title": ("the same title", FACT_YES_NO),
+        "same_title_but_version": ("the same title but for a version marker (\"Song (Live)\")", FACT_YES_NO),
         "other_script": ("the text is in a script the song's language isn't written in", FACT_YES_NO),
         "length_difference_s": ("the recordings' lengths differ by (seconds)", FACT_NUMBER)}),
     "lyrics_instrumental": ("Fill missing lyrics: a song nothing had words for", {
         "source_says_instrumental": ("a source says it has no words", FACT_YES_NO),
+        "title_interlude": ("the title says intro / outro / interlude / skit / instrumental", FACT_YES_NO),
         "genres": ("the song's genres (jazz, ambient, downtempo...)", FACT_TEXT),
         "album_instrumental_share": ("the share of its album's songs with a known language that are "
                                      "instrumental (0-1)", FACT_NUMBER),
@@ -427,7 +430,8 @@ AUTOMATION_QUESTIONS = {
         "kind": ("whose name (artist / album / song)", FACT_TEXT),
         "system": ("the transcription (Russian, Ukrainian, Belarusian Lacinka, Bulgarian, Japanese (Hepburn), "
                     "Chinese (pinyin), Greek, ...)", FACT_TEXT),
-        "settled_by": ("what chose it (alphabet, language = the song's, letters, origin = the artist's, guess)",
+        "settled_by": ("what chose it (alphabet, language = the song's, letters, artist_letters = the "
+                       "artist's other names', origin = the artist's, guess)",
                        FACT_TEXT)}),
     "languages_unsure": ("Fill missing languages: a language no source is sure of", {
         "language": ("the language", FACT_TEXT),
@@ -1174,6 +1178,15 @@ LYRICS_DB_FILENAME = "lyrics.db"
 LYRICS_MISS_NOT_FOUND = "not_found"
 LYRICS_MISS_REJECTED = "rejected"
 LYRICS_RETRY_DAYS = 180
+# Fill missing lyrics: a song nothing found words for is asked about
+# ("instrumental?", the pending questions) only when something hints it may
+# be: a source saying so, a title like these, one of these genres, or an
+# album with instrumental songs (lyrics_review._may_be_instrumental())
+INTERLUDE_TITLE_RE = re.compile(r"(?i)(?<!\w)(?:intro|outro|interlude|intermezzo|prelude|preludium|skit|"
+                                r"wstęp|instrumental|opening act|ending act)(?!\w)")
+INSTRUMENTAL_GENRE_HINTS = ("instrumental", "ambient", "post-rock", "jazz", "classical", "soundtrack",
+                            "video game music", "downtempo", "house", "techno", "trance", "drum and bass",
+                            "dub", "math rock", "lounge", "electronic")
 # Leina Radio's lyrics timing per recording (utils/database/lyrics_offsets.py)
 # waiting for its song (a song request the owner hasn't settled) or for
 # LRCLIB is dropped after this many days

@@ -11,11 +11,12 @@ import pyperclip
 from sqlalchemy.orm import object_session
 import questionary
 
-from config.constants import LYRICS_MISS_REJECTED, LYRICS_SOURCE_MANUAL
+from config.constants import INSTRUMENTAL_GENRE_HINTS, INTERLUDE_TITLE_RE, LYRICS_MISS_REJECTED, LYRICS_SOURCE_MANUAL
 from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.language_names import language_label
 from utils.common.normalizer import normalize
 from utils.common.text_utils import similarity
+from utils.common.version_names import read_version
 from utils.common.output import escape, ok, review_header, show
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
@@ -149,6 +150,17 @@ def _lyrics_question(song, question: str, proposal: str, lyrics: Lyrics | None, 
                     proposals=[(proposal, asdict(lyrics) if lyrics is not None else None)])
 
 
+def _may_be_instrumental(facts: dict) -> bool:
+    """Whether anything hints a song nothing had words for is instrumental:
+    a source saying so, an "Intro" / "Interlude" / "Skit" title, an
+    instrumental genre (INSTRUMENTAL_GENRE_HINTS) or an album with
+    instrumental songs."""
+    genres = normalize(facts.get("genres") or "")
+    return bool(facts["source_says_instrumental"] or facts["title_interlude"]
+                or any(normalize(hint) in genres for hint in INSTRUMENTAL_GENRE_HINTS)
+                or (facts.get("album_instrumental_share") or 0) > 0)
+
+
 def _offer_instrumental(lyrics_session, wordless: list) -> None:
     """One checkbox list of the songs no module had words for, and those a
     source says are instrumental (ticked): the ticked ones get language
@@ -170,14 +182,23 @@ def _offer_instrumental(lyrics_session, wordless: list) -> None:
         song, match = pair
         share, songs = shares.get(song.album_id, (None, 0))
         return {"source_says_instrumental": match is not None, "genres": song.genre or None,
+                "title_interlude": bool(INTERLUDE_TITLE_RE.search(song.title or "")),
                 "album_instrumental_share": round(share, 3) if share is not None else None, "album_songs": songs}
 
+    def later(pair):
+        # A song nothing found words for and nothing hints is instrumental
+        # (no source saying so, no "Intro" / "Interlude" title, no
+        # instrumental genre or album) is a song whose lyrics weren't found,
+        # not a question for the owner: 400+ such ones waited there (2026-12-11)
+        if not _may_be_instrumental(facts(pair)):
+            return None
+        return _lyrics_question(
+            pair[0], "No lyrics anywhere" + (f", {pair[1].module_id} says it has no words"
+                                             if pair[1] else "") + " - is it instrumental?",
+            "Instrumental", _as_lyrics(pair[1]) if pair[1] else None, "instrumental")
+
     selected = tick_items("Mark as instrumental:", wordless, label, checked=lambda pair: pair[1] is not None,
-                          rule="lyrics_instrumental", facts=facts,
-                          later=lambda pair: _lyrics_question(
-                              pair[0], "No lyrics anywhere" + (f", {pair[1].module_id} says it has no words"
-                                                               if pair[1] else "") + " - is it instrumental?",
-                              "Instrumental", _as_lyrics(pair[1]) if pair[1] else None, "instrumental"))
+                          rule="lyrics_instrumental", facts=facts, later=later)
     if selected is None:
         return
     ticked = {id(pair) for pair in selected}
@@ -201,9 +222,22 @@ def _unsure_facts(pair) -> dict:
     return {"title_similarity": round(similarity(found.matched_title or "", song.title), 3),
             "artist_similarity": round(similarity(found.matched_artist or "", song.artist.name), 3),
             "same_title": normalize(found.matched_title) == normalize(song.title),
+            "same_title_but_version": _same_title_but_version(found.matched_title, song.title),
             "other_script": match.other_script,
             "length_difference_s": (round(abs(match.duration_s - match.found_duration_s))
                                     if match.duration_s and match.found_duration_s else None)}
+
+
+def _core_title(title: str | None) -> str:
+    """The title without a version marker ("Biały jeleń (Live)" -> "Biały jeleń")."""
+    reading = read_version(title)
+    return normalize(reading.title if reading else title or "")
+
+
+def _same_title_but_version(found: str | None, ours: str | None) -> bool:
+    """Whether the titles differ only by a version marker: the live
+    recording's text is the song's (Grzegorz Turnau's "Biały jeleń (Live)")."""
+    return bool(found and ours) and normalize(found) != normalize(ours) and _core_title(found) == _core_title(ours)
 
 
 def _review_unsure(lyrics_session, unsure: list) -> int:

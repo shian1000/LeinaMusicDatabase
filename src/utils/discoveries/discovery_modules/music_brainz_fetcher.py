@@ -1056,18 +1056,20 @@ def _one_artists_groups(groups: list[dict], artist: str, origin: str | None) -> 
     return [g for g in groups if _main_artist_id(g) in fitting]
 
 
-def _album_groups(artist: str, album: str, origin: str | None = None) -> list[dict]:
+def _album_groups(artist: str, album: str, origin: str | None = None, every_artist: bool = False) -> list[dict]:
     """The artist's albums / EPs titled `album`, the likeliest first: an equal
     title before a resembling one, an album before an EP, a studio album
     before a live one or a compilation. `origin`: the artist's stored origin,
-    which tells apart artists of one name (_one_artists_groups())."""
+    which tells apart artists of one name (_one_artists_groups()) - unless
+    `every_artist`: then every one's, for the caller to check."""
     query = f"releasegroup:{lucene_quote(album)} AND artist:{lucene_quote(artist)}"
     groups = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group", {"query": query, "limit": 10}).get("release-groups", [])
     wanted = normalize(album)
     fitting = [group for group in groups
                if group.get("primary-type") in ("Album", "EP") and group.get("id")
                and (normalize(group.get("title", "")) == wanted or title_resembles(album, group.get("title", "")))]
-    fitting = _one_artists_groups(fitting, artist, origin)
+    if not every_artist:
+        fitting = _one_artists_groups(fitting, artist, origin)
     return sorted(fitting, key=lambda group: (normalize(group.get("title", "")) != wanted,
                                               group.get("primary-type") != "Album",
                                               bool(_secondary_types(group)),
@@ -1108,22 +1110,45 @@ def _picked_genres(entity: dict) -> list[str]:
                                      for g in entity.get("genres") or [] if g.get("name")}))
 
 
-def get_album_tracks(artist: str, album: str, ids: dict | None = None) -> TracklistDiscoveryResult | None:
+# How many release groups get_album_tracks() tries with `fits`
+TRACKLIST_GROUPS_TRIED = 5
+
+
+def get_album_tracks(artist: str, album: str, ids: dict | None = None,
+                     fits=None) -> TracklistDiscoveryResult | None:
     """The album's tracklist from its first official edition. `ids`: the
     album's stored external ids - a stored release group is taken as it is,
     no search -, the artist's stored origin ("artist_origin") and the script
-    its songs are written in ("script", for the edition). Raises when
+    its songs are written in ("script", for the edition). `fits(result)`:
+    whether a tracklist is ours (holds a song we have on the album) - then
+    the release groups are tried in turn, every artist of the name's (the
+    origin's first), and the first that fits is taken, else None. Raises when
     MusicBrainz can't be asked (asked again next time)."""
     group_id = (ids or {}).get("musicbrainz_release_group_id")
+    origin = (ids or {}).get("artist_origin")
     if group_id:
-        group = _mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"inc": "artist-credits genres"})
+        groups = [_mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"inc": "artist-credits genres"})]
+    elif fits is None:
+        groups = _album_groups(artist, album, origin)[:1]
     else:
-        groups = _album_groups(artist, album, (ids or {}).get("artist_origin"))
-        if not groups:
-            flog(f"[{MODULE_NAME}] no album '{album}' by '{artist}'")
-            return None
-        group = groups[0]
-        group_id = group["id"]
+        groups = _album_groups(artist, album, origin, every_artist=True)
+        preferred = {g["id"] for g in _one_artists_groups(groups, artist, origin)}
+        groups = sorted(groups, key=lambda g: g["id"] not in preferred)[:TRACKLIST_GROUPS_TRIED]
+    if not groups:
+        flog(f"[{MODULE_NAME}] no album '{album}' by '{artist}'")
+        return None
+    for group in groups:
+        result = _group_tracklist(group, group_id or group["id"], album, artist, ids)
+        if result is not None and (fits is None or fits(result)):
+            return result
+    if fits is not None:
+        flog(f"[{MODULE_NAME}] none of {len(groups)} album(s) '{album}' by '{artist}' has the album's songs")
+    return None
+
+
+def _group_tracklist(group: dict, group_id: str, album: str, artist: str,
+                     ids: dict | None) -> TracklistDiscoveryResult | None:
+    """The tracklist of a release group's first official edition."""
     edition = _first_edition(group_id, group.get("title", album), (ids or {}).get("script"))
     if edition is None:
         flog(f"[{MODULE_NAME}] the album '{album}' by '{artist}' has no release")

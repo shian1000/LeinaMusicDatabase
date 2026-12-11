@@ -152,23 +152,40 @@ def _common_language(songs) -> str | None:
     return languages.most_common(1)[0][0] if languages else None
 
 
+# How many of the artist's names _artist_names() reads for their letters
+_ARTIST_NAMES_READ = 200
+
+
+def _artist_names(artist, skip=None) -> str | None:
+    """The artist's name and its songs' titles, as one text: the letters of
+    the artist's other names pick the Cyrillic system for a name whose own
+    letters don't (romanize's `context`)."""
+    if artist is None:
+        return None
+    titles = [song.title for song in artist.songs[:_ARTIST_NAMES_READ] if song is not skip and song.title]
+    return " ".join([artist.name or "", *titles])
+
+
 def _latin_args(obj, artist_counts: dict | None = None) -> tuple:
-    """(name, language, origin) for suggest_latin() / latin_basis(): a song's
-    own language - with none, given `artist_counts` (languages.
+    """(name, language, origin, context) for suggest_latin() / latin_basis():
+    a song's own language - with none, given `artist_counts` (languages.
     artist_languages()), the one nearly all its artist's other songs have
     (artist_main_language(), as Languages proposes it) -, an artist's or
-    album's most common one, and the artist's origin to pick the Cyrillic
-    system."""
+    album's most common one, the artist's origin to pick the Cyrillic
+    system, and its other names (_artist_names()), whose letters come before
+    the origin."""
     if isinstance(obj, Song):
         language = obj.language
         if artist_counts is not None and language in (None, "", LANGUAGE_UNKNOWN):
             from utils.database.languages import artist_main_language  # it imports this module
             main = artist_main_language(artist_counts.get(obj.artist_id))
             language = main[0] if main else language
-        return obj.title, language, obj.artist.origin if obj.artist else None
+        return (obj.title, language, obj.artist.origin if obj.artist else None,
+                _artist_names(obj.artist, skip=obj))
     if isinstance(obj, Artist):
-        return obj.name, _common_language(obj.songs), obj.origin
-    return obj.title, _common_language(obj.songs), obj.artist.origin if obj.artist else None
+        return obj.name, _common_language(obj.songs), obj.origin, _artist_names(obj)
+    return (obj.title, _common_language(obj.songs), obj.artist.origin if obj.artist else None,
+            _artist_names(obj.artist))
 
 
 def suggest_latin_for(obj) -> str | None:

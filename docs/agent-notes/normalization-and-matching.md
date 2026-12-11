@@ -258,7 +258,9 @@ exact layer on top: search and matching treat them as one more name, no key invo
 kept, "Alyona" not "alona"), so it can't serve as a comparison key, and `matching_key()`'s folds
 make it unfit to show. Its Cyrillic language guess goes language field → letters only one
 alphabet has (ў / жы-шэ pairs = Belarusian, ї є ґ = Ukrainian, і with ы/э/ё = Belarusian, і with
-и/щ = Ukrainian) → artist origin → і alone Ukrainian, else Russian. Bare "і without и" was tried
+и/щ = Ukrainian, ъ before a consonant or а/о/у = Bulgarian) → the same letters in the artist's
+other names (its name and songs' titles, `artist_letters`: Стары Ольса's titles without ы/і) →
+artist origin → і alone Ukrainian, else Russian. Bare "і without и" was tried
 as a Belarusian signal and misread Ukrainian titles ("Зелені очі"). `name_key()` is one such extension: an artist-name key for exact-equality
 checks ("The S.O.S. Band" == "SOS Band"), see `discovery-modules.md`.
 

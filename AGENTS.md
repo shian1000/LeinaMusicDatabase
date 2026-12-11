@@ -143,7 +143,9 @@ non-trivial work in that area.
   was asked by, `lyrics_key()`, so a renamed song is asked again). A module that *fails* (no
   network, LRCLIB's 429) must raise, never return [] - [] is remembered as "doesn't know the song"
   (it was, 2026-11-12). Songs with `language` "zxx" (no words) or an instrumental version are never
-  looked up; the run ends offering to mark the songs nothing had words for (ticked: those a source
+  looked up; the run ends offering to mark the songs nothing had words for (only one something hints
+  is instrumental - a source, an "Intro" / "Interlude" title, `INSTRUMENTAL_GENRE_HINTS`, its album - is
+  left in the pending questions, `_may_be_instrumental()`) (ticked: those a source
   says are instrumental; its facts also give the song's genres and its album's share of
   instrumental songs, `lyrics_store.album_instrumental_shares()`, for the owner's rules). Filled by
   Fetch database data → Fill missing data → "Lyrics" (`utils/ui/lyrics_review.py`, also the last
@@ -333,8 +335,9 @@ non-trivial work in that area.
   suggestions come from `utils/common/romanize.py`, each with what chose its system
   (`latin_basis()`: the alphabet, the song's language - for a song without one, "artist's songs":
   the language nearly all its artist's other songs have, `languages.artist_main_language()`, the
-  Languages step's own proposal rule (Монеточка's "Заново", 2026-12-03) -, letters only one language has, the artist's
-  origin, or a guess). The first four are ticked at first and taken by the
+  Languages step's own proposal rule (Монеточка's "Заново", 2026-12-03) -, letters only one language has - Bulgarian's ъ before a
+  consonant too -, those letters in the artist's other names (`artist_letters`: its name and songs' titles,
+  so Тіна Кароль, born in Russia, is Ukrainian), the artist's origin, or a guess). All but the last two are ticked at first and taken by the
   `latin_forms` automation rule, on by default (owner, 2026-11-22); the step is one of
   `CLEAN_UP_STEPS` since the owner approved a sample (2026-11-25). A name is stored in its own alphabet (owner, 2026-11-12); a Belarusian
   one in Cyrillic, its Latin form in Belarusian Lacinka, even when the upload is in Lacinka; what a
@@ -627,13 +630,13 @@ non-trivial work in that area.
   albums" and "Fill incomplete albums" (`utils/ui/album_tracks_review.py`; a Run all step after
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
-  `album_tracks` is off) - albums looked up are marked done in
-  checks.db; a tracklist holding none of the album's stored songs may be another release: its
-  changes are offered unticked with no facts, so no rule takes them, the row is updated only once
-  one is ticked, else it waits in the pending questions (`is_another_release()` → `AlbumPlan.unsure`;
-  MusicBrainz's name search also tells apart artists of one name by
-  `artists.origin`, `_one_artists_groups()`: ~10 of 39 albums filled with no stored song matching got wrong songs,
-  2026-12-04/05, Hey's from the Korean singer -
+  `album_tracks` is off by default; the owner turned both on) - albums looked up are marked done in
+  checks.db; a tracklist holding none of the album's stored songs is another release and is never offered:
+  `discover_album_tracks(..., fits=album_tracks.tracklist_fits())` passes it over for the next candidate -
+  MusicBrainz's next release groups of that name, every artist's (the stored origin's first,
+  `_one_artists_groups()`), then the next module - else the album has no tracklist (owner, 2026-12-11:
+  every change of a fitting one is taken, rule `album_tracks` and the timer's step on; ~10 of 39 albums
+  filled with no stored song matching got wrong songs, 2026-12-04/05, Hey's from the Korean singer -
   discovery-modules note); a compilation is never filled (`is_compilation()`: MusicBrainz's "Compilation"
   secondary type sets `albums.type` over an earlier "album" - read through the fetcher's
   `_secondary_types()`, since its JSON says "secondary-types" and musicbrainzngs

@@ -486,6 +486,10 @@ def test_a_found_genre_is_measured_against_the_artists_other_songs():
     import menu.main_menu  # noqa: F401  (import order, see AGENTS.md)
     from utils.ui import genre_review as gr
     sinatra = Counter({"": 5, "jazz": 4, "swing": 4, "pop": 1})
-    assert gr._artist_agreement(sinatra, "pop") == {"artist_songs": 5, "artist_share": 0.2}
-    assert gr._artist_agreement(sinatra, "jazz, swing") == {"artist_songs": 5, "artist_share": 0.8}
-    assert gr._artist_agreement(None, "rock") == {"artist_songs": 0, "artist_share": None}
+    assert gr._artist_agreement(sinatra, "pop") == {"artist_songs": 5, "artist_share": 0.2,
+                                                    "artist_has_genre": True}
+    assert gr._artist_agreement(sinatra, "jazz, swing") == {"artist_songs": 5, "artist_share": 0.8,
+                                                            "artist_has_genre": True}
+    assert gr._artist_agreement(sinatra, "metal")["artist_has_genre"] is False
+    assert gr._artist_agreement(None, "rock") == {"artist_songs": 0, "artist_share": None,
+                                                  "artist_has_genre": None}

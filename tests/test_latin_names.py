@@ -364,6 +364,21 @@ def test_latin_basis_says_what_chose_the_transcription(text, language, origin, e
     assert latin_basis(text, language, origin) == expected
 
 
+@pytest.mark.parametrize("text, context, expected", [
+    # Bulgarian's ъ before a consonant; Russian writes it only before е / ё / ю / я
+    ("пътник", None, ("Bulgarian", "letters")),
+    ("Объявление", None, ("Russian", "origin")),
+    # a name whose own letters say nothing goes by the artist's other names
+    ("Пахвала гетману Астрожскаму", "Стары Ольса Клецкая бітва", ("Belarusian Lacinka", "artist_letters")),
+    ("Интро", "Ъпсурт Не питай защо", ("Bulgarian", "artist_letters")),
+    ("Віра, надія, любов", "Тіна Кароль Щедрик, щедрик, щедрівочка", ("Ukrainian", "artist_letters")),
+])
+def test_the_artists_other_names_pick_the_cyrillic_system_before_its_origin(text, context, expected):
+    # Тіна Кароль was born in Russia (origin), her songs are Ukrainian (2026-12-11)
+    from utils.common.romanize import latin_basis
+    assert latin_basis(text, None, "Russia - Magadan", context) == expected
+
+
 def test_the_list_shows_the_transcription_and_what_chose_it(session):
     from utils.ui import latin_forms_review as review
     _song(session, "Группа крови", _artist(session, "Latin Band"), language="rus")

@@ -59,9 +59,6 @@ class AlbumPlan:
     album: Album | None = None
     tracks: list[TrackPlan] = field(default_factory=list)
     other_artists: list = field(default_factory=list)  # AlbumTracks credited to someone else
-    # The tracklist holds none of the album's stored songs (is_another_release()):
-    # its changes are only offered unticked, the row updated once one is taken
-    unsure: bool = False
 
     def of_state(self, state: str) -> list[TrackPlan]:
         return [plan for plan in self.tracks if plan.state == state]
@@ -158,14 +155,20 @@ def save_track_genres(session, plan: AlbumPlan, pairs) -> int:
 
 def is_another_release(session, plan: AlbumPlan) -> bool:
     """Whether the tracklist holds none of the songs music.db has on the album:
-    then it may be another release found by the name - another artist's
-    ("Hey - Hey": the Korean singer's), a live one or outtakes (Jeff Buckley's
+    then it is another release found by the name - another artist's ("Hey -
+    Hey": the Korean singer's), a live one or outtakes (Jeff Buckley's
     "Hallelujah": Glastonbury) - which added songs that aren't on ours (about
-    10 of 39 such albums, 2026-12-04/05); the other 29 were right, our songs
-    only spelt otherwise or on the wrong album. So the owner decides
-    (AlbumPlan.unsure). An album with no song stored has nothing to check it by."""
+    10 of 39 such albums, 2026-12-04/05). The lookup passes it over for the
+    next candidate (tracklist_fits()). An album with no song stored has
+    nothing to check it by."""
     return (plan.album is not None and song_count(session, plan.album) > 0
             and not plan.of_state(ON_ALBUM))
+
+
+def tracklist_fits(session, artist, album_title: str, album: Album | None = None):
+    """discover_album_tracks()' `fits`: a tracklist is the album's when it
+    holds a song music.db has on it (not is_another_release())."""
+    return lambda match: not is_another_release(session, plan_album(session, artist, album_title, match, album))
 
 
 def put_on_album(song: Song, album_title: str, track) -> None:

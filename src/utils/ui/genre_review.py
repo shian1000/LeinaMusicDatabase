@@ -174,14 +174,18 @@ def _genre_question(song, question: str, genres: str | None = None, source: str 
 
 
 def _artist_agreement(counts, genres: str | None) -> dict:
-    """How many of the artist's songs have a genre, and the share of them
-    with the found main genre: iTunes' broad "pop" for Frank Sinatra, whose
-    other songs are jazz and swing, is 0.2."""
+    """How many of the artist's songs have a genre, the share of them with
+    the found main genre (iTunes' broad "pop" for Frank Sinatra, whose other
+    songs are jazz and swing, is 0.2), and whether any found genre is one of
+    theirs at all."""
     songs = (counts or {}).get("", 0)
     main = next(iter(split_genres(genres)), None)
     have = sum(count for genre, count in (counts or {}).items()
                if genre and main and normalize(genre) == normalize(main))
-    return {"artist_songs": songs, "artist_share": round(have / songs, 3) if songs else None}
+    known = {normalize(genre) for genre in (counts or {}) if genre}
+    return {"artist_songs": songs, "artist_share": round(have / songs, 3) if songs else None,
+            "artist_has_genre": (any(normalize(genre) in known for genre in split_genres(genres))
+                                 if songs else None)}
 
 
 def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misses: dict) -> int:

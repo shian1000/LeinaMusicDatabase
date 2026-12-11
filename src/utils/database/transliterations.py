@@ -45,14 +45,15 @@ from utils.database.datatables import Artist, NameTransliteration
 from utils.database.latin_names import _latin_args, needs_latin_form
 
 
-def worked_out_forms(name: str | None, language: str | None = None, origin: str | None = None) -> dict:
+def worked_out_forms(name: str | None, language: str | None = None, origin: str | None = None,
+                     context: str | None = None) -> dict:
     """{method: Latin form} romanize gives `name` - its system's, plus the
     Slavic alphabet for Ukrainian; {} for a Latin name or one it can't read
     (Arabic's vowels are a guess: none)."""
-    system = latin_system(name, language, origin)
+    system = latin_system(name, language, origin, context)
     if not system or system[0] not in TRANSLITERATION_METHODS:
         return {}
-    forms = {TRANSLITERATION_METHODS[system[0]]: suggest_latin(name, language, origin)}
+    forms = {TRANSLITERATION_METHODS[system[0]]: suggest_latin(name, language, origin, context)}
     if system[0] == "uk":
         slavic = " ".join(ukrainian_slavic(unicodedata.normalize("NFKC", name)).split())
         if slavic and _only_latin_letters(slavic):

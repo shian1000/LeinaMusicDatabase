@@ -195,43 +195,65 @@ def _language_codes(language: str | None) -> set:
     return {part.strip() for part in (language or "").split("/")}
 
 
-def _cyrillic_system(text: str, language: str | None, origin: str | None) -> tuple[str, str]:
+# Russian writes ъ only before е / ё / ю / я ("объявление"); Bulgarian's ъ is a
+# vowel before anything ("пътник", "също", "Ъпсурт")
+_BULGARIAN_HARD_SIGN = re.compile(r"ъ(?=[^\W\dеёюя_])")
+
+
+def _letter_system(lower: str) -> str | None:
+    """The Cyrillic system letters only one language has settle, else None."""
+    letters = set(lower)
+    if "ў" in letters or any(pair in lower for pair in _BELARUSIAN_PAIRS):
+        return "be"
+    if letters & set("ђјљњћџѓќѕ"):
+        return "sr"
+    if letters & set("їєґ"):
+        return "uk"
+    if "і" in letters and letters & set("ыэё"):
+        return "be"
+    if "і" in letters and letters & set("ищ'ʼ’"):
+        return "uk"
+    if _BULGARIAN_HARD_SIGN.search(lower):
+        return "bg"
+    return None
+
+
+def _cyrillic_system(text: str, language: str | None, origin: str | None,
+                     context: str | None = None) -> tuple[str, str]:
     """(code, what settled it): the language field first ("language"), then
-    letters only one alphabet has ("letters"), then the artist's origin
-    ("origin"), else a guess ("guess"). Belarusian has і with ы/э/ё,
-    Ukrainian і with и/щ/apostrophe; Russian has neither і nor ў. Bulgarian
-    has no letter of its own, so only its name tells it."""
+    letters only one alphabet has ("letters"), then those letters in the
+    artist's other names (`context`: the artist's name and its songs'
+    titles, "artist_letters" - Стары Ольса's "Пахвала гетману Астрожскаму"
+    has none, the band's name has ы, "Клецкая бітва" і), then the artist's
+    origin ("origin"), else a guess ("guess"). Belarusian has і with ы/э/ё,
+    Ukrainian і with и/щ/apostrophe; Russian has neither і nor ў; Bulgarian
+    ъ before a consonant or а / о / у."""
     codes = _language_codes(language)
     for key, code in _CYRILLIC_BY_LANGUAGE.items():
         if key in codes:
             return code, "language"
     lower = text.lower()
-    letters = set(lower)
-    if "ў" in letters or any(pair in lower for pair in _BELARUSIAN_PAIRS):
-        return "be", "letters"
-    if letters & set("ђјљњћџѓќѕ"):
-        return "sr", "letters"
-    if letters & set("їєґ"):
-        return "uk", "letters"
-    if "і" in letters and letters & set("ыэё"):
-        return "be", "letters"
-    if "і" in letters and letters & set("ищ'ʼ’"):
-        return "uk", "letters"
+    code = _letter_system(lower)
+    if code:
+        return code, "letters"
+    code = _letter_system(context.lower()) if context else None
+    if code:
+        return code, "artist_letters"
     origin = (origin or "").lower()
     for key, code in _CYRILLIC_BY_ORIGIN:
         if origin.startswith(key):
             return code, "origin"
     # і alone: Belarusian or Ukrainian - the library has far more Ukrainian
-    return ("uk" if "і" in letters else "ru"), "guess"
+    return ("uk" if "і" in set(lower) else "ru"), "guess"
 
 
-def cyrillic_language(text: str, language: str | None, origin: str | None) -> str:
+def cyrillic_language(text: str, language: str | None, origin: str | None, context: str | None = None) -> str:
     """"be" / "uk" / "bg" / "mn" / "sr" / "ru" - _cyrillic_system()'s code."""
-    return _cyrillic_system(text, language, origin)[0]
+    return _cyrillic_system(text, language, origin, context)[0]
 
 
-def _cyrillic(text: str, language: str | None, origin: str | None) -> str:
-    code = cyrillic_language(text, language, origin)
+def _cyrillic(text: str, language: str | None, origin: str | None, context: str | None = None) -> str:
+    code = cyrillic_language(text, language, origin, context)
     if code == "be":
         result = belarusian_to_latin(text)
         # The Belarusian alphabet lacks и, щ, ъ - a Russian name by a
@@ -562,17 +584,19 @@ def _only_latin_letters(text: str) -> bool:
     return all(not ch.isalpha() or unicodedata.name(ch, "").startswith("LATIN") for ch in text)
 
 
-def suggest_latin(text: str | None, language: str | None = None, origin: str | None = None) -> str | None:
+def suggest_latin(text: str | None, language: str | None = None, origin: str | None = None,
+                  context: str | None = None) -> str | None:
     """A Latin form to offer for `text`, or None: already Latin, or a script
     (kanji, Arabic, Hebrew, ...) with no automatic reading here.
-    `language` (songs.language, e.g. "ukr") and `origin`
-    (artists.origin) pick the Cyrillic system when the letters don't."""
+    `language` (songs.language, e.g. "ukr"), the letters of `context` (the
+    artist's other names) and `origin` (artists.origin) pick the Cyrillic
+    system when the letters don't."""
     if not text or _only_latin_letters(text):
         return None
     original = text = unicodedata.normalize("NFKC", text)
     scripts = scripts_in(text)
     if "CYRILLIC" in scripts:
-        text = _cyrillic(text, language, origin)
+        text = _cyrillic(text, language, origin, context)
     if "GREEK" in scripts:
         text = _greek(text)
     if "GEORGIAN" in scripts:
@@ -597,19 +621,20 @@ _SYSTEM_NAMES = {"be": "Belarusian Lacinka", "uk": "Ukrainian", "bg": "Bulgarian
 _ONE_SYSTEM = (("GREEK", "el"), ("GEORGIAN", "ka"), ("HANGUL", "ko"))
 
 
-def latin_system(text: str | None, language: str | None = None, origin: str | None = None) -> tuple[str, str] | None:
+def latin_system(text: str | None, language: str | None = None, origin: str | None = None,
+                 context: str | None = None) -> tuple[str, str] | None:
     """(system code, what settled it) behind suggest_latin(text, ...): the
     code is cyrillic_language()'s ("uk", "ru", ...), _han_system()'s ("ja",
     "zh", "yue"), "el" / "ka" / "ko" or "ar"; what settled it "language" /
-    "letters" / "origin" / "guess" for Cyrillic (_cyrillic_system()) and
+    "letters" / "artist_letters" / "origin" / "guess" for Cyrillic (_cyrillic_system()) and
     kanji / hanzi (_han_system()), "vowels" for Arabic (they're guessed),
     "alphabet" for a script with one system here. None when it suggests
     nothing."""
-    if suggest_latin(text, language, origin) is None:
+    if suggest_latin(text, language, origin, context) is None:
         return None
     scripts = scripts_in(unicodedata.normalize("NFKC", text))
     if "CYRILLIC" in scripts:
-        return _cyrillic_system(text, language, origin)
+        return _cyrillic_system(text, language, origin, context)
     if "KANA" in scripts or "CJK" in scripts:
         return _han_system(text, language, origin)
     if "ARABIC" in scripts:
@@ -617,7 +642,8 @@ def latin_system(text: str | None, language: str | None = None, origin: str | No
     return next(code for script, code in _ONE_SYSTEM if script in scripts), "alphabet"
 
 
-def latin_basis(text: str | None, language: str | None = None, origin: str | None = None) -> tuple[str, str] | None:
+def latin_basis(text: str | None, language: str | None = None, origin: str | None = None,
+                context: str | None = None) -> tuple[str, str] | None:
     """latin_system() with the system's name ("Ukrainian", "Japanese (Hepburn)")."""
-    system = latin_system(text, language, origin)
+    system = latin_system(text, language, origin, context)
     return (_SYSTEM_NAMES[system[0]], system[1]) if system else None

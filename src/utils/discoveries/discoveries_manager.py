@@ -1217,22 +1217,36 @@ def _tracklist_match(result, artist: str, album: str, module_id: str, module_nam
                           module_id, _genre_names(getattr(result, "genres", None)))
 
 
-def discover_album_tracks(artist: str, album: str, modules, ids: dict | None = None) -> TracklistSearch:
+def discover_album_tracks(artist: str, album: str, modules, ids: dict | None = None,
+                          fits=None) -> TracklistSearch:
     """The album's whole tracklist from the first get_album_tracks() module
     whose answer is by that artist and titled like it. `ids`: the album's
     stored external ids (constants.ALBUM_EXTERNAL_ID_COLUMNS), so a module
-    that knows the release needn't search. A module raising (no network) is
-    in `failed`: the album is asked again next time."""
+    that knows the release needn't search. `fits(match)`: whether a
+    tracklist is our album's (it holds a song we have on it) - a module
+    taking `fits` tries its further candidates with it (MusicBrainz's other
+    artists and albums of that name), and one that doesn't fit is passed
+    over for the next module: "Hey - Hey" got the Korean singer's tracklist.
+    A module raising (no network) is in `failed`: the album is asked again
+    next time."""
     search = TracklistSearch()
     for module_id, module_name, module in modules:
         record_invocation(module_id, TRACKLISTS)
+        extra = {}
+        if fits is not None and "fits" in inspect.signature(module.get_album_tracks).parameters:
+            extra["fits"] = lambda result, _id=module_id, _name=module_name: bool(
+                (m := _tracklist_match(result, artist, album, _id, _name)) is not None and fits(m))
         try:
-            result = module.get_album_tracks(composed(artist), composed(album), ids=dict(ids or {}))
+            result = module.get_album_tracks(composed(artist), composed(album), ids=dict(ids or {}), **extra)
         except Exception as e:
             flog(f"[{module_name}] failed while looking up the tracklist of '{artist} - {album}': {e}")
             search.failed.append(module_id)
             continue
         match = _tracklist_match(result, artist, album, module_id, module_name)
+        if match is not None and fits is not None and not fits(match):
+            flog(f"[{module_name}] the tracklist of '{match.album}' has none of the songs of "
+                 f"'{artist} - {album}' - another release, passed over")
+            continue
         if match is not None:
             record_success(module_id, TRACKLISTS)
             search.match = match

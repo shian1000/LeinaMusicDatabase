@@ -33,8 +33,8 @@ _KIND_LABELS = {ARTIST: "Artists", ALBUM: "Albums", SONG: "Songs"}
 
 # romanize.latin_basis()'s second part, as the list says it
 _SETTLED_BY = {"alphabet": "", "language": "the song's language", "artist_songs": "artist's songs",
-               "letters": "its letters", "origin": "the artist's origin", "guess": "guessed", "vowels": "vowels guessed"}
-_SURE = ("alphabet", "language", "artist_songs", "letters")
+               "letters": "its letters", "artist_letters": "the artist's names' letters", "origin": "the artist's origin", "guess": "guessed", "vowels": "vowels guessed"}
+_SURE = ("alphabet", "language", "artist_songs", "letters", "artist_letters")
 
 
 def _sure(candidate: LatinCandidate) -> bool:
