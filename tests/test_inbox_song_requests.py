@@ -52,6 +52,9 @@ class FakeMatcher:
         return next((s for s in self.songs if artist is not None and s.artist.id == artist.id
                      and s.title == metadata["title"]), None)
 
+    def match_similar(self, metadata, title_guesses=True):
+        return None
+
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
@@ -2319,3 +2322,155 @@ def test_split_artist_pipe():
     assert split_artist_pipe("MIUOSH | SMOLIK | NOSPR - Wizje") is None
     assert split_artist_pipe("A | B | C") is None
     assert split_artist_pipe("Artist - Title | Channel") is None
+
+
+# 2026-12-11 playlist check: the review offered none of these songs, all in
+# music.db, so each was added again or answered by hand. (stored artist,
+# stored title, extra Song fields, request artist, request title)
+_MISSED_SONGS = [
+    # A live performance named by the upload: offered, the owner decides
+    ("Nelly Ciobanu", "Hora Din Moldova", {}, "Nelly Ciobanu",
+     "Hora Din Moldova - Moldova - Official Music Video - Eurovision 2009"),
+    ("Älskar", "Płaszcz", {}, "Älskar", "Płaszcz (Live session)"),
+    # Upload junk the cleanup lists don't know after the title
+    ("Chumbawamba", "Tubthumping", {}, "Chumbawamba",
+     "Tubthumping Officiel official Soundtrack World Cup 98 Coupe du monde 98"),
+    ("Mínus", "The Long Face", {}, "Mínus", "-The Long Face -Icelandic Rock & Roll legends"),
+    # The artist and the title in quotes in the artist field
+    ("Jennifer Paige", "Crush", {}, "JENNIFER PAIGE 'CRUSH'", "Original Version"),
+    # An unknown uploader, a distinctive title only one song has
+    ("Silverchair", "Do You Feel the Same", {}, "KianLowes", "Do You Feel The Same"),
+    ("Men Women & Children", "Dance in My Blood", {}, "BlasphemousFilms", "Dance In My Blood"),
+    # A known artist named inside the title, then the title's core / Latin title
+    ("Stanisław Moniuszko", "Aria Skoluby (Straszny dwór, III akt)", {}, "tufutufu ałaała",
+     "12 Aria Skoluby (Straszny dwór, III akt) Stanisław Moniuszko"),
+    ("Junna", "コノユビトマレ", {"title_latin": "Kono yubi tomare"}, "Roy Blackstone",
+     "Kakegurui S2 OP FULL [Kono Yubi Tomare] JUNNA"),
+    # "<title> - <known artist>", the request's artist the stored title's other half
+    ("Karl Jenkins", "L'homme armé - The Armed Man", {}, "L'homme armé", "The Armed Man - Karl Jenkins"),
+    # A word less in the stored title (the import saw it, the review didn't)
+    ("Quiet Riot", "Cum on Feel Noize", {}, "Quiet Riot", "Cum On Feel The Noize"),
+]
+
+
+@pytest.mark.parametrize("artist, title, fields, asked_artist, asked_title", _MISSED_SONGS,
+                         ids=[case[0] for case in _MISSED_SONGS])
+def test_the_review_offers_the_song_the_database_has(env, artist, title, fields, asked_artist, asked_title):
+    session = env["session"]
+    song = _add(session, artist, title)
+    for name, value in fields.items():
+        setattr(song, name, value)
+    _add(session, artist, "Another Song Of Theirs")
+    _add(session, "Someone Else", "Yet Another Song")
+    session.commit()
+
+    [case] = _real_cases(env, [{"title": asked_title, "artist": asked_artist, "youtube_video_id": "v1"}])
+
+    assert case.pending
+    assert case.possible is not None and case.possible[0].id == song.id
+    assert case.possible[1]
+    from utils.ui import inbox_request_review as review
+    assert review._song_request_choices(case)[0].value == (review._SAME_SONG, song)
+
+
+@pytest.mark.parametrize("stored, asked", [
+    # Another recording: an edit, a remix, an acoustic take is a song of its own
+    ("Superstition", "Superstition (Todd Terje Edit)"),
+    ("Superstition", "Superstition (Some DJ Remix)"),
+    ("Superstition", "Superstition (Acoustic)"),
+    # A title only starting with a short stored one
+    ("Love", "Love Me Do"),
+])
+def test_the_review_offers_no_original_for_another_version(env, stored, asked):
+    _add(env["session"], "Stevie Wonder", stored, "Isn't She Lovely")
+    [case] = _real_cases(env, [{"title": asked, "artist": "Stevie Wonder"}])
+    assert case.pending and case.possible is None
+
+
+@pytest.mark.parametrize("asked_artist, asked_title", [
+    # A short title, which many songs may be called
+    ("KianLowes", "Crush"),
+    # The title of two songs
+    ("KianLowes", "Do You Feel The Same"),
+])
+def test_an_unknown_uploader_is_offered_no_song_for_a_common_title(env, asked_artist, asked_title):
+    session = env["session"]
+    _add(session, "Jennifer Paige", "Crush")
+    _add(session, "Silverchair", "Do You Feel the Same")
+    _add(session, "Another Band", "Do You Feel the Same")
+    [case] = _real_cases(env, [{"title": asked_title, "artist": asked_artist}])
+    assert case.pending and case.possible is None
+
+
+def _real_review_cases(env, rows, fetch=False):
+    """_real_cases() as the review shows them: suggest_from_musicbrainz() right before each."""
+    cases = _real_cases(env, rows, fetch=fetch)
+    lookups = sr.MusicBrainzLookups()
+    matcher = RealLocalSongMatcher(env["session"])
+    for case in cases:
+        sr.suggest_from_musicbrainz(case, matcher, lookups)
+    return cases
+
+
+def test_a_known_artist_split_out_of_a_title_musicbrainz_has_as_asked_isnt_preselected(env, monkeypatch):
+    # 2026-12-11: "Mountain" / "Mississippi Queen" was offered as Queen's
+    # "Mississippi", pre-selected; MusicBrainz has Mountain's song as asked
+    from agent_cli import request_review as rr
+    from utils.ui import inbox_request_review as review
+    _add(env["session"], "Queen", "Bohemian Rhapsody")
+    _musicbrainz_knows(monkeypatch, {("Mountain", "Mississippi Queen"): {
+        "artist_similarity": 1.0, "title_similarity": 1.0, "mb_artist": "Mountain", "mb_title": "Mississippi Queen"}})
+
+    [case] = _real_review_cases(env, [{"title": "Mississippi Queen", "artist": "Mountain"}])
+
+    assert case.pending
+    assert ("Queen", "Mississippi") in case.suggestions  # kept, only not pre-selected
+    assert case.reading_doubt
+    assert review._song_request_choices(case)[0].value == review._ADD
+    options = rr.song_request_options(case)
+    assert options[0]["key"] == "add"
+    assert rr.song_case_json(case)["looks_like_doubt"] == case.reading_doubt
+
+
+def test_a_known_artist_ending_an_uploaders_title_stays_preselected(env, monkeypatch):
+    # MusicBrainz has no "sonka1965 - Zacznij od Bacha Zbigniew Wodecki": the reading stays first
+    from utils.ui import inbox_request_review as review
+    _add(env["session"], "Zbigniew Wodecki", "Chałupy Welcome To")
+    _musicbrainz_knows(monkeypatch, {})
+
+    [case] = _real_review_cases(env, [{"title": "Zacznij od Bacha Zbigniew Wodecki", "artist": "sonka1965"}])
+
+    assert case.suggested == ("Zbigniew Wodecki", "Zacznij od Bacha") and not case.reading_doubt
+    assert review._song_request_choices(case)[0].value == (review._ADD_SUGGESTED, case.suggested)
+
+
+def test_a_title_ending_with_a_known_artist_after_a_dash_reads_that_artist(env):
+    # 2026-12-11: "L'homme armé" / "The Armed Man - Karl Jenkins" was offered
+    # as the artist "The Armed Man" / "Karl Jenkins"
+    _add(env["session"], "Karl Jenkins", "Benedictus")
+
+    [case] = _real_cases(env, [{"title": "The Armed Man - Karl Jenkins", "artist": "L'homme armé"}])
+
+    assert case.suggested == ("Karl Jenkins", "The Armed Man")
+
+
+@pytest.mark.parametrize("channel", ["earMUSIC", "Nuclear Blast Records", "SM ENTERTAINMENT"])
+def test_a_record_labels_channel_isnt_read_as_the_artist(env, channel):
+    # 2026-12-11: "JENNIFER PAIGE 'CRUSH'" / "Original Version" on earMUSIC's
+    # channel was offered as the artist "earMUSIC", pre-selected
+    _add(env["session"], "Jennifer Paige", "Sweet Ride")
+    env["videos"]["crush01"] = {"title": "JENNIFER PAIGE 'CRUSH' - Original Version", "channel": channel}
+
+    [case] = _real_cases(env, [{"title": "Original Version", "artist": "JENNIFER PAIGE 'CRUSH'",
+                                "youtube_video_id": "crush01"}], fetch=True)
+
+    assert case.pending
+    assert all(artist != channel for artist, _ in case.suggestions)
+
+
+def test_a_channel_of_a_known_artist_named_like_a_label_is_still_its_artist(env):
+    _add(env["session"], "Boney M. Records", "Sunny")
+    env["videos"]["bos01"] = {"title": "Barbie Girl - Srpska verzija", "channel": "Boney M. Records"}
+    [case] = _real_cases(env, [{"title": "Srpska verzija", "artist": "Barbie Girl", "youtube_video_id": "bos01"}],
+                         fetch=True)
+    assert case.suggested == ("Boney M. Records", "Barbie Girl (Srpska verzija)")

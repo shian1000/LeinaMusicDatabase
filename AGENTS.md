@@ -245,7 +245,13 @@ non-trivial work in that area.
   `run_import_batch()`; a "ft. X" / "(feat. X)" in the title becomes the metadata's `feat_artists`, which
   `create_song_entry()` credits as feat - as for the mp3 / YouTube imports, see `sanitize`'s
   `feat_to_credits`, "ft. A and B" as two guests when they're known artists, `split_joined_feat_names()`;
-  a request that may be a song nothing settled is offered as it first, `possible_song()` / `settle_as_song()`;
+  a request that may be a song nothing settled is offered as it first, `possible_song()` / `settle_as_song()`
+  (also read loosely as the import's similar-song question reads it, `_loosely_named_song()`: a similar title,
+  upload junk after it, a known artist named in the title, a bracket as a Latin title, a live performance's
+  studio song - never an edit / remix / acoustic one's -, an uploader's distinctive title only one song has);
+  a reading that cut a known artist out of a title MusicBrainz has as asked ("Mountain" / "Mississippi Queen")
+  isn't pre-selected, `doubt_title_split()` → `case.reading_doubt`, and a record label's channel
+  (`RECORD_LABEL_CHANNELS`, "... Records") is never read as the artist, `is_label_channel()`;
   the pass never adds an unknown artist's title another artist has unless the taking rule names
   `same_title_other_artist`; runbook → "Checked on a 59-song request of 2026-12-02" and "... of 2026-12-03";
   a request as long as a mix (or titled a mix and 10 min+) is offered "as a full album / mix", `full_album_offer()` → the entry's
@@ -548,7 +554,7 @@ non-trivial work in that area.
   `data/genre_lookup_misses.json`, so a new module asks every song once, an unticked answer counts
   as that module's miss; a song every module missed is then offered the genres half its artist's
   other songs share, `genres.artist_genre_proposal()` - from 2 such songs, never of a stand-in
-  artist like "Unknown Artist" (`PLACEHOLDER_TAG_ARTISTS`, `COMPILATION_ARTIST_NAMES`) -, own rule `genres_artist_songs`, off; before the never_sure list, the genres its album's other songs share, `genres.album_genres()`, rule `genres_album_songs`, off), the editor, Song actions →
+  artist like "Unknown Artist" (`PLACEHOLDER_TAG_ARTISTS`, `COMPILATION_ARTIST_NAMES`) -, own rule `genres_artist_songs`, off; before the never_sure list, the genres its album's other songs by the same artist share, `genres.album_genres()` keyed (album, artist) - a soundtrack's other artists don't count -, rule `genres_album_songs`, off), the editor, Song actions →
   "Set genre", or a reviewed correction. Details: `docs/data-model.md`.
   `song_duplicates.py` — duplicate songs of one artist (titles differing only in spelling, a
   "feat." credit or a junk bracket like "(Visualiser)"; remix / cover / live brackets are songs of

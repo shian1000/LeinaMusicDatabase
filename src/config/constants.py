@@ -1592,6 +1592,16 @@ SANITIZE_CONFIG_FILE = PROJECT_ROOT / "sanitize_config.json"
 # case-insensitively against the channel name minus " - Topic".
 GENERIC_TOPIC_CHANNELS = {"release", "various artists"}
 
+# Record labels' YouTube channels (normalize()d names), never a song's artist:
+# a song request carrying one as its artist is read from the video's title
+# instead (inbox_song_requests.is_label_channel(), which also takes any
+# "... Records" / "... Entertainment" channel; 2026-12-11: earMUSIC)
+RECORD_LABEL_CHANNELS = {
+    "earmusic", "nuclear blast", "century media", "napalm", "spinefarm", "metal blade", "roadrunner",
+    "epitaph", "sumerian", "fueled by ramen", "rhino", "sony music", "universal music", "warner music",
+    "monstercat", "ncs", "nocopyrightsounds", "armada music", "ultra music", "mystic production", "kayax",
+}
+
 # Channels titling their uploads "<Title> - <Artist>" (real case: favelamarek's
 # game soundtracks, "Lights Go Down - Zeds Dead & Jauz (FIFA 20 Volta
 # Soundtrack)"). Only a spaced " - " is read that way: the same channel's older

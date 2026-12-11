@@ -684,6 +684,8 @@ def _show_song_request(case, position: str) -> None:
     for i, suggestion in enumerate(case.suggestions):
         label = "Looks like:" if i == 0 else "or:"
         show(f"    {label:<14}{_colored_song_label(*suggestion)}  [dim]({escape(case.suggested_from or '')})[/dim]")
+    if case.suggestions and case.reading_doubt:
+        show(f"    [dim]{'':<14}not pre-selected: {escape(case.reading_doubt)}[/dim]")
     if case.possible is not None:
         song, why = case.possible
         show(f"    {'May be:':<14}#{song.id} {_colored_song_label(song_artist_label(song), song.title)}"
@@ -713,15 +715,19 @@ def _song_request_choices(case) -> list:
                                  *song_tokens(song_artist_label(case.possible[0]), case.possible[0].title),
                                  ("", " already - nothing to add")], (_SAME_SONG, case.possible[0]))]
             if case.possible is not None else [])
+    readings = [questionary.Choice([("", "Add it as "), *song_tokens(*suggestion)], (_ADD_SUGGESTED, suggestion))
+                for suggestion in case.suggestions]
+    # A generic Topic channel ("Release") is never the artist
+    as_asked = ([questionary.Choice([("", "Add it as asked (" if suggested else "Add it to the database ("),
+                                     *song_tokens(report.artist, report.title), ("", ")")], _ADD)]
+                if report.artist and not is_generic_channel_artist(report.artist) else [])
+    # A reading MusicBrainz doubts goes after the names as asked
+    # ("Mountain" / "Mississippi Queen" isn't Queen's "Mississippi", 2026-12-11)
+    in_order = [*as_asked, *readings] if case.reading_doubt and as_asked else [*readings, *as_asked]
     return [
         *same,
         *(as_full_album if offer else []),
-        *[questionary.Choice([("", "Add it as "), *song_tokens(*suggestion)], (_ADD_SUGGESTED, suggestion))
-          for suggestion in case.suggestions],
-        # A generic Topic channel ("Release") is never the artist
-        *([questionary.Choice([("", "Add it as asked (" if suggested else "Add it to the database ("),
-                               *song_tokens(report.artist, report.title), ("", ")")], _ADD)]
-          if report.artist and not is_generic_channel_artist(report.artist) else []),
+        *in_order,
         *(as_full_album if offer is None else []),
         questionary.Choice("Correct the artist / title, then add it", _CORRECT),
         questionary.Choice("Reject - Leina Radio won't ask for it again", _REJECT_SONG),

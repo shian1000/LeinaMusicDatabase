@@ -781,7 +781,8 @@ theirs that way on 2026-11-27, Fisz, Ørganek, Nosowska and Waglewski among them
 
 Before the never_sure list, a song no sure source knew (an unsure match, nothing found, or every
 module missed before) is offered the genres the other songs of its album share
-(`genres.album_genres()`: real albums only - not "Singles", not a compilation, not a stand-in
+(`genres.album_genres()`, per (album, main artist) - "Cyberpunk: Edgerunners 2 OST"'s three Petite Meller
+songs were offered to Tsuneo Imahori's and DOUDOU's on 2026-12-11 -: real albums only - not "Singles", not a compilation, not a stand-in
 artist's; MusicBrainz's "non-music" tag, `GENRE_NOT_STYLES`, never counted; from
 `GENRE_ALBUM_MIN_SONGS` = 3 such songs; rule `genres_album_songs`, off by default). Why (2026-12-08):
 answering 59 genre pending questions by hand, nearly every answer was the album's other songs'
@@ -998,6 +999,15 @@ reissue. Further rules, each from a real miss (2026-11-19, second round):
   became Renman's original "Nemreš Bolivit"'s album from some other module (MusicBrainz has no
   recording of it). Which module gave "Death to the Pixies" and Robbie Williams' 2003 isn't in
   `debug.log` (MusicBrainz found no album for the Pixies song then).
+- **No "Various Artists" reissue, not even as a last resort** (2026-12-11): the album lookup
+  searches "Queen & David Bowie" cut at its "&" first (`truncate_at_word()`), and Queen's own
+  "Under Pressure" recordings are live ones and a cast album's; the only release left was the
+  untyped VA Christmas compilation "Julegave hits fra EMI-Medley" (1999), taken in the reissue pass
+  - so the untruncated name (which finds "Hot Space") was never tried. `_pick_among()` now skips VA
+  releases in the reissue pass: no album beats a clearly wrong one (recorded:
+  `tests/data/musicbrainz_2026-12-11.json`). Mountain's "He's My Girl" OST and Quiet Riot's
+  "Quiet Riot" (1978) weren't reproducible from MusicBrainz that day (its hits gave no album /
+  "Metal Health") - likely another module; `debug.log` doesn't say which.
 - **The song's own recordings first** (2026-12-01): `_pick_release_with_entry()` picks among
   the recordings `_is_queried_song()` accepts before any version's, reissues included, and
   `_search_album()` stops at the first 5 hits only for an album of the song's own recording:

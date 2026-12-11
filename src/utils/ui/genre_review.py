@@ -227,7 +227,8 @@ def _review_unsure_genres(session, unsure: list, known: dict, names: dict, misse
 
 def _review_album_song_genres(session, songs: list, known: dict, misses: dict) -> list:
     """One checkbox list of the genres the other songs of each song's album
-    share (album_genres(), GENRE_ALBUM_MIN_SONGS of them at least), ticked
+    by its artist share (album_genres(), GENRE_ALBUM_MIN_SONGS of them at
+    least; another artist's songs of a soundtrack don't count), ticked
     when GENRE_ARTIST_TICK_SHARE of them have the main one; the songs saved
     back. One left unticked goes on to the next lists (so it asks nothing for
     later itself) and, turned down by the owner, isn't offered again."""
@@ -236,11 +237,13 @@ def _review_album_song_genres(session, songs: list, known: dict, misses: dict) -
     if not counts:
         return []
     proposals = [(song, proposal) for song in dict.fromkeys(songs) if song.album_id and song.id not in turned_down
-                 and (proposal := artist_genre_proposal(counts.get(song.album_id), GENRE_ALBUM_MIN_SONGS))]
+                 and (proposal := artist_genre_proposal(counts.get((song.album_id, song.artist_id)),
+                                                        GENRE_ALBUM_MIN_SONGS))]
     if not proposals:
         return []
     review_header(f"{len(proposals)} song(s) no sure source knew, offered the genres of their album's other songs",
-                  "The genres at least half of the album's other songs with a genre have, the main one first.",
+                  "The genres at least half of the album's other songs by the same artist with a genre have, "
+                  "the main one first.",
                   f"Pre-selected: {GENRE_ARTIST_TICK_SHARE:.0%}+ of them have the main one. "
                   "Unticked ones go on to the next lists.")
     selected = tick_items("Save these genres:", proposals,

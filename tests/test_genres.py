@@ -118,10 +118,52 @@ def test_album_genres_leave_out_singles_compilations_and_non_music(session):
     session.add(Song(title="E", artist=artist, album="Singles", genre="pop"))
     session.flush()
     counts = gn.album_genres(session)
-    assert list(counts) == [album.id]
-    assert counts[album.id] == gn.Counter({"": 3, "progressive metal": 2, "progressive rock": 1})
-    assert gn.artist_genre_proposal(counts[album.id], 3) == ("progressive metal", 2 / 3, 3)
-    assert gn.artist_genre_proposal(counts[album.id], 4) is None
+    key = (album.id, artist.id)
+    assert list(counts) == [key]
+    assert counts[key] == gn.Counter({"": 3, "progressive metal": 2, "progressive rock": 1})
+    assert gn.artist_genre_proposal(counts[key], 3) == ("progressive metal", 2 / 3, 3)
+    assert gn.artist_genre_proposal(counts[key], 4) is None
+
+
+def _soundtrack(session):
+    """2026-12-11: "Cyberpunk: Edgerunners 2 OST" - 3 Petite Meller songs
+    "pop, singer-songwriter" of the 6 with a genre."""
+    from utils.database.datatables import Album
+    meller, imahori, doudou = Artist(name="Petite Meller"), Artist(name="Tsuneo Imahori"), Artist(name="DOUDOU")
+    album = Album(title="Cyberpunk: Edgerunners 2 OST", artist=meller)
+    session.add_all([meller, imahori, doudou, album])
+    session.flush()
+    rows = [(meller, "Meller 1", "pop, singer-songwriter"), (meller, "Meller 2", "pop, singer-songwriter"),
+            (meller, "Meller 3", "pop, singer-songwriter"), (meller, "Meller 4", None),
+            (imahori, "Imahori 1", "jazz"), (imahori, "Imahori 2", None),
+            (doudou, "Doudou 1", "electronic"), (doudou, "Doudou 2", "electronic"), (doudou, "Doudou 3", None)]
+    songs = {title: Song(title=title, artist=artist, album=album.title, album_id=album.id, genre=genre)
+             for artist, title, genre in rows}
+    session.add_all(songs.values())
+    session.flush()
+    return album, songs
+
+
+def test_album_genres_count_only_the_same_artists_songs_of_a_soundtrack(session):
+    album, songs = _soundtrack(session)
+    counts = gn.album_genres(session)
+    meller, imahori = songs["Meller 1"].artist, songs["Imahori 1"].artist
+    assert counts[(album.id, meller.id)] == gn.Counter({"": 3, "pop": 3, "singer-songwriter": 3})
+    assert counts[(album.id, imahori.id)] == gn.Counter({"": 1, "jazz": 1})
+
+
+def test_a_soundtracks_songs_arent_offered_another_artists_genres(session, monkeypatch):
+    from utils.ui import genre_review as gr
+    _, songs = _soundtrack(session)
+    offered = []
+    monkeypatch.setattr(gr, "tick_items", lambda title, items, *a, **kw: offered.extend(items) or [])
+    monkeypatch.setattr(gr, "unattended_now", lambda: True)
+    monkeypatch.setattr(gr, "submit_global_database_session", lambda: None)
+
+    gr._review_album_song_genres(session, [songs["Imahori 2"], songs["Doudou 3"], songs["Meller 4"]], {}, {})
+
+    assert [(song.title, set(gn.split_genres(proposal[0]))) for song, proposal in offered] == [
+        ("Meller 4", {"pop", "singer-songwriter"})]
 
 
 def test_artist_genres_count_each_songs_genres_once(session):

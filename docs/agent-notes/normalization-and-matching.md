@@ -675,7 +675,10 @@ the performer, and catalog rows with artist and title swapped ("Creep" -
 isn't proof, and in the first run on the catalog six ticked songs were wrong.
 Without brackets only a stored artist's name counts as a credit, since "Rolling
 Keys Cover" may be a title or a name. "Cover by X" is the one form where the
-stored artist is the original and the song moves to X. Song matching needs no
+stored artist is the original and the song moves to X. A possessive ending
+the name ("(David Bowie's cover)", "(cover of David Bowie's song)") is cut,
+unless a digit precedes it ("The B-52's") or `known_artist` knows the whole
+name - it made an artist "David Bowie's" on 2026-11-18. Song matching needs no
 rule of its own (unlike projects): a cover's row has the performer's artist,
 so it can't meet the original's.
 

@@ -36,6 +36,26 @@ def test_not_a_cover(title):
     assert read_cover("A", title) is None
 
 
+@pytest.mark.parametrize("title, covered", [
+    # 2026-11-18: these made an artist "David Bowie's"
+    ("Heroes (David Bowie's cover)", "David Bowie"),
+    ("Heroes (cover of David Bowie's song)", "David Bowie"),
+    ("Heroes (David Bowie’s cover)", "David Bowie"),
+    ("Heroes (David Bowie's acoustic cover)", "David Bowie"),
+    # A name that ends so itself: a digit before the apostrophe, or the name known
+    ("Love Shack (The B-52's cover)", "The B-52's"),
+    ("Sunny (Sanny's cover)", "Sanny's"),
+    # No possessive
+    ("Paradise City (Guns N' Roses cover)", "Guns N' Roses"),
+])
+def test_a_possessive_isnt_part_of_the_covered_name(title, covered):
+    known = {"sanny's": "Sanny's"}.get
+    reading = read_cover("Depeche Mode", title, lambda n: known(n.lower()))
+    assert (reading.title, reading.covered) == (title.split(" (")[0], covered)
+    if covered != "Sanny's":  # without the lookup too
+        assert read_cover("Depeche Mode", title).covered == covered
+
+
 def test_a_credit_without_brackets_needs_a_known_artist():
     known = {"beyonce": "Beyoncé"}.get
     reading = read_cover("Hannah Rue", "Crazy in Love (Remix 2014) Beyonce Cover", lambda n: known(n.lower()))

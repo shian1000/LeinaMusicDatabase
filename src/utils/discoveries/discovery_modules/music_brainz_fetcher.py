@@ -86,7 +86,9 @@ def _pick_release(recordings, artist: str | None = None, title: str | None = Non
     the first recording that has any, by type then earliest date (undated
     last). Compilations, live albums, remixes, blacklisted titles, another
     artist's release and another song's single never count; a reissue
-    (_is_reissue()) only when nothing else is left.
+    (_is_reissue()) only when nothing else is left, and never a "Various
+    Artists" one (a later soundtrack or compilation collecting the song):
+    no album rather than a clearly wrong one.
     """
     release_title, recording, _release = _pick_release_with_entry(recordings, artist, title)
     return release_title, recording
@@ -136,6 +138,11 @@ def _pick_among(recordings, counts, album_rank) -> tuple:
                       if counts(release, recording, reissues)
                       and release.get("release-group", {}).get("primary-type", "") == "Album"
                       and _is_various_artists_release(release) == various_artists
+                      # A "Various Artists" album collecting a song already out is
+                      # never its album, not even as a last resort: "Julegave hits fra
+                      # EMI-Medley" (1999) for Queen's "Under Pressure", a 1987 film
+                      # soundtrack for Mountain's "Mississippi Queen" (2026-12-11)
+                      and not (reissues and various_artists)
                       # A later best-of nobody typed Compilation: Dolly Parton's
                       # "I Will Always Love You" (1974) got "Pure Country
                       # Classics: The #1 Hits" (2026-12-09)
@@ -155,7 +162,8 @@ def _pick_among(recordings, counts, album_rank) -> tuple:
 
         for recording in recordings:
             candidates = [release for release in recording.get("release-list", [])
-                          if counts(release, recording, reissues) and not _is_other_songs_single(release, recording)]
+                          if counts(release, recording, reissues) and not _is_other_songs_single(release, recording)
+                          and not (reissues and _is_various_artists_release(release))]
             if candidates:
                 best = min(candidates, key=lambda release: (
                     FALLBACK_RELEASE_TYPE_RANK.get(release.get("release-group", {}).get("primary-type", ""),

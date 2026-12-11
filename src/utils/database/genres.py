@@ -144,19 +144,27 @@ def artist_genres(session) -> dict[int, Counter]:
                          .join(Artist, Song.artist_id == Artist.id).filter(Song.genre.isnot(None), Song.genre != ""))
 
 
-def album_genres(session) -> dict[int, Counter]:
-    """The same by album id, of real albums only: not "Singles", not a
-    compilation (its songs come from anywhere), nor a stand-in artist's."""
-    return _genre_counts(session.query(Song.album_id, Song.genre, Artist.name)
+def album_genres(session) -> dict[tuple[int, int], Counter]:
+    """The same by (album id, main artist id) - an album's songs of one
+    artist -, of real albums only: not "Singles", not a compilation (its
+    songs come from anywhere), nor a stand-in artist's. Per artist, as a
+    soundtrack or a various-artists album not marked a compilation holds
+    several artists' songs: "Cyberpunk: Edgerunners 2 OST"'s 3 Petite Meller
+    songs ("pop, singer-songwriter", 3 of its 6 with a genre) were offered to
+    Tsuneo Imahori's, DOUDOU's and BIJI's songs (2026-12-11). An album of one
+    artist counts as before."""
+    return _genre_counts(session.query(Song.album_id, Song.artist_id, Song.genre, Artist.name)
                          .join(Artist, Song.artist_id == Artist.id).join(Album, Song.album_id == Album.id)
                          .filter(Song.genre.isnot(None), Song.genre != "", Song.album != SINGLES_ALBUM,
                                  or_(Album.type.is_(None), Album.type != ALBUM_TYPE_COMPILATION)))
 
 
-def _genre_counts(rows) -> dict[int, Counter]:
-    """(key, genres, artist name) rows -> {key: Counter(genre: songs, "": songs)}."""
-    counts: dict[int, Counter] = {}
-    for key, value, name in rows:
+def _genre_counts(rows) -> dict:
+    """(key, genres, artist name) rows - or (key, second key, genres, artist
+    name), keyed by the pair - -> {key: Counter(genre: songs, "": songs)}."""
+    counts: dict = {}
+    for *keys, value, name in rows:
+        key = keys[0] if len(keys) == 1 else tuple(keys)
         if normalize(name) in _NOBODY:
             continue
         group = counts.setdefault(key, Counter())

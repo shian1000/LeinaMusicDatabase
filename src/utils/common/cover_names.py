@@ -30,6 +30,9 @@ _STYLE_WORDS = frozenset({
     "medieval",
 })
 _EDGES = " -–—|:;,./~•·"
+# A possessive ending the name before "cover" / "song": "(David Bowie's cover)",
+# "(cover of David Bowie's song)" - a letter before it, not "The B-52's"
+_POSSESSIVE_RE = re.compile(r"(?<=[^\W\d_])['’`]s$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -67,20 +70,29 @@ def _cut(title: str, start: int, end: int) -> str:
     return re.sub(r"\s{2,}", " ", f"{title[:start]} {title[end:]}").strip(_EDGES)
 
 
-def _name_of_bracket(inside: str) -> tuple[str | None, bool]:
+def _without_possessive(name: str | None, known_artist: Callable[[str], str | None] | None) -> str | None:
+    """`name` without a possessive "'s" / "’s" ending it (2026-11-18: "Heroes
+    (David Bowie's cover)" made an artist "David Bowie's"); kept after a digit
+    ("The B-52's") or when `known_artist` knows the whole name."""
+    if not name or not _POSSESSIVE_RE.search(name) or (known_artist and known_artist(name)):
+        return name
+    return _POSSESSIVE_RE.sub("", name).strip(_EDGES) or name
+
+
+def _name_of_bracket(inside: str, known_artist=None) -> tuple[str | None, bool]:
     """The covered artist a bracket holding "cover" names, and whether the
     bracket was understood at all (False: something else follows the word)."""
     if (first := _COVER_FIRST_RE.match(inside)) and not _NAME_THEN_COVER_RE.match(inside)[1].strip(_EDGES):
-        return (_without_style(first[1]) or None), True
+        return (_without_possessive(_without_style(first[1]), known_artist) or None), True
     match = _NAME_THEN_COVER_RE.match(inside)
     if not _is_style_only(match[2]):
         return None, False
     # "Bonnie Tyler - Holding out for a hero cover song": the name comes first
-    name = _without_style(_NAME_SEPARATOR_RE.split(match[1])[0])
+    name = _without_possessive(_without_style(_NAME_SEPARATOR_RE.split(match[1])[0]), known_artist)
     return (name or None), True
 
 
-def _read_bracket(title: str, bracket: re.Match, artist: str | None) -> CoverReading | None:
+def _read_bracket(title: str, bracket: re.Match, artist: str | None, known_artist=None) -> CoverReading | None:
     inside = bracket[1]
     if by := _COVERED_BY_RE.match(inside):
         rest = _cut(title, *bracket.span())
@@ -94,7 +106,7 @@ def _read_bracket(title: str, bracket: re.Match, artist: str | None) -> CoverRea
         return CoverReading(rest, artist, by[1], True)
     if not _COVER_RE.search(inside) or _NOT_A_COVER_RE.search(inside):
         return None
-    name, understood = _name_of_bracket(inside)
+    name, understood = _name_of_bracket(inside, known_artist)
     if not understood:
         return CoverReading(title)
     rest = _cut(title, *bracket.span())
@@ -110,13 +122,14 @@ def read_cover(artist: str | None, title: str | None,
                known_artist: Callable[[str], str | None] | None = None) -> CoverReading | None:
     """What `title` says about being a cover, None when it says nothing.
     `known_artist` (a name -> the artist's stored name, or None) lets a credit
-    with no bracket be told from the title: "Crazy in Love Beyonce Cover"."""
+    with no bracket be told from the title: "Crazy in Love Beyonce Cover",
+    and keeps a known name ending in "'s" whole (_without_possessive())."""
     if not title or not _COVER_RE.search(title.replace("covered by", "cover").replace("Covered by", "cover")):
         return None
     if _NOT_A_COVER_RE.search(title):
         return None
     for bracket in _BRACKET_RE.finditer(title):
-        if reading := _read_bracket(title, bracket, artist):
+        if reading := _read_bracket(title, bracket, artist, known_artist):
             return reading
     trailing = _TRAILING_COVER_RE.match(title)
     if not trailing:

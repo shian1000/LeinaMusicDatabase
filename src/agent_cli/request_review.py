@@ -385,6 +385,7 @@ def song_case_json(case) -> dict:
                     "spotify_track_ids": case.spotify_track_ids, "requested_at": report.requested_at},
         "looks_like": [{"artist": a, "title": t} for a, t in case.suggestions],
         "looks_like_from": case.suggested_from,
+        "looks_like_doubt": case.reading_doubt,
         "may_be": {**_song(case.possible[0]), "why": case.possible[1]} if case.possible is not None else None,
         "full_album_offer": {True: "first", None: "offered", False: "no"}[full_album_offer(case)],
         "files": _files(case), "auto_note": case.auto_note,

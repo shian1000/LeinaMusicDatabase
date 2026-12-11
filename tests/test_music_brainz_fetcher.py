@@ -916,3 +916,49 @@ def test_an_albums_year_isnt_a_compilation_of_the_same_title_listed_first(monkey
                                                    delay=0)
 
     assert (result.year, result.matched_title) == (1964, "The Times They Are A‐Changin’")
+
+
+# ==================== 2026-12-11: a various-artists release as a last resort ====================
+
+RECORDED_2026_12_11 = json.loads((Path(__file__).parent / "data" / "musicbrainz_2026-12-11.json").read_text())
+
+
+def _replay_searches(monkeypatch, name):
+    """MusicBrainz's recording searches as recorded on 2026-12-11 for `name`
+    (any other query: no hits)."""
+    searches = {(s["query"], s["limit"]): s["recordings"] for s in RECORDED_2026_12_11[name]["searches"]}
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: {
+        "recording-list": searches.get((query, limit), [])})
+
+
+def test_under_pressure_searched_as_queens_gets_no_various_artists_medley(monkeypatch):
+    # The album lookup searches the artist "Queen & David Bowie" cut at its
+    # "&" first: Queen's own recordings are live ones and a cast album's,
+    # and the only release left was "Julegave hits fra EMI-Medley" (1999, a
+    # Various Artists Christmas compilation nobody typed), taken as a
+    # reissue - the lookup never got to the untruncated name
+    _replay_searches(monkeypatch, "queen_under_pressure")
+    assert music_brainz_fetcher._search_album("Queen", "Under Pressure") is None
+
+
+def test_under_pressure_searched_with_both_artists_is_hot_space(monkeypatch):
+    _replay_searches(monkeypatch, "queen_david_bowie_under_pressure")
+    result = music_brainz_fetcher._search_album("Queen & David Bowie", "Under Pressure")
+    assert result.album == "Hot Space"  # (its year from the group's own date: mb_get, stubbed)
+
+
+def test_a_later_various_artists_soundtrack_is_no_reissue_fallback():
+    # Mountain - "Mississippi Queen" (1970): with "Climbing!" missing from
+    # the hits, a 1987 Various Artists film soundtrack collecting it must not
+    # be the song's album; the artist's own reissue still is
+    various = [{"artist": {"id": music_brainz_fetcher.MUSICBRAINZ_VARIOUS_ARTISTS_ID, "name": "Various Artists"}}]
+    soundtrack = {**_yu_release("He's My Girl - Original Motion Picture Soundtrack", "1987", "rg-girl",
+                                secondary_types=["Soundtrack"]), "artist-credit": various}
+    live = _yu_release("Twin Peaks", "1974", "rg-tp", secondary_types=["Live"])
+    recordings = [_yu_recording("Mississippi Queen", [live]), _yu_recording("Mississippi Queen", [soundtrack])]
+    assert _pick_release(recordings, "Mountain", "Mississippi Queen")[0] is None
+
+    own_reissue = _yu_release("Climbing!", "1996", "rg-climb", artist="own")
+    recordings.append(_yu_recording("Mississippi Queen", [own_reissue]))
+    assert _pick_release(recordings, "Mountain", "Mississippi Queen")[0] == "Climbing!"
