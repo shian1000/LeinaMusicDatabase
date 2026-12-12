@@ -97,6 +97,7 @@ from utils.database.inbox_song_requests import (
     TitleIndex,
     artist_as_musicbrainz_spells,
     collect_song_request_cases,
+    VideoCheck,
     mark_song_added,
     same_title_other_artist,
     song_request_facts,
@@ -461,7 +462,9 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
             "log": _log("field_correction_permitted", rule, case.auto_facts),
         })
 
-    song_cases = collect_song_request_cases(session, requests)
+    # A video that doesn't play is never saved as a song's (2026-12-11:
+    # PocketMonstersMusic's "UNPLAYABLE" uploads became six songs' links)
+    song_cases = collect_song_request_cases(session, requests, video_check=VideoCheck())
     session.commit()  # the videos of requested songs found in the database
     for case in song_cases:
         if any(case.videos_saved):
@@ -469,6 +472,13 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
                 "at": now_iso(), "kind": "song_request", "song_id": case.existing.id,
                 "text": f"{_song_label(case.existing, case.latest)}: already in the database, "
                         f"{videos_saved_text(case)} (Leina Radio asked for it)",
+                "files": sorted({r.file_name for r in case.reports}),
+            })
+        if case.videos_unplayable and case.existing is not None:
+            result.changes.append({
+                "at": now_iso(), "kind": "song_request", "song_id": case.existing.id,
+                "text": f"{_song_label(case.existing, case.latest)}: already in the database, its video "
+                        f"{', '.join(case.videos_unplayable)} not saved - it doesn't play (remembered as bad)",
                 "files": sorted({r.file_name for r in case.reports}),
             })
     _add_requested_songs(session, [c for c in song_cases if c.pending], senders, may, result)

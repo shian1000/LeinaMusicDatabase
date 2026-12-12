@@ -85,7 +85,7 @@ def looks_like_full_album(title: str | None, duration_s: int | None = None) -> b
 
 
 def songs_for_entry(songs: list, title: str | None, duration_s: int | None = None,
-                    project: str | None = None, cover: bool = False) -> list:
+                    project: str | None = None, cover: bool = False, full_album: bool = False) -> list:
     """The songs an entry may be matched to, in the order to try them: only
     those of its `project` (songs.project_id; None: of no project) - a Tiny
     Desk recording isn't the studio song of that title - and, for an entry that
@@ -102,7 +102,9 @@ def songs_for_entry(songs: list, title: str | None, duration_s: int | None = Non
     cover - `cover` (its credit moved out of the title: SongEntry.covered_artist)
     or a title still saying so - only among covers: "Oktobar 1864 - Nadji me
     (Band Cover)" isn't Oktobar 1864's "Nadji me" (a song request was settled
-    as it, 2026-11-14); for any other entry covers come last."""
+    as it, 2026-11-14); for any other entry covers come last. `full_album`:
+    the entry is one whatever its title and length say (a song request the
+    owner answered as a full album: "Feng Suave EP", 17 min, 2026-12-11)."""
     songs = [s for s in songs if is_project_of(s, project)]
     songs = _songs_of_version(songs, title)
     if cover or read_cover(None, title) is not None:
@@ -111,7 +113,7 @@ def songs_for_entry(songs: list, title: str | None, duration_s: int | None = Non
         songs = [s for s in songs if not is_cover(s)] + [s for s in songs if is_cover(s)]
     if project:
         return songs
-    if not looks_like_full_album(title, duration_s):
+    if not full_album and not looks_like_full_album(title, duration_s):
         return [s for s in songs if not is_full_album(s)]
     albums = [s for s in songs if is_full_album(s) or title_has_full_album_marker(s.title)]
     return albums + [s for s in songs if s not in albums]

@@ -131,3 +131,12 @@ def no_youtube_data_api(monkeypatch):
     # the real OAuth token in .secrets/. A test wanting the API patches it in
     from utils.youtube import manage_youtube_playlists
     monkeypatch.setattr(manage_youtube_playlists, "_read_only_youtube_service", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_request_video_playability(monkeypatch):
+    # The automatic pass asks yt-dlp whether a song request's video plays
+    # before saving it on the song it already is (inbox_song_requests.VideoCheck):
+    # unknown (saved, as before) in tests unless a test answers it
+    from utils.database import inbox_song_requests
+    monkeypatch.setattr(inbox_song_requests, "video_plays", lambda video_id: None)

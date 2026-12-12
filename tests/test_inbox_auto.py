@@ -547,7 +547,7 @@ def test_changes_are_reported_when_a_later_step_stops_the_pass(env, monkeypatch)
     env["youtube"]["ours"]["dead1"] = "good1"
     _request(env["inbox"], "2026-10-14_10-00-00_001.db", links=[(1, "Chromatic", "dead1", "good1")])
 
-    def broken(session, requests):
+    def broken(session, requests, **kwargs):
         raise RuntimeError("song requests unreadable")
     monkeypatch.setattr(ia, "collect_song_request_cases", broken)
 

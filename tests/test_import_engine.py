@@ -792,3 +792,101 @@ def test_find_song_loosely_dropped_g_and_slash(env, title, songs, found):
     artist = _artist(env["session"], "Someone", *songs)
     result = ie.find_song_loosely(title, list(artist.songs))
     assert (result.title if result else None) == (songs[found] if found is not None else None)
+
+
+# ==================== Leina Radio's playlist request, 2026-12-11 ====================
+
+def _request_entry(artist, title, raw, **kw):
+    """A song request answered "correct" with the stored names: the import
+    entry keeps the request's own title as its raw text (case.metadata())."""
+    from utils.common.song_entry import SongEntry
+    return SongEntry(_entry(artist, title, **kw), raw_text=raw, originals={"title": raw})
+
+
+def _version(session, artist_name, title, kind, label=None, **kw):
+    artist = session.query(Artist).filter_by(name=artist_name).one_or_none() or _artist(session, artist_name)
+    song = Song(title=title, artist=artist, version_kind=kind, version_label=label, **kw)
+    session.add(song)
+    session.commit()
+    return song
+
+
+@pytest.mark.parametrize("artist, title, kind, label, raw, seconds", [
+    # #864 "Die House (Electro Swing Remix)" - "Cuphead - Die House [Electro Swing Remix (ft. OR3O)]"
+    ("The Musical Ghost", "Die House", "remix", "Electro Swing Remix",
+     "Die House [Electro Swing Remix (ft. OR3O)]", 171),
+    # #1087 "Kiedy byłem małym chłopcem (Miód W Uszach edit)"
+    ("Polish Edits #15", "Kiedy byłem małym chłopcem", "edit", "Miód W Uszach edit",
+     "Kiedy Byłem Małym Chłopcem (miód w uszach Edit)", 468),
+    # #5941 "Volim te (Live)" - "svadbas - volim te live AV"
+    ("Svadbas", "Volim te", "live", None, "volim te live AV", 253),
+])
+def test_the_stored_names_of_a_version_are_that_version_not_a_new_song(env, artist, title, kind, label, raw, seconds):
+    # 2026-12-11: answered "correct" with the existing song's artist and title,
+    # each was added again (#26980, #26982, #26990) without a question:
+    # songs_for_entry() leaves versions out for a plain title
+    session = env["session"]
+    version = _version(session, artist, title, kind, label)
+
+    added = ie.run_import_batch([_request_entry(artist, title, raw, duration_s=seconds,
+                                                youtube_video_id="vid")])
+
+    assert added == [] and session.query(Song).count() == 1
+    assert version.youtube_video_id == "vid"
+    assert env["questions"] == []  # the request's own title names the version
+
+
+@pytest.mark.parametrize("use_existing", [True, False])
+def test_a_plain_entry_of_a_title_only_a_version_has_is_asked_about(env, use_existing):
+    # Nothing says it's the remix ("Die House" from a file): asked, never added unasked
+    session = env["session"]
+    version = _version(session, "The Musical Ghost", "Die House", "remix", "Electro Swing Remix")
+    env["answers"].append(use_existing)
+
+    added = ie.run_import_batch([_request_entry("The Musical Ghost", "Die House", "Die House")])
+
+    assert env["questions"] == ["Do you wish to use the song already in the database?"]
+    assert (added == []) is use_existing
+    assert session.query(Song).count() == (1 if use_existing else 2)
+    assert version.version_kind == "remix"
+
+
+def test_a_plain_song_of_the_title_is_still_the_plain_entrys(env):
+    session = env["session"]
+    _artist(session, "Svadbas", "Volim te")
+    _version(session, "Svadbas", "Volim te", "live")
+
+    ie.run_import_batch([_request_entry("Svadbas", "Volim te", "volim te live AV", youtube_video_id="vid")])
+
+    plain = session.query(Song).filter(Song.version_kind.is_(None)).one()
+    assert plain.youtube_video_id == "vid" and env["questions"] == []
+
+
+def test_a_version_question_names_the_version_and_isnt_the_same_title_for_a_rule(env, monkeypatch):
+    session = env["session"]
+    _version(session, "The Musical Ghost", "Die House", "remix", "Electro Swing Remix")
+    asked = []
+    monkeypatch.setattr(ie, "ask_yes_no", lambda question, **kw: asked.append(kw) or False)
+
+    ie.run_import_batch([_request_entry("The Musical Ghost", "Die House", "Die House")])
+
+    [kw] = asked
+    assert "Die House (Electro Swing Remix)" in kw["about"]
+    assert kw["facts"]["same_when_normalized"] is False
+
+
+def test_a_request_answered_as_a_full_album_finds_the_full_album(env):
+    # #910 "Feng Suave - Feng Suave EP" (full album), the request "EP", 1053 s
+    # (shorter than a full album), answered with "full_album": true -> #26989
+    session = env["session"]
+    feng = _artist(session, "Feng Suave")
+    album = Song(title="Feng Suave EP", artist=feng, kind=SONG_KIND_FULL_ALBUM)
+    session.add(album)
+    session.commit()
+    entry = _request_entry("Feng Suave", "Feng Suave EP", "EP", duration_s=1053, youtube_video_id="O5XgrGiGZ3s")
+    entry["full_album"] = True
+
+    added = ie.run_import_batch([entry])
+
+    assert added == [] and session.query(Song).count() == 1
+    assert album.youtube_video_id == "O5XgrGiGZ3s"

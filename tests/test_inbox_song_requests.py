@@ -2474,3 +2474,177 @@ def test_a_channel_of_a_known_artist_named_like_a_label_is_still_its_artist(env)
     [case] = _real_cases(env, [{"title": "Srpska verzija", "artist": "Barbie Girl", "youtube_video_id": "bos01"}],
                          fetch=True)
     assert case.suggested == ("Boney M. Records", "Barbie Girl (Srpska verzija)")
+
+
+# ==================== Leina Radio's playlist of 2026-12-11 ====================
+# 61 of its 100 songs already in the database were offered nothing (may_be),
+# some with readings like "04" / "Free Yourself" pre-selected
+
+
+def _reviewed_cases(env, rows):
+    """The cases as the review shows them: collected, then each one's video
+    asked right before it's shown (offer_named_song())."""
+    cases = _real_cases(env, rows, fetch=True)
+    names, titles = sr.ArtistNames(env["session"]), sr.TitleIndex(env["session"])
+    for case in cases:
+        sr.offer_named_song(case, names, titles)
+    return cases
+
+@pytest.mark.parametrize("artist, title, video_title, channel, stored", [
+    # A game's prefix, the title before the artist, a nickname in quotes
+    ("Mafia 2: Held for Questioning", "Farrell ''Rusty'' Draper",
+     "Mafia 2: Held for Questioning - Farrell ''Rusty'' Draper", "P2T2", ("Rusty Draper", "Held for Questioning")),
+    # A known artist, the title behind the game's prefixes
+    ("Perry Como", "Mafia 2: (Bonus: Cut): Catch a Falling Star",
+     "Mafia 2: (Bonus: Cut): Catch a Falling Star - Perry Como", "P2T2", ("Perry Como", "Catch a Falling Star")),
+    # A game's radio as the artist, a track number, the artist in brackets
+    ("Grand Theft Auto: LCS (Music from Head Radio)", "04 - Free Yourself [feat. Raff] (L Marie)",
+     "Grand Theft Auto: LCS (Music from Head Radio) - 04 - Free Yourself [feat. Raff] (L Marie)",
+     "Pavel Paškevič", ("L Marie", "Free Yourself")),
+    # "<title> by <artist>", "<title> <artist> with lyrics" on an uploader's channel
+    ("Alionka", "Paulina by No Doubt", "Paulina by No Doubt", "Alionka", ("No Doubt", "Paulina")),
+    ("goggleplex23", "Renegade Styx with lyrics", "Renegade  Styx with lyrics", "goggleplex23", ("Styx", "Renegade")),
+    # A radio's name and the artist run into the title
+    ("IF99", "International Funk Fela Kuti- Zombie", "IF99 - International Funk Fela Kuti- Zombie", "MrGTARADIO",
+     ("Fela Kuti", "Zombie")),
+    # "- Topic" channel names the artist
+    ("바카라 짱구 024", "Dusk", "Dusk", "Gidge - Topic", ("Gidge", "Dusk")),
+    # A soundtrack as the artist: the one song of that title, by anyone
+    ("Fifa 11 Soundtrack", "W.A.R.R.I.O.R.", "Fifa 11 Soundtrack -  W.A.R.R.I.O.R.", "MidOrDarkSide",
+     ("Ebony Bones", "W.A.R.R.I.O.R.")),
+])
+def test_a_known_artist_and_song_named_anywhere_are_offered(env, artist, title, video_title, channel, stored):
+    song = _add(env["session"], *stored)
+    if stored[0] == "Rusty Draper":
+        song.artist.synonyms = "Farrell Draper"
+    _add(env["session"], "Somebody Else", "Another Song")
+    env["videos"]["v1"] = {"title": video_title, "channel": channel}
+
+    [case] = _reviewed_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v1"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt
+    # No nonsense reading next to it: a number, the song's artist with another title
+    assert all(not a.replace(" ", "").isdigit() for a, _ in case.suggestions)
+    assert all(not (a == stored[0] and t != stored[1]) for a, t in case.suggestions)
+    from utils.ui import inbox_request_review as review
+    assert review._song_request_choices(case)[0].value == (review._SAME_SONG, song)
+
+
+def test_a_one_word_known_artist_in_the_title_is_no_reading_beside_the_named_song(env):
+    # "Mafia 2: Vict’ry Polka - Bing Crosby and The Andrews Sisters": "POLKA"
+    # (an artist of the database) / "Mafia 2: Vict’ry" was a reading
+    song = _add(env["session"], "Bing Crosby", "Vict'ry Polka")
+    _add(env["session"], "POLKA", "Something")
+    _add(env["session"], "The Andrews Sisters", "Bei Mir Bist Du Schön")
+    env["videos"]["v1"] = {"title": "Mafia 2: Vict’ry Polka - Bing Crosby and The Andrews Sisters", "channel": "P2T2"}
+
+    [case] = _reviewed_cases(env, [{"title": "Mafia 2: Vict’ry Polka", "artist": "Bing Crosby and The Andrews Sisters",
+                                "youtube_video_id": "v1"}])
+
+    assert case.possible[0].id == song.id and not case.possible_doubt  # credited together: no other performer
+    assert all(a != "POLKA" for a, _ in case.suggestions)
+
+
+def test_a_remix_request_isnt_offered_the_plain_song_named_in_it(env):
+    _add(env["session"], "K.I.M.", "B.T.T.T.T.R.Y.")
+    env["videos"]["v1"] = {"title": "[Electro Choc] K.I.M. - B.T.T.T.T.R.Y. (Bag Raiders Remix) (HQ)",
+                           "channel": "GTAVRadio"}
+    [case] = _reviewed_cases(env, [{"title": "B.T.T.T.T.R.Y. (Bag Raiders Remix)", "artist": "K.I.M.",
+                                "youtube_video_id": "v1"}])
+    assert case.possible is None
+
+
+def test_the_named_remix_is_offered_with_a_credit_inside_its_bracket(env):
+    session = env["session"]
+    plain = _add(session, "The Musical Ghost", "Die House")
+    remix = Song(title="Die House", artist=plain.artist, version_kind="remix", version_label="Electro Swing Remix")
+    session.add(remix)
+    session.commit()
+    env["videos"]["v1"] = {"title": "Cuphead - Die House [Electro Swing Remix (ft. OR3O)]",
+                           "channel": "The Musical Ghost"}
+    [case] = _reviewed_cases(env, [{"title": "Die House [Electro Swing Remix (ft. OR3O)]", "artist": "Cuphead",
+                                "youtube_video_id": "v1"}])
+    assert case.possible[0].id == remix.id
+
+
+def test_a_song_of_another_performer_named_in_the_video_isnt_pre_selected(env):
+    # M3, 2026-12-11: "Песняры "Пагоня" ("Pahonia") 1993" asked as Максім
+    # Багдановіч's: his "Пагоня" (#5923) was pre-selected, Песняры (#4064) known
+    song = _add(env["session"], "Максім Багдановіч", "Пагоня")
+    _add(env["session"], "Песняры", "Белая Русь ты мая")
+    env["videos"]["v1"] = {"title": 'Песняры "Пагоня" ("Pahonia") 1993', "channel": "zvit"}
+
+    [case] = _reviewed_cases(env, [{"title": "Песняры Пагоня (Pahonia) 1993", "artist": "Максім Багдановіч",
+                                "youtube_video_id": "v1"}])
+
+    assert case.possible is not None and case.possible[0].id == song.id
+    assert "Песняры" in case.possible_doubt
+    from utils.ui import inbox_request_review as review
+    values = [c.value for c in review._song_request_choices(case)]
+    assert values[0] != (review._SAME_SONG, song) and (review._SAME_SONG, song) in values
+
+
+@pytest.mark.parametrize("title, duration_s, offer", [
+    ("EP", 1053, True),     # "Feng Suave - Feng Suave EP (2017 - Full EP Stream)", 2026-12-11
+    ("EP", 240, False),
+    ("Love Album", None, False),
+])
+def test_a_long_record_titled_ep_is_offered_as_a_full_album(env, title, duration_s, offer):
+    row = {"title": title, "artist": "Feng Suave", **({"duration_s": duration_s} if duration_s else {})}
+    [case] = _real_cases(env, [row])
+    assert sr.full_album_offer(case) is offer
+
+
+def test_collecting_asks_no_video_for_a_named_song(env, monkeypatch):
+    # The video only right before the case is shown (offer_named_song()), as a
+    # real title needs no video data; the request's own names are read first
+    monkeypatch.setattr(sr, "fetch_video_info", lambda video_id: pytest.fail("fetched"))
+    song = _add(env["session"], "Little Richard", "Lucille")
+    [case] = _real_cases(env, [{"title": "Mafia 2: Lucille", "artist": "Little Richard", "youtube_video_id": "v1"}],
+                         fetch=True)
+    assert case.possible[0].id == song.id
+
+
+def test_a_title_is_never_part_of_a_longer_one(env):
+    _add(env["session"], "Stevie Wonder", "Love")
+    [case] = _reviewed_cases(env, [{"title": "Love Me Do", "artist": "Stevie Wonder", "youtube_video_id": "v1"}])
+    assert case.possible is None
+
+
+@pytest.mark.parametrize("plays, saved", [(False, False), (None, True), (True, True)])
+def test_the_automatic_pass_never_saves_a_video_that_doesnt_play(env, monkeypatch, plays, saved):
+    # M4, 2026-12-11: PocketMonstersMusic's Pokémon uploads (pWsgMQJzbYc, ...),
+    # "UNPLAYABLE" on their watch page, became #5853's ... links
+    from utils.database.datatables import BadYoutubeVideo
+    session = env["session"]
+    song = Song(id=5853, title="Goldenrod City", artist=Artist(name="GameBoy Sounds"))
+    session.add(song)
+    session.commit()
+    env["matcher"].songs.append(song)
+    env["matcher"].artists.append(song.artist)
+    asked = []
+    monkeypatch.setattr(sr, "video_plays", lambda video_id: asked.append(video_id) or plays)
+    _request(env["inbox"], "2026-12-11_16-45-43_040.db",
+             [{"title": "Goldenrod City", "artist": "GameBoy Sounds", "youtube_video_id": "pWsgMQJzbYc"}])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert asked == ["pWsgMQJzbYc"]
+    assert (song.youtube_video_id == "pWsgMQJzbYc") is saved
+    bad = session.query(BadYoutubeVideo).filter_by(video_id="pWsgMQJzbYc").one_or_none()
+    assert (bad is not None) is (not saved)
+    # The request is settled all the same: the song is in the database
+    assert _names(env["inbox"], "processed") == ["2026-12-11_16-45-43_040.db"]
+    assert session.query(SettledSongRequest).filter_by(title="Goldenrod City").one().song_id == 5853
+
+
+def test_mdcli_keeps_an_explicit_full_album_answer_the_review_doesnt_offer(env):
+    # 2026-12-11: "Feng Suave" / "EP" answered correct ... "full_album": true
+    # was added as a plain song (#26989): the answer was dropped unsaid
+    from agent_cli import request_review as rr
+    [case] = _real_cases(env, [{"title": "EP", "artist": "Feng Suave", "duration_s": 300}])
+    assert sr.full_album_offer(case) is False
+    answer = {"option": "correct", "artist": "Feng Suave", "title": "Feng Suave EP", "full_album": True}
+    assert rr._song_answer(case, answer) == ("Feng Suave", "Feng Suave EP", True)
+    assert rr._song_answer(case, {**answer, "full_album": False})[2] is False

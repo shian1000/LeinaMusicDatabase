@@ -123,6 +123,7 @@ from config.constants import (
 from utils.common.debug import flog, mlog
 from utils.common.normalizer import fold_diacritics, name_key, normalize, normalize_apostrophes
 from utils.common.version_names import read_version
+from utils.common.text_utils import remove_brackets, strip_track_number_prefix
 from utils.database.additional_videos import apply_video_links, plan_video_links, song_for_video
 from utils.database.datatables import AdditionalSongArtist, RejectedSongRequest, SettledSongRequest, Song, SongIdChange
 from utils.database.latin_names import artist_synonyms
@@ -208,9 +209,14 @@ class SongRequestCase:
     # Why `suggested` isn't pre-selected - the names as asked are (the review
     # sets it: doubt_title_split())
     reading_doubt: str | None = None
+    # Why `possible` isn't pre-selected: the request names another known
+    # performer (another_artist_named(); "Песняры" for Багдановіч's "Пагоня")
+    possible_doubt: str | None = None
     # The length music.db / YouTube's Data API knows for one of its videos,
     # when Leina Radio sent none (fill_video_lengths())
     video_length_s: int | None = None
+    # Its videos not saved on `existing` because they don't play (_playable_links())
+    videos_unplayable: list = field(default_factory=list)
 
     @property
     def suggestions(self) -> list[tuple]:
@@ -300,6 +306,10 @@ _VERSION_MIX_RE = re.compile(r"(?:^| )(?:club|radio|extended|original|dub|vocal|
                              r"bonus|special|acoustic|live) mix(?: |$)")
 
 
+# A record's own word in a request's title ("Feng Suave" / "EP", 17 min, 2026-12-11)
+_RECORD_TITLE_RE = re.compile(r"(?:^| )(?:ep|lp|album)(?: |$)")
+
+
 def _names_a_mix(title: str | None) -> bool:
     """Whether a request's title names a mix, a playlist or a compilation
     as a word of its own ("MIX DO ROBIENIA WSTYDU NA WSI", "Masayoshi
@@ -315,12 +325,17 @@ def full_album_offer(case: SongRequestCase) -> bool | None:
     album or a mix, or its title saying it's a whole album
     (looks_like_full_album()), or naming a mix / compilation with at least
     MIX_MIN_DURATION_S of recording (a 14-minute "MIX DO ROBIENIA WSTYDU NA
-    WSI", 2026-12-02); None = offered, not first, when no length is known
+    WSI", 2026-12-02), or "EP" / "LP" / "album" with as much ("Feng Suave"
+    / "EP", 17 min, 2026-12-11); None = offered, not first, when no length is known
     and its title names a mix, a playlist or a compilation (a song may be
     called "... Mix"); False = not offered."""
     from utils.database.song_kinds import looks_like_full_album
 
     if looks_like_full_album(case.latest.title, case.duration_s):
+        return True
+    if (_RECORD_TITLE_RE.search(normalize(case.latest.title or "")) and case.duration_s
+            and case.duration_s >= MIX_MIN_DURATION_S):
+        # "EP" / "LP" / "album" in a title 10 min+ long: a record played through
         return True
     if not _names_a_mix(case.latest.title):
         return False
@@ -1075,7 +1090,7 @@ def _without_request_junk(readings: list, matcher) -> Song | None:
 
 
 def collect_song_request_cases(session, requests: list[RequestFile], matcher=None,
-                               fetch: bool = True) -> list[SongRequestCase]:
+                               fetch: bool = True, video_check=None) -> list[SongRequestCase]:
     """Group every supported file's song requests by song and settle what
     needs no answer (the videos of songs found in the database saved on
     them, see _settle(); the caller commits). Order: first report first. `matcher`: a
@@ -1083,7 +1098,11 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
     asks YouTube nothing (a video's description or title and channel).
     MusicBrainz isn't asked here: the review asks it for one case at a time,
     right before showing it (suggest_from_musicbrainz()) - asked for every
-    case first, 24 requests kept the owner waiting ~12 minutes (2026-11-26)."""
+    case first, 24 requests kept the owner waiting ~12 minutes (2026-11-26).
+    `video_check` (video id -> plays: True / False / None unknown, e.g.
+    VideoCheck()): asked before a request's video is saved on the song it
+    already is - one that doesn't play isn't saved (_settle()); None saves
+    them unasked (the read-only `mdcli requests list`, tests)."""
     cases: dict[str, SongRequestCase] = {}
     for request in requests:
         if not request.supported:
@@ -1100,6 +1119,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
         matcher = LocalSongMatcher(session)
     known = _request_rows(session, RejectedSongRequest), _request_rows(session, SettledSongRequest)
     titles = TitleIndex(session)
+    names = ArtistNames(session)
     for key, case in cases.items():
         if case.latest.source == SOURCE_SPOTIFY:
             # Spotify's artist is a real credit, never a channel: nothing
@@ -1119,7 +1139,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
                     case.possible = song, SUGGESTED_FROM_JOINED
         if not case.suggested and (cleaned := cleaned_reading(case)) is not None:
             case.suggested, case.suggested_from = cleaned, SUGGESTED_FROM_CLEANED
-        if _settle(session, case, known, matcher):
+        if _settle(session, case, known, matcher, video_check):
             continue
         case.possible = case.possible or possible_song(case, matcher)
         if not fetch:
@@ -1130,25 +1150,34 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
             case.suggested, *case.also_suggested = description_suggestions(
                 session, credits, case.latest.title, matcher)
             case.suggested_from = SUGGESTED_FROM_DESCRIPTION
-            _settle(session, case, known, matcher)
+            _settle(session, case, known, matcher, video_check)
             continue
         reading = channel_suggestion(case)
         if reading:
             case.suggested, case.also_suggested = (_database_spelling(reading[0], matcher), reading[1]), []
             case.suggested_from = SUGGESTED_FROM_CHANNEL
-            _settle(session, case, known, matcher)
+            _settle(session, case, known, matcher, video_check)
             continue
         reading = tagged_channel_suggestion(case, matcher) or described_channel_suggestion(case, matcher)
         if reading:
             (case.suggested, case.suggested_from), case.also_suggested = reading, []
-            _settle(session, case, known, matcher)
+            _settle(session, case, known, matcher, video_check)
             continue
         reading = pipe_title_suggestion(case, matcher)
         if reading:
             case.suggested, case.suggested_from, case.also_suggested = reading, SUGGESTED_FROM_PIPE, []
-            if _settle(session, case, known, matcher):
+            if _settle(session, case, known, matcher, video_check):
                 continue
         _drop_channel_titled(case)
+    for case in cases.values():
+        if not case.pending:
+            continue
+        # Last, with the video data the steps above fetched
+        case.possible = case.possible or named_artist_song(case, names, titles, fetch)
+        if case.possible is not None:
+            case.possible_doubt = (f'the request names another artist, "{other}"'
+                                   if (other := another_artist_named(case, case.possible[0], names, fetch)) else None)
+        drop_implausible_readings(case)
     return list(cases.values())
 
 
@@ -1389,6 +1418,340 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
         return None
     return song, (f'the only song titled "{song.title}" - the request\'s artist "{report.artist}" is none the '
                   "database knows (an uploader?)")
+
+
+# ==================== a known artist and their song named anywhere ====================
+
+# A soundtrack's, a game's or a radio station's name standing as a request's
+# artist ("Fifa 11 Soundtrack", "Mafia Soundtrack", "IF99", "Grand Theft Auto:
+# LCS (Music from Head Radio)"): never a performer, the title may be any artist's
+_COMPILATION_ARTIST_RE = re.compile(r"(?:^| )(?:soundtrack|soundtracks|ost|o s t|radio|music from|gta|"
+                                    r"grand theft auto|fifa|mafia|game|games)(?: |$)")
+# Words a single-word "artist" named in a title isn't counted as another
+# performer for (they're an upload's words, whatever artist bears the name)
+_NAMED_ARTIST_STOP_WORDS = {"official", "video", "audio", "lyrics", "lyric", "live", "remix", "music", "topic",
+                            "version", "original", "soundtrack", "radio", "cover", "intro", "outro", "edit",
+                            "full", "album", "single", "remastered", "remaster", "hd", "hq", "feat", "with"}
+# Connecting two performers credited together ("Bing Crosby and The Andrews Sisters")
+_CO_CREDIT_WORDS = {*ARTIST_JOINING_WORDS, "with", "feat", "ft", "featuring", "x", "vs"}
+_NAMED_ARTIST_MAX_WORDS = 6
+_SEGMENT_BREAK = "\x00"
+_QUOTED_RE = re.compile(r"[\"“”„«»]+[^\"“”„«»]*[\"“”„«»]+|''[^']*''")
+
+
+class ArtistNames:
+    """Every artist by its normalize()d names (name, Latin form, synonyms;
+    "&" also as "and"), read at the first lookup - for one run's requests."""
+
+    def __init__(self, session):
+        self.session = session
+        self._by_name = None
+
+    def by_name(self) -> dict:
+        if self._by_name is None:
+            from utils.database.datatables import Artist
+            self._by_name = {}
+            for artist in self.session.query(Artist).all():
+                names = (artist.name, getattr(artist, "name_latin", None), *artist_synonyms(artist))
+                for name in filter(None, names):
+                    for key in {normalize(name), normalize(name.replace("&", " and "))} - {""}:
+                        if len(key) >= 3 and not key.isdigit() and key not in GENERIC_TOPIC_CHANNELS:
+                            self._by_name.setdefault(key, []).append(artist)
+        return self._by_name
+
+    def spans(self, words: list) -> list[tuple]:
+        """(start, end, artist) of every known artist's name among `words`
+        (n-grams that never cross a _SEGMENT_BREAK)."""
+        by_name, found = self.by_name(), []
+        for start in range(len(words)):
+            for end in range(start + 1, min(len(words), start + _NAMED_ARTIST_MAX_WORDS) + 1):
+                if words[end - 1] == _SEGMENT_BREAK:
+                    break
+                for artist in by_name.get(" ".join(words[start:end]), ()):
+                    found.append((start, end, artist))
+        return found
+
+
+def _segment_words(texts) -> list[str]:
+    words = []
+    for text in texts:
+        if text:
+            words += [*normalize(text.replace("&", " and ")).split(), _SEGMENT_BREAK]
+    return words
+
+
+# Where a title may start or end inside a request's or a video's title: a
+# dash, a colon, a bracket, quotes, "by" / "with" / "feat." ("Paulina by No
+# Doubt", "Renegade Styx with lyrics", "Fela Kuti- Zombie")
+_TITLE_CHUNK_RE = re.compile(r"\s+[-–—~]+\s*|\s*[-–—~]+\s+|[:|/\\()\[\]{}\"“”„«»]+|''|"
+                             r"\s+(?:by|with|feat\.?|ft\.?|featuring)\s+|\s+(?:feat|ft|prod)\.", re.IGNORECASE)
+_VERSION_CUT_WORDS = {"live", "acoustic", "unplugged", "remix", "edit", "official", "lyrics", "video", "audio"}
+_EDGE_JUNK_WORDS = _NAMED_ARTIST_STOP_WORDS | {"lyrics", "official", "song", "hd", "hq", "ost", "soundtrack", "the"}
+
+
+def _title_chunk_keys(texts: list[str], names: "ArtistNames") -> set[str]:
+    """Every way a title may stand in the texts: a piece between separators
+    (_TITLE_CHUNK_RE), also with known artists' names, junk words
+    (_EDGE_JUNK_WORDS) and numbers (a track number, a year) cut off either
+    end - "Renegade Styx" -> "renegade". A title is one of these whole,
+    never a part of a longer one ("Love" isn't "Love Me Do")."""
+    by_name, keys = names.by_name(), set()
+    for text in texts:
+        for chunk in _TITLE_CHUNK_RE.split(text or ""):
+            todo = [tuple(normalize((chunk or "").replace("&", " and ")).split())]
+            while todo:
+                words = todo.pop()
+                if not words or " ".join(words) in keys:
+                    continue
+                keys.add(" ".join(words))
+                cut = next((i for i, w in enumerate(words) if i and w in _VERSION_CUT_WORDS), None)
+                if cut is not None:
+                    # "volim te live AV": what stands before a version's word
+                    todo.append(words[:cut])
+                if words[0].isdigit() or words[0] in _EDGE_JUNK_WORDS:
+                    todo.append(words[1:])
+                if words[-1].isdigit() or words[-1] in _EDGE_JUNK_WORDS:
+                    todo.append(words[:-1])
+                for n in range(1, min(len(words), _NAMED_ARTIST_MAX_WORDS) + 1):
+                    if " ".join(words[:n]) in by_name:
+                        todo.append(words[n:])
+                    if " ".join(words[-n:]) in by_name:
+                        todo.append(words[:-n])
+    return keys
+
+
+def _find_phrase(words: list, phrase: list, avoid: tuple) -> list[int]:
+    """Where `phrase` starts among `words`, never overlapping `avoid` (start, end)."""
+    n = len(phrase)
+    return [i for i in range(len(words) - n + 1) if words[i:i + n] == phrase
+            and (i + n <= avoid[0] or i >= avoid[1])]
+
+
+def _request_texts(case: SongRequestCase, fetch: bool, names: "ArtistNames | None" = None) -> list[str]:
+    """What a request says, each its own segment: its artist, its title, its
+    video's title and the channel when it names the artist - an artist's own
+    "- Topic" channel ("Dusk" on "Gidge - Topic"), or one named exactly as a
+    known artist ("Cuphead - Die House [...]" on "The Musical Ghost")."""
+    report = case.latest
+    texts = [report.artist, report.title]
+    # Only a video an earlier step fetched: a real title needs no video data
+    # (yt-dlp is slow), test_a_real_title_needs_no_video_data
+    info = next((_video_infos[v] for v in case.youtube_video_ids if _video_infos.get(v)), None) if fetch else None
+    if info is not None:
+        texts.append(info.get("title"))
+        channel = info.get("channel") or info.get("uploader") or ""
+        if re.search(r"\s-\s*topic\s*$", channel, re.IGNORECASE) and not is_generic_channel_artist(channel):
+            texts.append(re.sub(r"\s*-\s*topic\s*$", "", channel, flags=re.IGNORECASE))
+        elif names is not None and channel and names.by_name().get(normalize(channel)):
+            texts.append(channel)
+    return [t for t in texts if t]
+
+
+_INNER_CREDIT_RE = re.compile(r"\s*\((?:ft|feat|featuring|prod)\.?\s[^()]*\)", re.IGNORECASE)
+
+
+def _wanted_version(case: SongRequestCase, texts: list[str]):
+    """The version a request's texts name surely (song_kinds.sure_version()), else None."""
+    from utils.database.song_kinds import sure_version
+    for text in texts[1:]:
+        # A credit inside the version's bracket hides it: "Die House
+        # [Electro Swing Remix (ft. OR3O)]"
+        reading = read_version(text) or read_version(_INNER_CREDIT_RE.sub("", text))
+        if reading is not None and sure_version(reading):
+            return reading
+    return None
+
+
+def _fits_version(song: Song, wanted) -> bool:
+    """A live request may be the studio song (another recording, only
+    offered); any other version only that version: "B.T.T.T.T.R.Y. (Bag
+    Raiders Remix)" is no "B.T.T.T.T.R.Y."."""
+    from config.constants import VERSION_LIVE
+    kind = getattr(song, "version_kind", None)
+    if wanted is None:
+        return kind is None or kind == VERSION_LIVE
+    return kind == wanted.kind or (wanted.kind == VERSION_LIVE and kind is None) \
+        or normalize(wanted.label or wanted.kind) in normalize(song.title or "")
+
+
+def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIndex",
+                      fetch: bool = True) -> tuple | None:
+    """(song, why) when the request's texts (_request_texts()) name a known
+    artist and, apart from that name, one of the artist's song titles - the
+    one such song (the longest title wins a tie of several only when it's
+    longer). Wherever they stand: after a game's or a radio's prefix ("Mafia
+    2: Held for Questioning - Farrell ''Rusty'' Draper" is Rusty Draper's
+    #912), swapped, "Paulina by No Doubt", "Renegade Styx with lyrics", the
+    artist in a "- Topic" channel.
+    The title must be a whole piece of a text (_title_chunk_keys()). The
+    version rule of _fits_version(). 2026-12-11: 61
+    of a playlist's 100 songs already in the database were offered nothing,
+    some with readings like "04" / "Free Yourself"."""
+    from utils.database.latin_names import song_titles
+    from utils.database.song_kinds import is_full_album, looks_like_full_album
+
+    from utils.common.cover_names import read_cover
+    from utils.database.song_kinds import is_cover
+
+    texts = _request_texts(case, fetch, names)
+    words = _segment_words(texts)
+    wanted = _wanted_version(case, texts)
+    whole_album = any(looks_like_full_album(t, case.duration_s) for t in texts[1:])
+    cover = any(read_cover(None, t) is not None for t in texts[1:])
+    spans = names.spans(words)
+    chunks = _title_chunk_keys(texts, names)
+    found = {}
+    first = words.index(_SEGMENT_BREAK) if case.latest.artist and _SEGMENT_BREAK in words else 0
+    for start, end, artist in spans:
+        rest = [w for i, w in enumerate(words[:first]) if not start <= i < end]
+        if end <= first and len(rest) == 1 and rest[0].isalpha() and rest[0] not in _EDGE_JUNK_WORDS:
+            continue  # a first name more: "Carlos Santana" isn't Santana (related_artist_names())
+        # The artist's name wherever it stands is no title: "Cave Story" in
+        # "Cave Story Remastered Soundtrack"
+        named = [(a, b) for a, b, other in spans if other.id == artist.id]
+        for song in getattr(artist, "songs", None) or []:
+            if (is_full_album(song) and not whole_album) or not _fits_version(song, wanted) \
+                    or (cover and not is_cover(song)):
+                continue
+            for title in song_titles(song):
+                phrase = normalize(remove_brackets(title) or title).split()
+                if not phrase or len(" ".join(phrase)) < 3 or " ".join(phrase).isdigit() \
+                        or " ".join(phrase) not in chunks:
+                    continue
+                exact = " ".join(phrase) == normalize(title)
+                for at in _find_phrase(words, phrase, (start, end)):
+                    if any(a <= at and at + len(phrase) <= b for a, b in named):
+                        continue
+                    score = (len(phrase), exact, end - start)
+                    if score > found.get(song.id, (None, ()))[1]:
+                        found[song.id] = (song, score)
+    if not found:
+        return _soundtrack_title_song(case, names, titles, wanted)
+    ranked = sorted(found.values(), key=lambda pair: pair[1], reverse=True)
+    if len(ranked) > 1 and ranked[0][1][:2] == ranked[1][1][:2]:
+        return None
+    song = ranked[0][0]
+    return song, (f'{_song_artist_name(song)}\'s "{song.title}" - both are named in the request or its video\'s '
+                  "title")
+
+
+# A producer's or a guest's credit in brackets: "(prod.Robin Thicke)"
+_CREDIT_BRACKET_RE = re.compile(r"[(\[](?:prod|ft|feat|featuring)\b[^)\]]*[)\]]", re.IGNORECASE)
+# A game's / a show's prefix before a colon ("Mafia 2: ", "Mafia 2: (Bonus: Cut): ")
+_LEADING_COLON_PREFIX_RE = re.compile(r"^[^:]{1,40}:\s+")
+
+
+def another_artist_named(case: SongRequestCase, song: Song, names: ArtistNames, fetch: bool = True) -> str | None:
+    """The name of a known artist other than `song`'s (main or additional)
+    that the request's texts name as a performer - not inside quotes, not in
+    a game's "<name>: " prefix, not a word of the song's title, not credited
+    together with the song's artist ("Bing Crosby and The Andrews Sisters"),
+    not an upload word (_NAMED_ARTIST_STOP_WORDS). The review doesn't
+    pre-select `song` then: "Песняры \"Пагоня\" 1993" asked as Максім
+    Багдановіч's was offered his "Пагоня" first, Песняры being in the
+    database (2026-12-11). None otherwise."""
+    from utils.database.latin_names import song_titles
+    from utils.database.song_artists import song_all_artists
+
+    texts = []
+    every = _request_texts(case, fetch, names)
+    # The video's own title when there is one: the request's names are cut
+    # from it, sometimes losing its quotes ("GTA 4" / "The Journey"). Never
+    # the channel: a band's singer uploads its songs (Lavon Volski / Крамбамбуля)
+    for text in (every[2:3] or every[:2]):
+        text = _CREDIT_BRACKET_RE.sub(" ", _QUOTED_RE.sub(" ", text))
+        while (cut := _LEADING_COLON_PREFIX_RE.sub("", text, count=1)) != text:
+            text = cut
+        texts.append(text)
+    words = _segment_words(texts)
+    own = {a.id for a in song_all_artists(song)} | {song.artist_id}
+    spans = names.spans(words)
+    own_spans = [(start, end) for start, end, artist in spans if artist.id in own]
+    title_words = set()
+    for title in song_titles(song):
+        phrase = normalize(remove_brackets(title) or title).split()
+        for at in _find_phrase(words, phrase, (0, 0)):
+            title_words.update(range(at, at + len(phrase)))
+    for start, end, artist in spans:
+        key = " ".join(words[start:end])
+        if artist.id in own or len(key) < 4 or (end - start == 1 and key in _NAMED_ARTIST_STOP_WORDS) \
+                or _COMPILATION_ARTIST_RE.search(key):
+            continue  # a soundtrack's / a radio's name is no performer
+        if title_words & set(range(start, end)):
+            continue
+        if any(start <= o_start and o_end <= end or o_start <= start and end <= o_end for o_start, o_end in own_spans):
+            continue  # a longer / shorter name of the song's own artist
+        if any(o_end + 1 == start and words[o_end] in _CO_CREDIT_WORDS
+               or end + 1 == o_start and words[end] in _CO_CREDIT_WORDS for o_start, o_end in own_spans):
+            continue
+        return artist.name
+    return None
+
+
+def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIndex") -> bool:
+    """For the owner's review, right before an open case with no song it may
+    be is shown (as suggest_from_channel_spelling(), never the automatic
+    pass): its YouTube video's title and channel asked of yt-dlp (once per
+    video per run) and named_artist_song() tried with them - "Dusk" on
+    "Gidge - Topic", "Cuphead - Die House [...]" on The Musical Ghost's
+    channel. Whether it found one."""
+    if not case.pending or case.possible is not None or not case.youtube_video_ids \
+            or case.latest.source == SOURCE_SPOTIFY or video_info(case) is None:
+        return False
+    found = named_artist_song(case, names, titles, fetch=True)
+    if found is None:
+        return False
+    case.possible = found
+    other = another_artist_named(case, found[0], names, fetch=True)
+    case.possible_doubt = f'the request names another artist, "{other}"' if other else None
+    drop_implausible_readings(case)
+    return True
+
+
+def drop_implausible_readings(case: SongRequestCase) -> None:
+    """Never offer a reading whose artist is a number ("04" / "Free
+    Yourself [feat. Raff] (L Marie)"); with a song the request may be
+    (`possible`, not doubted) also none of that song's artist with another
+    title ("Rusty Draper" / "Farrell") nor one whose artist is a single word
+    of the request's title ("POLKA" / "Mafia 2: Vict'ry", "Journey" / "GTA
+    4") - the song is offered first instead (2026-12-11)."""
+    song = case.possible[0] if case.possible is not None and not case.possible_doubt else None
+    title_words = set(normalize(case.latest.title or "").split())
+    keep = []
+    for artist, title in case.suggestions:
+        key = normalize(artist or "")
+        if not key or key.replace(" ", "").isdigit():
+            continue
+        if song is not None:
+            song_artist = normalize(_song_artist_name(song))
+            if key == song_artist and normalize(title or "") != normalize(song.title or ""):
+                continue
+            if key != song_artist and " " not in key and key in title_words:
+                continue
+        keep.append((artist, title))
+    if keep != case.suggestions:
+        case.suggested, case.also_suggested = (keep[0], keep[1:]) if keep else (None, [])
+        if not keep:
+            case.suggested_from = None
+
+
+def _soundtrack_title_song(case, names: ArtistNames, titles: "TitleIndex", wanted) -> tuple | None:
+    """(song, why) for a request whose artist is a soundtrack's, a game's or a
+    radio's name no artist bears ("Fifa 11 Soundtrack" / "W.A.R.R.I.O.R."):
+    the one song of the database titled as the request (its track number
+    and brackets cut), by anyone."""
+    report = case.latest
+    if not report.artist or not report.title or not _COMPILATION_ARTIST_RE.search(normalize(report.artist)):
+        return None
+    title = remove_brackets(_LEADING_NUMBER_RE.sub("", strip_track_number_prefix(report.title))).strip()
+    if len(normalize(title).replace(" ", "")) < 4:
+        return None
+    found = [s for s in titles.songs(title) if _fits_version(s, wanted)]
+    if len({s.id for s in found}) != 1:
+        return None
+    song = found[0]
+    return song, (f'the only song titled "{song.title}" ({_song_artist_name(song)}) - the request\'s artist '
+                  f'"{report.artist}" names a soundtrack or a radio, not a performer')
 
 
 def _song_artist_name(song: Song) -> str:
@@ -1911,7 +2274,52 @@ def _musicbrainz_split(asked: dict, title: str, lookups: MusicBrainzLookups) -> 
     return None
 
 
-def _settle(session, case: SongRequestCase, known: tuple, matcher) -> bool:
+class VideoCheck:
+    """Whether a request's video plays, yt-dlp's video_playability() once
+    per video per run - True plays, False doesn't (gone, or "UNPLAYABLE" as
+    PocketMonstersMusic's Pokémon uploads, 2026-12-11), None unknown."""
+
+    def __init__(self, ask=None):
+        self.ask = ask
+        self.known: dict = {}
+
+    def __call__(self, video_id: str) -> bool | None:
+        if video_id not in self.known:
+            self.known[video_id] = (self.ask or video_plays)(video_id)
+        return self.known[video_id]
+
+
+def video_plays(video_id: str) -> bool | None:
+    """yt-dlp's answer (manage_youtube_playlists.video_playability()); tests
+    replace it (conftest: unknown, never the network)."""
+    from utils.youtube.manage_youtube_playlists import video_playability
+    return video_playability(video_id)
+
+
+def _playable_links(session, case: SongRequestCase, links: list, video_check) -> list:
+    """The planned links whose video `video_check` doesn't find unplayable;
+    those it does are remembered in bad_youtube_videos (as the dead-link
+    checks do, inbox_requests.check_link_cases()) so neither a later request
+    nor the phone uses them, and listed in case.videos_unplayable. The
+    request stays settled: the song is in the database, only its video is
+    no good. Unknown (YouTube blocked the check) saves it, as before."""
+    if video_check is None:
+        return links
+    from config.constants import BAD_VIDEO_UNPLAYABLE
+    from utils.database.inbox_requests import mark_bad_videos
+    kept, bad = [], []
+    for link in links:
+        (bad if video_check(link.video_id) is False else kept).append(link)
+    if bad:
+        mark_bad_videos(session, [link.video_id for link in bad], BAD_VIDEO_UNPLAYABLE)
+        case.videos_unplayable = list(dict.fromkeys([*case.videos_unplayable, *(l.video_id for l in bad)]))
+        flog(f"Inbox song request {case.latest.artist} - {case.latest.title}: not saving "
+             f"{', '.join(l.video_id for l in bad)} on #{case.existing.id if case.existing else '?'}, "
+             "it doesn't play")
+    return kept
+
+
+def _settle(session, case: SongRequestCase, known: tuple, matcher, video_check=None) -> bool:
     """Settle the case if it was rejected before, settled before or is in
     the database already (by any of its suggestions too; it then goes to
     settled_song_requests and its videos are saved on that song, flushed -
@@ -1932,7 +2340,8 @@ def _settle(session, case: SongRequestCase, known: tuple, matcher) -> bool:
         if case.spotify_track_ids and not case.existing.spotify_url:
             case.existing.spotify_url = spotify_track_url(case.spotify_track_ids[0])
         plan = plan_video_links(session, [(case.existing.id, v, False) for v in case.youtube_video_ids])
-        case.videos_saved = apply_video_links(session, plan.links, ADDITIONAL_VIDEO_IMPORT)
+        case.videos_saved = apply_video_links(session, _playable_links(session, case, plan.links, video_check),
+                                              ADDITIONAL_VIDEO_IMPORT)
         return True
     return False
 

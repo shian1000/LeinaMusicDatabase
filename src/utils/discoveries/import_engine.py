@@ -199,7 +199,8 @@ def find_similar_song(metadata: dict, artist_obj: Artist) -> Song | None:
     # Full albums only for an entry that looks like one, as in find_existing_song():
     # a track "Migration" is never offered the full album "Migration".
     existing_artists_songs = songs_for_entry(get_songs_from_db_session(artist_categories[2], artist_obj.id),
-                                             new_title, metadata.duration_s, metadata.project, metadata.is_cover)
+                                             new_title, metadata.duration_s, metadata.project, metadata.is_cover,
+                                             bool(metadata.full_album))
 
     # Try to find a song spelt differently locally (no API call). Bracketed
     # annotations like "(prod. X)" or "(feat. Y)" don't count, so two songs
@@ -660,7 +661,8 @@ def _with_feats(artist_songs: list, feat_artists) -> list:
 
 
 def find_existing_song(title: str, artist_songs: list, duration_s: int | None = None,
-                       feat_artists=None, project: str | None = None, cover: bool = False) -> Song | None:
+                       feat_artists=None, project: str | None = None, cover: bool = False,
+                       full_album: bool = False) -> Song | None:
     """The song among one artist's `artist_songs` that `title` already is:
     same normalized title (or the owner's Latin form of it: "Gruppa krovi"
     is "Группа крови"; or the stored title without its featured-artist
@@ -671,11 +673,14 @@ def find_existing_song(title: str, artist_songs: list, duration_s: int | None = 
     looks like one (`duration_s` = its length, if known) - see
     song_kinds.songs_for_entry(), which also takes only the songs of the
     entry's `project`. With `feat_artists` (the entry's, moved out of its title)
-    the songs crediting them are tried first (_with_feats())."""
+    the songs crediting them are tried first (_with_feats()). `full_album`:
+    the entry is a whole album whatever its title and length say (a song
+    request answered as one)."""
     if credited := _with_feats(artist_songs, feat_artists):
-        if (song := find_existing_song(title, credited, duration_s, project=project, cover=cover)) is not None:
+        if (song := find_existing_song(title, credited, duration_s, project=project, cover=cover,
+                                       full_album=full_album)) is not None:
             return song
-    artist_songs = songs_for_entry(artist_songs, title, duration_s, project, cover)
+    artist_songs = songs_for_entry(artist_songs, title, duration_s, project, cover, full_album)
     key = normalize(title)
     if not key:
         # Only punctuation (":/", "?!"): normalize() leaves nothing, and ""
@@ -1399,13 +1404,21 @@ def resolve_song(metadata: dict, artist_obj: Artist, pending_conflicts: list, en
     existing_artists_songs = get_songs_from_db_session(artist_categories[2], artist_obj.id)
 
     ex_son = find_existing_song(metadata.title, existing_artists_songs, metadata.duration_s, metadata.feat_artists,
-                                metadata.project, metadata.is_cover)
+                                metadata.project, metadata.is_cover, bool(metadata.full_album))
     if ex_son is not None:
         _found_existing_song(metadata, ex_son, entries)
         return None, False
 
+    twin, sure = version_twin(metadata, existing_artists_songs)
+    if twin is not None and sure:
+        mlog(f"[Song] \"{metadata.title}\" is #{twin.id} {title_with_version(twin)!r}: the only song of that title "
+             f"is that version, and the entry's own text names it", trace.DETAIL)
+        _found_existing_song(metadata, twin, entries)
+        return None, False
+
     slog("Couldn't find the song, trying spellchecking")
-    similar_song = find_similar_song(metadata, artist_obj)
+    # A version of the very title when nothing else is: asked, never added unasked
+    similar_song = twin or find_similar_song(metadata, artist_obj)
 
     if similar_song:
         show(f"Found similar song {styled(similar_song.title, 'blue')} by {styled(similar_song.artist.name, 'cyan')} but you were trying to add {styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')} - review deferred until the import finishes")
@@ -1420,6 +1433,43 @@ def resolve_song(metadata: dict, artist_obj: Artist, pending_conflicts: list, en
     new_song_obj = _create_new_song(metadata, artist_obj)
     _remember(entries, new_song_obj, metadata)
     return new_song_obj, False
+
+
+def version_twin(metadata, artist_songs: list) -> tuple[Song | None, bool]:
+    """(song, sure) for an entry whose title names no version, when the
+    artist has no plain song of that title but a version of it (or more):
+    "The Musical Ghost - Die House" when only #864 "Die House (Electro Swing
+    Remix)" is there - songs_for_entry() leaves versions out for a plain
+    title, so a song request answered with the stored artist and title added
+    a duplicate without a question (2026-12-11: Die House, "Kiedy byłem
+    małym chłopcem (Miód W Uszach edit)", "Volim te (Live)"). `sure` when
+    the entry's own text (the video's / file's title as it came) names that
+    version's kind ("svadbas - volim te live AV") - it's that song; else the
+    caller asks (import_existing_song). (None, False) for a version entry,
+    a cover, a full album, or no such version."""
+    from utils.common.version_names import names_version_kind, read_version
+    from utils.common.project_names import is_project_of
+    from utils.database.song_kinds import is_cover
+    title = metadata.title
+    key = normalize(strip_feat_credits(title or ""))
+    if (not key or metadata.full_album or metadata.is_cover or read_version(title) is not None
+            or title_has_full_album_marker(title)):
+        return None, False
+    versions = [s for s in artist_songs
+                if getattr(s, "version_kind", None) and is_project_of(s, metadata.project)
+                and not is_cover(s) and not is_full_album(s)
+                and normalize(strip_feat_credits(s.title)) == key]
+    if not versions:
+        return None, False
+    raw = " ".join(t for t in (metadata.raw_text, metadata.originals.get("title")) if t)
+    named = [s for s in versions if names_version_kind(raw, s.version_kind)]
+    if len(named) > 1:
+        # Several of that kind: the one whose label the text names too
+        labelled = [s for s in named if s.version_label and normalize(s.version_label) in normalize(raw)]
+        named = labelled if len(labelled) == 1 else named
+    if len(named) == 1:
+        return named[0], True
+    return (named or versions)[0], False
 
 
 def _create_new_song(metadata, artist_obj: Artist) -> Song:
@@ -1527,7 +1577,8 @@ def _settle_song_conflicts(pending_conflicts: list, session, entries: dict | Non
         artist_obj = conflict["artist_obj"]
         existing_song = conflict["existing_song"]
         added_now = find_existing_song(metadata.title, [s for s in added if s.artist_id == artist_obj.id],
-                                       metadata.duration_s, project=metadata.project, cover=metadata.is_cover)
+                                       metadata.duration_s, project=metadata.project, cover=metadata.is_cover,
+                                       full_album=bool(metadata.full_album))
         if added_now is not None:
             show(f"{styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')} was added a moment ago "
                   "from this import - not added twice")
@@ -1537,12 +1588,17 @@ def _settle_song_conflicts(pending_conflicts: list, session, entries: dict | Non
             _remember(entries, added_now, metadata)
             session.commit()
             continue
-        show(f"Found similar song {styled(existing_song.title, 'blue')} by {styled(existing_song.artist.name, 'cyan')} but you were trying to add {styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')}")
+        shown = title_with_version(existing_song)
+        show(f"Found similar song {styled(shown, 'blue')} by {styled(existing_song.artist.name, 'cyan')} but you were trying to add {styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')}")
         if ask_yes_no("Do you wish to use the song already in the database?", rule="import_existing_song",
                       about=f"{artist_obj.name} - {metadata.title}: the song already in the database, "
-                            f"#{getattr(existing_song, 'id', '?')} {existing_song.artist.name} - {existing_song.title}",
-                      facts={"title_similarity": round(similarity(existing_song.title, metadata.title), 3),
-                             "same_when_normalized": normalize(existing_song.title) == normalize(metadata.title),
+                            f"#{getattr(existing_song, 'id', '?')} {existing_song.artist.name} - {shown}",
+                      # The song as shown, its version marker too: a remix of the
+                      # title is no "same when normalized" song for a rule to take
+                      facts={"title_similarity": round(similarity(title_with_version(existing_song),
+                                                                  metadata.title), 3),
+                             "same_when_normalized": normalize(title_with_version(existing_song))
+                                                     == normalize(metadata.title),
                              "same_artist": existing_song.artist_id == artist_obj.id}):
             skipped.append((_entry_label(metadata), "Song already exists"))
             _backfill_youtube_link(metadata, existing_song)

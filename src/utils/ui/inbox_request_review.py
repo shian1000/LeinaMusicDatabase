@@ -55,7 +55,10 @@ from utils.database.inbox_album_requests import (
     reject_album_request,
 )
 from utils.database.inbox_song_requests import (
+    ArtistNames,
     MusicBrainzLookups,
+    TitleIndex,
+    offer_named_song,
     collect_song_request_cases,
     deleted_song_requests,
     full_album_offer,
@@ -690,6 +693,8 @@ def _show_song_request(case, position: str) -> None:
         song, why = case.possible
         show(f"    {'May be:':<14}#{song.id} {_colored_song_label(song_artist_label(song), song.title)}"
              f"  [dim]({escape(why)})[/dim]")
+        if getattr(case, "possible_doubt", None):
+            show(f"    [dim]{'':<14}not pre-selected: {escape(case.possible_doubt)}[/dim]")
     for video_id in case.youtube_video_ids:
         show(f"    YouTube:      {_url(video_id)}")
     for track_id in case.spotify_track_ids:
@@ -724,10 +729,14 @@ def _song_request_choices(case) -> list:
     # A reading MusicBrainz doubts goes after the names as asked
     # ("Mountain" / "Mississippi Queen" isn't Queen's "Mississippi", 2026-12-11)
     in_order = [*as_asked, *readings] if case.reading_doubt and as_asked else [*readings, *as_asked]
+    # ... and a song of another performer than the one the request names
+    # after them (Песняры's "Пагоня" asked as Багдановіч's, 2026-12-11)
+    doubted = bool(getattr(case, "possible_doubt", None))
     return [
-        *same,
+        *([] if doubted else same),
         *(as_full_album if offer else []),
         *in_order,
+        *(same if doubted else []),
         *(as_full_album if offer is None else []),
         questionary.Choice("Correct the artist / title, then add it", _CORRECT),
         questionary.Choice("Reject - Leina Radio won't ask for it again", _REJECT_SONG),
@@ -816,7 +825,9 @@ def _review_song_requests(session, requests, after_import=None) -> tuple[list, b
     # suggestion, for one case at a time, right before it's shown - never
     # all of them before the first question
     lookups = MusicBrainzLookups()
+    names, titles = ArtistNames(session), TitleIndex(session)
     for i, case in enumerate(open_cases, 1):
+        offer_named_song(case, names, titles)
         suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, lookups)
         _show_song_request(case, f"[{i}/{len(open_cases)}]")
         answer = _ask_song_request(case)

@@ -248,7 +248,15 @@ non-trivial work in that area.
   a request that may be a song nothing settled is offered as it first, `possible_song()` / `settle_as_song()`
   (also read loosely as the import's similar-song question reads it, `_loosely_named_song()`: a similar title,
   upload junk after it, a known artist named in the title, a bracket as a Latin title, a live performance's
-  studio song - never an edit / remix / acoustic one's -, an uploader's distinctive title only one song has);
+  studio song - never an edit / remix / acoustic one's -, an uploader's distinctive title only one song has;
+  last, `named_artist_song()`: a known artist and one of their titles named anywhere in the request,
+  each title a whole piece between separators, `_title_chunk_keys()` - "Mafia 2: Held for Questioning -
+  Farrell ''Rusty'' Draper", "Paulina by No Doubt", "Renegade Styx with lyrics", a soundtrack / radio artist's
+  unique title; the video's title and an artist's "- Topic" / own-name channel only right before the case is
+  shown, `offer_named_song()`, as a real title needs no video data. A song the video names another
+  performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt`, and readings with a
+  number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
+  100-song playlist: 39 → 82 settled or offered);
   a reading that cut a known artist out of a title MusicBrainz has as asked ("Mountain" / "Mississippi Queen")
   isn't pre-selected, `doubt_title_split()` → `case.reading_doubt`, and a record label's channel
   (`RECORD_LABEL_CHANNELS`, "... Records") is never read as the artist, `is_label_channel()`;
@@ -266,7 +274,11 @@ non-trivial work in that area.
   backfilled once from `Inbox/processed/` at the start the migration lands). The trigger drops a
   deleted song's rows, and Leina Radio asks for a song only once, so a requested song deleted
   plainly is outside the database on the phone for good: the delete dialog offers rejecting its
-  requests with it (`reject_settled_requests()`, through `reject_song_request()`), and "Resolve new
+  requests with it (`reject_settled_requests()`, through `reject_song_request()`). The pass saves a request's
+  video on the song it already is only if yt-dlp doesn't find it unplayable (`collect_song_request_cases(...,
+  video_check=VideoCheck())`, `_playable_links()`; one that doesn't play goes to `bad_youtube_videos`, the
+  request still settled - PocketMonstersMusic's "UNPLAYABLE" uploads became six songs' links, 2026-12-11;
+  tests answer "unknown", conftest's `no_request_video_playability`), and "Resolve new
   requests" ends with the requests `decisions.json` has as added whose song is gone since
   (`deleted_song_requests()`, only reject / skip, never the automatic pass; runbook → "Deleting a
   requested song"). Videos found bad (gone, unplayable, or wrong for a song) are remembered in
@@ -465,7 +477,13 @@ non-trivial work in that area.
   the marker, and one naming only the release ("- Radio Version") stops the reading. `song_kinds.songs_for_entry()` keeps versions and
   originals apart for every matcher (a title still holding a marker counts as that version; an entry
   with the marker run on, no bracket or dash - "Dancing Shoes KAMP! REMIX" - which `read_version()`
-  can't cut, still names the version whose `title_with_version()` normalizes to it). A plain
+  can't cut, still names the version whose `title_with_version()` normalizes to it). The import's
+  `resolve_song()` then asks `import_existing_song` about an artist's only version(s) of a plain entry's
+  very title, or takes it unasked when the entry's own text names that kind (`version_twin()`,
+  `version_names.names_version_kind()`): a request answered with "The Musical Ghost" / "Die House" added a
+  duplicate of the remix #864 unasked (2026-12-11); the question's facts compare `title_with_version()`, so a
+  "same when normalized" rule never takes a remix for a plain title. An entry with `full_album` (a request
+  answered as one) matches full albums whatever its length (`songs_for_entry(..., full_album=)`). A plain
   "version" marker (kind `other`) never narrows a match nor marks a new song: it is often part of the
   title ("Toccata (Best Version Ever)" lost its candidates that way in a folder-playlist test),
   unless the rest names a genre ("Disco Version", "wersja rock": `song_kinds.sure_version()`; a

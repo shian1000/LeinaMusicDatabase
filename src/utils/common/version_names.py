@@ -125,6 +125,16 @@ def read_version(title: str | None) -> VersionReading | None:
     return None
 
 
+def names_version_kind(text: str | None, kind: str | None) -> bool:
+    """Does `text` (a whole video or file title, as it came) name a `kind`
+    version anywhere, bracket or not: "svadbas - volim te live AV" names a
+    live one, "... (miód w uszach Edit)" an edit."""
+    if not text or not kind:
+        return False
+    key = normalize(text)
+    return any(words.search(key) for each, words in _KIND_RES if each == kind)
+
+
 def version_marker(song) -> str | None:
     """"(Live)", "(Cid Rim Remix)": how a version is marked after its title,
     None for a song that isn't one."""

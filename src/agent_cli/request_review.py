@@ -30,6 +30,9 @@ from utils.database.inbox_song_requests import (
     reject_song_request,
     settle_as_song,
     suggest_from_channel_spelling,
+    ArtistNames,
+    TitleIndex,
+    offer_named_song,
     suggest_from_musicbrainz,
 )
 from utils.ui import inbox_request_review as review
@@ -360,8 +363,10 @@ def song_request_options(case) -> list[dict]:
         elif value == review._ADD:
             options.append(_option("add", label, value))
         elif value == review._CORRECT:
-            options.append(_option("correct", label, value, artist="artist", title="title", **(
-                {"full_album": "true = as a full album / mix"} if offer is not False else {})))
+            options.append(_option("correct", label, value, artist="artist", title="title",
+                                   full_album="true = as a full album / mix" + (
+                                       "" if offer is not False else " (not offered by the review: its length "
+                                                                     "and title don't read as one)")))
         elif value == review._REJECT_SONG:
             options.append(_option("reject", label, value))
         elif isinstance(value, tuple) and value[0] == review._SAME_SONG:
@@ -387,6 +392,7 @@ def song_case_json(case) -> dict:
         "looks_like_from": case.suggested_from,
         "looks_like_doubt": case.reading_doubt,
         "may_be": {**_song(case.possible[0]), "why": case.possible[1]} if case.possible is not None else None,
+        "may_be_doubt": case.possible_doubt,
         "full_album_offer": {True: "first", None: "offered", False: "no"}[full_album_offer(case)],
         "files": _files(case), "auto_note": case.auto_note,
         "options": _options_json(song_request_options(case)),
@@ -410,7 +416,9 @@ def _song_answer(case, answer: dict):
         artist, title = str(answer.get("artist") or "").strip(), str(answer.get("title") or "").strip()
         if not (artist and title):
             raise CliError("correct: both the artist and the title are needed", code="bad_answer")
-        return artist, title, full_album_offer(case) is not False and bool(answer.get("full_album"))
+        # An explicit "full_album": true is the owner's answer even where the
+        # review doesn't offer one (it was dropped unsaid, 2026-12-11)
+        return artist, title, bool(answer.get("full_album"))
     artist, title = options[key]["value"][1]
     return artist, title, False
 
@@ -573,8 +581,10 @@ def list_cases(lookups: bool = True) -> dict:
         open_songs = [c for c in songs if c.pending]
         ir.load_case_checks(open_songs, INBOX_CHECK_MAX_AGE_HOURS)
         mb = MusicBrainzLookups()
+        names, titles = ArtistNames(session), TitleIndex(session)
         for case in open_songs:
             if lookups:
+                offer_named_song(case, names, titles)
                 suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, mb)
             result["cases"].append(song_case_json(case))
         albums = collect_album_request_cases(session, readable)
@@ -680,8 +690,10 @@ def answer(path: str, fill_missing=None) -> dict:
         submit_global_database_session()  # the videos of requested songs found in the database
         approved = []
         mb = MusicBrainzLookups()
+        names, titles = ArtistNames(session), TitleIndex(session)
         for case in [c for c in songs if c.pending and c.key in wanted]:
             ir.load_case_checks([case], INBOX_CHECK_MAX_AGE_HOURS)
+            offer_named_song(case, names, titles)
             suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, mb)
 
             def apply_song(given, case=case):
