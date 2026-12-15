@@ -410,7 +410,31 @@ def run_unattended_steps(keys) -> list:
                 _undo_unsaved_changes()
                 del taken[before:]
                 flog(f"Automation: {label} failed: {exc!r}")
+        _answer_pending_by_rules(taken)
     return taken
+
+
+def _answer_pending_by_rules(taken: list) -> None:
+    """The pending questions a rule takes by now (pending_review.apply_rules()),
+    reported with what the steps took."""
+    from utils.database.database_sessions import close_global_database_sessions, open_and_set_global_database_sessions
+    from utils.ui.pending_review import _rows, apply_rules, step_label
+    from utils.ui.prompts import Taken
+    before, opened = len(taken), not get_global_database_sessions()
+    try:
+        session, _ = open_and_set_global_database_sessions()
+        for question, value, rule, owner, facts in apply_rules(session):
+            taken.append(Taken(step_label(question.step), f"{question.label}: {value}  [rule: {owner or rule}]",
+                               rule, owner, facts, _rows(session, question)))
+        submit_global_database_session()
+        settle(taken[before:])
+    except Exception as exc:
+        _undo_unsaved_changes()
+        del taken[before:]
+        flog(f"Automation: answering pending questions by rules failed: {exc!r}")
+    finally:
+        if opened:  # not left for whatever runs next to queue its marks on
+            close_global_database_sessions(commit=False)
 
 
 def forget_done_steps():

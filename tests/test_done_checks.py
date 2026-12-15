@@ -332,3 +332,69 @@ def test_the_old_markers_and_lists_move_in_once(tmp_path, monkeypatch):
     assert [n for (n,) in tags.execute("SELECT name FROM tags ORDER BY id")] == ["workout", "Chill"]
     assert tags.execute("SELECT count(*) FROM song_tags").fetchone() == (2,)
     tags.close()
+
+
+# ==================== answering pending questions by rules ====================
+
+def _rules(monkeypatch, user_rules=(), rules=None):
+    from utils.common import automation_settings
+    monkeypatch.setattr(automation_settings, "_config",
+                        lambda: {"user_rules": list(user_rules), "rules": rules or {}})
+
+
+def _owner_rule(question, fact, op, value):
+    return {"name": "mine", "question": question, "on": True,
+            "conditions": [{"fact": fact, "op": op, "value": value}]}
+
+
+def test_a_question_keeps_its_rule_and_facts_and_a_rule_added_later_answers_it(session, monkeypatch):
+    # Asked unattended with no rule taking it: kept with the rule and facts
+    # it was asked with (migration 0003), so the owner's rule added later
+    # answers it - the timer, the menu and mdcli `pending rules`
+    from utils.ui import pending_review, prompts
+    near, far = _songs(session, "Near", "Far")
+    near.year = far.year = 2020
+    session.commit()
+    facts = {near.id: {"years_later": 1}, far.id: {"years_later": 30}}
+    _rules(monkeypatch)
+    with prompts.unattended():
+        prompts.tick_items("Fix the years?", [near, far], lambda s: s.title, checked=True, rule="stored_years",
+                           facts=lambda s: facts[s.id],
+                           later=lambda s: done_checks.Question("stored_years", [s.id], s.title, "Year?",
+                                                                proposals=[("2019", 2019)], saves="year_change"))
+    asked = {q.label: q for q in done_checks.pending_questions("stored_years")}
+    assert (asked["Near"].rule, asked["Near"].facts) == ("stored_years", {"years_later": 1})
+
+    assert pending_review.apply_rules(session) == []  # no rule takes it yet
+
+    _rules(monkeypatch, [_owner_rule("stored_years", "years_later", "<=", 2)])
+    answered = pending_review.apply_rules(session)
+    session.commit()
+    assert [(q.label, value, rule, by) for q, value, rule, by, _ in answered] == [("Near", 2019, "stored_years", "mine")]
+    assert (near.year, far.year) == (2019, 2020)
+    assert [q.label for q in done_checks.pending_questions("stored_years")] == ["Far"]
+    assert near.id in _stored("stored_years")
+
+
+def test_a_genre_question_takes_what_its_album_shares_by_now(session, monkeypatch):
+    # Left while the album's songs were all being looked up at once: the
+    # album's genres are read again, the built-in rule taking them when on
+    from utils.ui import genre_review, pending_review
+    monkeypatch.setattr(genre_review, "load_misses", lambda: {})
+    artist = Artist(name="Band")
+    album = Album(title="Record", artist=artist)
+    songs = [Song(title=t, artist=artist, album="Record", album_entry=album) for t in ("One", "Two", "Three", "Four")]
+    session.add_all([album, *songs])
+    session.commit()
+    done_checks.ask_later([done_checks.Question("genres", [songs[0].id], "Band - One", "Genre?",
+                                                proposals=[("pop", "pop")], saves="genre")])
+    _rules(monkeypatch, rules={"genres_album_songs": True})
+    assert pending_review.apply_rules(session) == []  # the album's songs have no genre yet
+
+    for song in songs[1:]:
+        song.genre = "indie rock"
+    session.commit()
+    answered = pending_review.apply_rules(session)
+    session.commit()
+    assert [(value, rule, by) for _, value, rule, by, _ in answered] == [("indie rock", "genres_album_songs", None)]
+    assert songs[0].genre == "indie rock" and done_checks.pending_questions("genres") == []

@@ -254,7 +254,7 @@ def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
     the automation log."""
     answer = _yes_no(message, rule, about, facts, subject)
     if answer is not True:
-        leave_for_later(later)
+        leave_for_later(_with_facts(question, facts, rule) for question in (later or ()))
     return answer
 
 
@@ -296,8 +296,21 @@ def tick_items(question: str, items: list, label, checked=False, rule: str | Non
     picked = _tick(question, items, label, checked, rule, facts)
     if later is not None:
         chosen = {id(item) for item in picked or ()}
-        leave_for_later(later(item) for item in items if id(item) not in chosen)
+        leave_for_later(_with_facts(later(item), facts(item) if facts else None, rule)
+                        for item in items if id(item) not in chosen)
     return picked
+
+
+def _with_facts(question, facts: dict | None, rule: str | None):
+    """A question kept for the owner, with the facts and rule it was asked
+    under when its step gave none: a rule the owner adds later can still
+    answer it (pending_review.apply_rules())."""
+    if question is not None:
+        if question.facts is None and facts:
+            question.facts = facts
+        if question.rule is None and rule:
+            question.rule = rule
+    return question
 
 
 def _tick(question, items, label, checked, rule, facts) -> list | None:

@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = pending.add_subparsers(dest="action", required=True, parser_class=_Parser)
     sub.add_parser("list", help="every question waiting, with its proposals and answers")
     sub.add_parser("answer", help="apply an answers file").add_argument("answers", help="the answers JSON file")
+    sub.add_parser("rules", help="answer the questions the automation's rules take by now")
 
     song = groups.add_parser("song", help="Manual management of songs")
     sub = song.add_subparsers(dest="action", required=True, parser_class=_Parser)
@@ -148,6 +149,8 @@ def _dispatch(args) -> dict:
         return requests.answer(args.answers, fill_missing=False if args.no_fill else None)
     if key[0] == "pending":
         from agent_cli import pending
+        if key[1] == "rules":
+            return pending.apply_rules()
         return pending.list_questions() if key[1] == "list" else pending.answer(args.answers)
     if key == ("song", "show"):
         return editing.song_show(args.id)

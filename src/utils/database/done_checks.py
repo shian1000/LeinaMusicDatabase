@@ -128,15 +128,16 @@ def _apply(conn, op) -> None:
             # Asked again about the same items: the newer question, keeping
             # what an older one proposed when this one proposes nothing
             conn.execute("INSERT INTO pending_questions (step, kind, item_ids, label, question, saves, proposals, "
-                         "typed, facts, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                         "typed, facts, rule, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                          "ON CONFLICT (step, kind, item_ids) DO UPDATE SET label = excluded.label, "
                          "question = excluded.question, saves = excluded.saves, typed = excluded.typed, "
                          "proposals = CASE WHEN excluded.proposals = '[]' THEN proposals ELSE excluded.proposals END, "
-                         "facts = COALESCE(excluded.facts, facts), asked_at = excluded.asked_at",
+                         "facts = COALESCE(excluded.facts, facts), rule = COALESCE(excluded.rule, rule), "
+                         "asked_at = excluded.asked_at",
                          (step, kind, json.dumps(ids), q.label, q.question, q.saves,
                           json.dumps([list(p) for p in q.proposals], ensure_ascii=False, default=str),
                           int(q.typed), json.dumps(q.facts, ensure_ascii=False, default=str) if q.facts else None,
-                          now))
+                          q.rule, now))
         elif what == "settle":
             conn.execute("DELETE FROM pending_questions WHERE step = ? AND kind = ? AND item_ids = ?",
                          (step, kind, json.dumps(ids)))
@@ -236,6 +237,7 @@ class Question:
     proposals: list = field(default_factory=list)
     typed: bool = False
     facts: dict | None = None
+    rule: str | None = None  # the AUTOMATION_QUESTIONS key it was asked under
     id: int | None = None  # its row, once stored
     asked_at: str | None = None
 
@@ -263,13 +265,13 @@ def settle(question: Question, session=None) -> None:
 def _read_questions(conn, step=None, kind=None) -> list[Question]:
     try:
         rows = conn.execute("SELECT id, step, kind, item_ids, label, question, saves, proposals, typed, facts, "
-                            "asked_at FROM pending_questions WHERE (? IS NULL OR step = ?) AND (? IS NULL OR kind = ?) "
+                            "asked_at, rule FROM pending_questions WHERE (? IS NULL OR step = ?) AND (? IS NULL OR kind = ?) "
                             "ORDER BY id", (step, step, kind, kind)).fetchall()
     except sqlite3.OperationalError:  # not migrated yet: none
         return []
     return [Question(step=row[1], kind=row[2], ids=json.loads(row[3]), label=row[4], question=row[5], saves=row[6],
                      proposals=[tuple(p) for p in json.loads(row[7] or "[]")], typed=bool(row[8]),
-                     facts=json.loads(row[9]) if row[9] else None, id=row[0], asked_at=row[10])
+                     facts=json.loads(row[9]) if row[9] else None, id=row[0], asked_at=row[10], rule=row[11])
             for row in rows]
 
 

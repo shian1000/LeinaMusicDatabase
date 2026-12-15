@@ -87,3 +87,16 @@ def answer(path: str) -> dict:
                 raise CliError(str(exc), code="bad_answer") from exc
             results.append({"id": question.id, "label": question.label, "done": done})
         return {"answered": results, "left": len(questions) - len(results)}
+
+
+def apply_rules() -> dict:
+    """The questions a rule takes by now (pending_review.apply_rules()),
+    answered and saved: the owner's rules on their facts, a genre the
+    album's / artist's other songs share by now."""
+    from utils.ui.pending_review import apply_rules as answer_by_rules, count_pending
+
+    with database(write=True) as session:
+        taken = answer_by_rules(session)
+        answered = [{"id": question.id, "label": question.label, "value": value, "rule": rule, "by": owner}
+                    for question, value, rule, owner, _ in taken]
+    return {"answered": answered, "left": count_pending()}  # after the commit

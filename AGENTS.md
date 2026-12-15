@@ -531,8 +531,10 @@ non-trivial work in that area.
   the timer / `run-all` with no rule or answer taking it (owner, 2026-12-03): kept with the label,
   question, proposals (label, value), whether a value may be typed, the facts and `saves` (how an
   answer is saved, `utils/ui/pending_review.SAVES`; None = the step asks it again). `done_ids()`
-  counts them, so the step neither asks nor looks the item up again (nor does a rule added
-  later reach them: send them back with "again", 2026-12-08); Manage database → "Pending
+  counts them, so the step neither asks nor looks the item up again; a question keeps the `rule`
+  and `facts` it was asked with (migration 0003), and `pending_review.apply_rules()` - the timer after its
+  steps, the menu's start, mdcli `pending rules` - answers those a rule turned on or added later takes
+  (genres: the album / artist agreement read again); Manage database → "Pending
   questions (N)" (`pending_review.py`, mdcli `pending`) answers them through the step's own saves
   (`apply_answer()`: save + `settle()` = mark done, dismiss = mark, "again" = `forget()`); a
   question whose value got filled in since, or whose items are gone, settles itself when read.

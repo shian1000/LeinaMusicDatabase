@@ -4,8 +4,8 @@
 # after normalize(): lowercase, no accents, "ł" as "l" (so "gowno", not "gówno").
 # A word masked with asterisks ("f*ck", "Pe****** D***") counts anyway.
 # One entry per line, under the section saying how it's matched. Left out on
-# purpose: "sex", "dick" ("Sex on Fire", "Moby Dick"); "shit" only starts a
-# word - inside one it's romanised Japanese ("kakushite").
+# purpose: "sex", "dick" ("Sex on Fire", "Moby Dick"); "shit" and "piss" (the
+# owner, 2026-12-15: too mild to keep an artist off the showcase).
 
 [anywhere in a word]
 kurw
@@ -20,14 +20,9 @@ motherf
 asshole
 arsehole
 wank
-bullshit
-dipshit
-horseshit
 
 [start of a word]
-shit
 cunt
-piss
 whore
 slut
 nigg

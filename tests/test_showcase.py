@@ -49,14 +49,14 @@ def _artist(session, name, hidden=0):
     ("Smack My Bitch Up", ["bitch"]),
     ("Przepierdoliłem kupę siana", ["przepierdolilem"]),  # a stem inside a word, "ł" read as "l"
     ("Gówno prawda", ["gowno"]),
-    ("Talk My Shit", ["shit"]),
+    ("Talk My Shit", []),  # "shit" and "piss" are off the list (owner, 2026-12-15)
+    ("Territorial Pissings", []),
     ("Twoja dupa w Hannoverze", ["dupa"]),
     ("Pe****** D***", ["pe******", "d***"]),  # masked words count
     ("f*ck you", ["f*ck"]),
     ("Sex on Fire", []),
     ("You Sexy Thing", []),
     ("Moby Dick", []),
-    ("namida wo kakushite", []),  # "shit" only at a word's start
     ("Assassin", []),  # "ass" only as a whole word
     ("Song*", []),  # a footnote, not a masked word
     ("*PAPIERY AKTUALNE*", []),

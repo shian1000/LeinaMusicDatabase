@@ -78,6 +78,12 @@ checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `pro
   saved. Answers `answered` (`id`, `label`, `done`) and `left`. Saved through the menu's own
   `pending_review.apply_answer()`: the step's save (`edit_db_entry()`, `set_song_genre()`,
   `set_latin_form()`, `save_lyrics()`, ...), then the item marked done by its step.
+- `pending rules` - answers the open questions the automation's rules take by now
+  (`pending_review.apply_rules()`, also run by the timer after its steps and at the start of the menu's
+  "Pending questions"): a question keeps the `rule` and `facts` it was asked with (checks.db migration
+  0003), so a rule turned on or one of "My rules" added later reaches it; a genre question's album /
+  artist agreement is read again from the database. Answers `answered` (`id`, `label`, `value`, `rule`,
+  `by`) and `left`.
 
 ## Requests (Manage database → "Resolve new requests")
 

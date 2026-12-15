@@ -216,6 +216,73 @@ def apply_answer(session, question: Question, answer, value=None) -> str:
     return "saved"
 
 
+def apply_rules(session) -> list[tuple]:
+    """The open questions a rule takes now, answered and saved: the owner's
+    rules (Settings -> "Automation" -> "My rules") on the facts the question
+    was asked with, and for a song without a genre what its album's or
+    artist's other songs share by now (genres_album_songs /
+    genres_artist_songs, the built-in rule too when it is on) - a question
+    left while the album's songs were all being looked up at once is
+    answered once the rest have genres. Returns (question, value, rule, the
+    owner's rule's name or None for a built-in one, facts) each; the caller
+    commits."""
+    from utils.common.automation_settings import rule_on, user_rule_taking
+    taken, genres = [], None
+    for question in open_questions(session, settle_stale=False):
+        if question.saves not in SAVES:
+            continue
+        offers = []
+        if question.step == "genres":
+            genres = genres or _GenreRefresh(session)
+            offers = genres.offers(question, _rows(session, question))
+        elif question.rule and question.facts and question.proposals:
+            offers = [(question.rule, question.facts, question.proposals[0][1], False)]
+        for rule, facts, value, built_in in offers:
+            by = "" if built_in and rule_on(rule) else user_rule_taking(rule, facts)
+            if by is not None:
+                apply_answer(session, question, "save", value)
+                taken.append((question, value, rule, by or None, facts))
+                break
+    return taken
+
+
+class _GenreRefresh:
+    """The genre offers of pending genre questions, from the database as it
+    is now (genre_review's album / artist lists and the unsure one's facts)."""
+
+    def __init__(self, session):
+        from utils.database.genres import album_genres, artist_genres
+        from utils.ui.genre_review import load_misses
+        from config.constants import GENRE_ALBUM_SONGS_MISSES, GENRE_ARTIST_SONGS_MISSES
+        self.albums, self.artists = album_genres(session), artist_genres(session)
+        misses = load_misses()
+        self.album_turned_down = misses.get(GENRE_ALBUM_SONGS_MISSES, set())
+        self.artist_turned_down = misses.get(GENRE_ARTIST_SONGS_MISSES, set())
+
+    def offers(self, question: Question, songs: list) -> list:
+        from config.constants import GENRE_ALBUM_MIN_SONGS, GENRE_ARTIST_MIN_SONGS, GENRE_ARTIST_TICK_SHARE
+        from utils.database.genres import artist_genre_proposal
+        from utils.ui.genre_review import _artist_agreement
+        if len(songs) != 1:
+            return []
+        song, offers = songs[0], []
+        if song.album_id and song.id not in self.album_turned_down and (proposal := artist_genre_proposal(
+                self.albums.get((song.album_id, song.artist_id)), GENRE_ALBUM_MIN_SONGS)):
+            genres, share, count = proposal
+            offers.append(("genres_album_songs", {"genres": genres, "album_songs": count, "share": round(share, 3)},
+                           genres, share >= GENRE_ARTIST_TICK_SHARE))
+        if song.id not in self.artist_turned_down and (proposal := artist_genre_proposal(
+                self.artists.get(song.artist_id))):
+            genres, share, count = proposal
+            offers.append(("genres_artist_songs", {"genres": genres, "artist_songs": count, "share": round(share, 3)},
+                           genres, count >= GENRE_ARTIST_MIN_SONGS and share >= GENRE_ARTIST_TICK_SHARE))
+        if question.rule and question.facts and question.proposals:
+            value = question.proposals[0][1]
+            facts = {**question.facts, **_artist_agreement(self.artists.get(song.artist_id), value)}
+            offers.append((question.rule, facts, value, False))
+        return offers
+
+
 def count_pending() -> int:
     """For the menu label (no session: the stale ones count until opened)."""
     return len(pending_questions())
@@ -298,6 +365,11 @@ def review_pending_questions(run_step=None) -> None:
     """The menu: the steps with questions waiting, then one step's.
     `run_step(key)`: runs a Run all step (offered after "ask again")."""
     session, _ = open_and_set_global_database_sessions()
+    taken = apply_rules(session)
+    submit_global_database_session()
+    if taken:
+        say(f"{len(taken)} question(s) answered by your rules: " + "; ".join(
+            f"{question.label} -> {value}" for question, value, *_ in taken[:5]) + (" ..." if len(taken) > 5 else ""))
     while True:
         questions = open_questions(session)
         submit_global_database_session()  # the stale ones settled
