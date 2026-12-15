@@ -549,7 +549,10 @@ non-trivial work in that area.
   its `info`, never `event.contains()`, which goes by `id()` like the factories' check below). A song whose
   title or main artist changes, an artist renamed (and its songs), an album retitled lose their
   marks at that commit (`_after_flush()`; synonyms only the artist's, a song's album text only the
-  album steps'); the step that made the change marks after it and keeps its own. Every artist
+  album steps'); the step that made the change marks after it and keeps its own - so a step
+  proposing a value another step turns straight back (spell check's MusicBrainz quotes, which
+  Clean names drops) loops on every timer run: compare the proposal after `sanitize_field(...,
+  "stored")` first, as `check_spelling_menu()` does. Every artist
   merge forgets both artists' songs (`merge_artist_synonyms()`), new lyrics forget the song's
   Languages mark (`save_lyrics()`). `forget_when_changed(step, fingerprint(...))`: Clean names'
   marks hold while Settings → "Name cleanup"'s switches stay, the showcase step's while its word
@@ -1439,7 +1442,9 @@ non-trivial work in that area.
   Artist actions → Edit (= Manual management → "Edit artist") (renaming onto an existing name offers a merge). Spell check and Clean names
   never rename an artist onto a name another artist already has (`artist_change.has_artist_twin()`):
   that rename is held and asked at the end with the same merge offer
-  (`review_held_artist_renames()`). `edit_db_entry()` changes only `EDITABLE_SONG_FIELDS` /
+  (`review_held_artist_renames()`); unattended no rule takes it - spell check leaves it in the
+  pending questions without rule or facts (a "case only" rule took "Beck" -> "BECK", another
+  artist, on every run of 2026-12-11..15, reported as done while nothing was saved). `edit_db_entry()` changes only `EDITABLE_SONG_FIELDS` /
   `EDITABLE_ARTIST_FIELDS` (anything else is reported, not "Updated"); the editor offers only those. "Swap title and artist
   names" (`swap_titles_and_artist_names()`, the single-song editor and Song actions share it)
   renames the artist row only when it has no other song, or when the user picks "for all its

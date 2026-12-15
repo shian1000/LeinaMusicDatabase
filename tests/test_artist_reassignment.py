@@ -759,6 +759,63 @@ def test_spell_check_doesnt_propose_a_case_only_change(session, monkeypatch):
     assert tagged == [song.id]  # checked: nothing left to ask
 
 
+def _unattended_spell_check(session, monkeypatch, md, song, corrected):
+    """check_spelling_menu() for `song` as the timer runs it, every built-in
+    rule on; returns (songs marked, questions left for later)."""
+    from utils.ui import prompts
+    from utils.database import database_sessions
+    from utils.database import done_checks
+    tagged, later = [], []
+    monkeypatch.setattr(md, "get_songs_from_db_session", lambda *a: [song])
+    monkeypatch.setattr(md, "done_ids", lambda step: set())
+    monkeypatch.setattr(md, "mark_done", lambda step, ids: tagged.extend(ids))
+    monkeypatch.setattr(md, "_find_local_spellcheck_match", lambda s: None)
+    monkeypatch.setattr(md, "is_full_album", lambda s: False)
+    monkeypatch.setattr(md, "submit_global_database_session", session.flush)
+    monkeypatch.setattr(md, "check_spelling", lambda a, t: {"found": True, **corrected})
+    monkeypatch.setattr(md, "_MENU_SPELLCHECK_CACHE", {})
+    monkeypatch.setattr(prompts, "rule_on", lambda key: True)
+    monkeypatch.setattr(done_checks, "ask_later", lambda questions: later.extend(questions))
+    monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", (session, None))
+    with prompts.unattended():
+        md.check_spelling_menu()
+    return tagged, later
+
+
+def test_spell_check_never_lets_a_rule_rename_onto_another_artists_name(session, monkeypatch):
+    # 2026-12-11..15: "Beck" -> "BECK" (the Japanese band) taken by a rule
+    # every run, the merge skipped, the song never marked nor left for later
+    import menu.main_menu  # noqa: F401
+    import importlib
+    md = importlib.import_module("menu.main_menu.enter_database.manage_database")
+    beck = _artist(session, "Beck")
+    _artist(session, "BECK")
+    song = _song(session, "Loser", beck)
+
+    tagged, later = _unattended_spell_check(session, monkeypatch, md, song,
+                                            {"corrected_artist": "BECK", "corrected_title": "Loser"})
+
+    assert song.artist is beck and beck.name == "Beck"
+    assert tagged == []
+    # Waits for the owner, with nothing a rule could take it by later
+    assert [(q.saves, q.rule, q.facts) for q in later] == [("artist_name", None, None)]
+
+
+def test_spell_check_doesnt_propose_what_clean_names_takes_back(session, monkeypatch):
+    # Porcupine Tree, 2026-12-12..15: MusicBrainz's quotes added, Clean names
+    # removed them, the spell check mark forgotten - every run again
+    import menu.main_menu  # noqa: F401
+    import importlib
+    md = importlib.import_module("menu.main_menu.enter_database.manage_database")
+    song = _song(session, "Light Mass Prayers", _artist(session, "Porcupine Tree"))
+
+    tagged, later = _unattended_spell_check(session, monkeypatch, md, song, {
+        "corrected_artist": "Porcupine Tree", "corrected_title": "\u201cLight Mass Prayers\u201d"})
+
+    assert song.title == "Light Mass Prayers"
+    assert tagged == [song.id] and later == []
+
+
 def test_spell_check_proposes_only_the_real_fix_of_a_title(session, monkeypatch):
     # The Dumplings, 2026-12-03: the diacritic fix taken, MusicBrainz's added comma not
     import menu.main_menu  # noqa: F401
