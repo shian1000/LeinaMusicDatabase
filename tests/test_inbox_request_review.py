@@ -384,6 +384,44 @@ def test_a_remix_stays_first_for_a_song_that_is_one(env, monkeypatch):
     assert env["answers"].selects[-1][1][0] == "Use Leina Radio's link (remix1)"
 
 
+def test_a_concert_recording_by_its_date_comes_after_our_link(env, monkeypatch, capsys):
+    # 2026-12-15: Myslovitz - "Wszystkie narkotyki świata": a fan's concert
+    # upload, no "live" in its title, was offered first for the studio song
+    _checked_as(monkeypatch, "ours1", plays={"gig1": True, "ours1": True})
+    _request(env["inbox"], "2026-10-14_09-00-00_001.db",
+             found=[(4602, "Losing Sleep", "gig1", "Band - Losing Sleep - NOWOŚĆ 2021 -  Forty Kleparz 04.07.2021")])
+    env["answers"].add(REVIEW_LABEL, review._SKIP)
+
+    review.resolve_new_requests()
+
+    titles = env["answers"].selects[-1][1]
+    assert titles[0] == "Use the link our search found (ours1)"
+    assert "Use Leina Radio's link (gig1) - its title names a live (04.07.2021), the song isn't one" in titles
+
+
+def test_a_live_song_puts_first_the_video_naming_it_and_shows_its_marker(env, monkeypatch, capsys):
+    # 2026-12-15: Alabama Shakes - "Gimme All Your Love", a live version:
+    # our search's "(Official Audio)" looked right, Leina Radio's live one was
+    env["songs"][4602].version_kind = "live"
+    env["songs"][4602].version_label = "Live from the Artists Den"
+    env["session"].commit()
+    _checked_as(monkeypatch, "ours1", plays={"live1": True, "ours1": True},
+                videos={"ours1": {"title": "Losing Sleep (Official Audio)", "channel": "BandVEVO"}})
+    _request(env["inbox"], "2026-10-14_09-00-00_001.db",
+             found=[(4602, "Losing Sleep", "live1", "Losing Sleep (Live from the Artists Den)")])
+    env["answers"].add(REVIEW_LABEL, review._SKIP)
+
+    review.resolve_new_requests()
+
+    titles = env["answers"].selects[-1][1]
+    assert titles[0] == "Use Leina Radio's link (live1)"
+    assert ("Use the link our search found (ours1) - its title doesn't say live, the song is that version"
+            in titles)
+    out = capsys.readouterr().out
+    assert "Losing Sleep (Live from the Artists Den)" in out.split("Leina Radio:")[0]
+    assert "doesn't say live, the song is that version" in out.split("Our search:")[1]
+
+
 def test_every_link_shows_its_youtube_title_and_channel(env, monkeypatch, capsys):
     # Owner, 2026-12-03: next to Leina Radio's link only the request's title,
     # next to our search's nothing

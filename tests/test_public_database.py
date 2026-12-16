@@ -191,23 +191,29 @@ def test_check_refuses_markers(built):
 
 @pytest.mark.parametrize("value", [
     "/home/someone/Music/a.mp3", "x /media/drive/Shared", "smb://nas/music", "file:///tmp/a", "C:\\Users\\a",
-    "d:/music", "\\\\server\\share\\a", "~/Music",
+    "d:/music", "\\\\server\\share\\a", "~/Music", "C:\\Users\\x\\Music\\a.mp3", "D:/Muzyka/a.mp3",
 ])
 def test_check_refuses_a_value_looking_like_a_local_path(built, value):
     _change(built / "music.db", f"UPDATE artists SET synonyms = '{value}'")
     problems = pe.check_public_database(built / "music.db", pe.MUSIC_SPEC, local_paths=[])
-    assert problems == ["music.db: artists.synonyms has a value that looks like a local path"]
+    assert problems == ["music.db: artists.synonyms of #1 looks like a local path"]
     assert value not in problems[0]
 
 
 def test_check_refuses_this_machines_own_folder(built):
     _change(built / "music.db", "UPDATE songs SET album = 'stuff in /srvdata/library/x'")
     problems = pe.check_public_database(built / "music.db", pe.MUSIC_SPEC, local_paths=["/srvdata/library"])
-    assert problems == ["music.db: songs.album has a value that looks like a local path"]
+    assert problems == ["music.db: songs.album of #1 looks like a local path"]
+
+
+def test_check_names_at_most_ten_rows(built):
+    _change(built / "music.db", *(f"INSERT INTO artists (id, name) VALUES ({n}, '/home/x/{n}')" for n in range(2, 14)))
+    problems = pe.check_public_database(built / "music.db", pe.MUSIC_SPEC, local_paths=[])
+    assert problems == ["music.db: artists.name of #2, #3, #4, #5, #6, #7, #8, #9, #10, #11 and 2 more looks like a local path"]
 
 
 @pytest.mark.parametrize("value", ["AC/DC", "Re:Zero", "https://open.spotify.com/album/x", "Love/Hate (Remix)",
-                                   "Part 1: Intro", "24/7", "N/A"])
+                                   "Part 1: Intro", "24/7", "N/A", "B:/ Start Up", "B:/ Shut down/Depression"])
 def test_ordinary_text_isnt_a_path(value):
     assert not pe.looks_like_local_path(value)
 
@@ -224,7 +230,7 @@ def test_check_reports_a_broken_file(built):
 
 def test_a_failed_check_raises_and_says_why(sources, tmp_path, monkeypatch):
     monkeypatch.setattr(pe, "_local_path_strings", lambda: ["Back in Black"])
-    with pytest.raises(pe.ExportError, match="songs.album has a value that looks like a local path"):
+    with pytest.raises(pe.ExportError, match="songs.album of #1 looks like a local path"):
         pe.export_public_databases(sources, tmp_path)
 
 

@@ -29,9 +29,10 @@ from utils.common.debug import LOG_BACKUP_COUNT, LOG_MAX_BYTES, flog
 from utils.common import trace
 from settings import Settings
 from config.constants import (
-    FULL_ALBUM_MIN_DURATION_S, NO_VIDEO_SENTINEL, PROJECT_ROOT, YOUTUBE_REGION, YTDLP_SEARCH_TIMEOUT,
+    FULL_ALBUM_MIN_DURATION_S, NO_VIDEO_SENTINEL, PROJECT_ROOT, VERSION_KIND_LABELS, VERSION_OTHER, YOUTUBE_REGION, YTDLP_SEARCH_TIMEOUT,
 )
 from utils.database.song_kinds import strip_full_album_marker
+from utils.common.version_names import read_version, video_names_version
 import json
 from utils.common.artist_credits import split_synonyms
 
@@ -1006,6 +1007,13 @@ def score_result(
         relevance = title_similarity = 0.0
     if any(_keyword_present(kw, candidate_title.lower()) for kw in NOT_THE_SONG_KEYWORDS):
         relevance = 0.0
+    # A version asked for (its marker in `title`, project_names.search_title()) is only an
+    # upload naming that kind, in its title or tags: Alabama Shakes' live "Gimme All Your
+    # Love" found the studio "(Official Audio)", 2026-12-15. A plain "version" narrows nothing
+    asked = read_version(title)
+    if asked and asked.kind != VERSION_OTHER and not video_names_version(
+            f"{candidate_title} {' '.join(tags or [])}", asked.kind):
+        relevance = 0.0
 
     channel_clean = _relevance_text(channel)
     multi_main = bool(main_artists) and len(main_artists) > 1
@@ -1335,6 +1343,11 @@ def _alternative_titles(title: str, language: str | None, title_latin: str | Non
     alternatives = []
     if is_transliterable(language):
         alternatives.append(transliterate(title, language))
+    asked = read_version(title)
+    if asked and title_latin and read_version(title_latin) is None:
+        # A version's marker (search_title()) goes with the Latin form too, or score_result()
+        # would take the studio upload there
+        title_latin = f"{title_latin} ({asked.label or VERSION_KIND_LABELS[asked.kind]})"
     alternatives.append(title_latin)
     seen, result = {normalize(title)}, []
     for alt in alternatives:

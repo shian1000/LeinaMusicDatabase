@@ -5,9 +5,12 @@ the stored languages and artists' origins whose spelling isn't the one kept
 (languages.spelling_fixes()), all ticked.
 
 Fill missing data -> "Languages": the get_language() modules (Settings ->
-Discovery modules -> Languages) for the songs without one. The local ones (the
-stored lyrics read by langdetect) first for every such song, then the sites
-for at most max-songs-per-fetch of those still without a sure answer. Saved at
+Discovery modules -> Languages) for the songs without one - only once their
+lyrics are stored or every lyrics module on has answered for them, however
+long ago (_after_lyrics(); the rest wait for the Lyrics step, unmarked - owner,
+2026-12-15) - at most max-songs-per-fetch of them a run (the rest unmarked,
+taken next time). The local ones (the stored lyrics read by langdetect)
+first, then the sites for those still without a sure answer. Saved at
 once: what a site says, and a reading of the lyrics with LANGUAGE_DETECT_SURE
 in a language the artist isn't known not to sing. Asked at the end in one
 list: the other readings, what a never_sure source found (YouTube's audio
@@ -37,7 +40,8 @@ from utils.database.languages import (apply_spelling_fix, artist_languages, arti
                                       original_language, songs_missing_language, spelling_fixes, words_artist,
                                       words_basis)
 from utils.discoveries.discoveries_manager import discover_language, load_discovery_modules
-from utils.discoveries.discovery_settings import LANGUAGES
+from utils.database.lyrics_store import lyrics_db_session, songs_missing_lyrics
+from utils.discoveries.discovery_settings import LANGUAGES, LYRICS
 from utils.ui.prompts import ask_yes_no, stop_requested, tick_items, type_each, unattended_now
 
 
@@ -145,6 +149,24 @@ def _from_originals(songs: list) -> list:
     return left
 
 
+def _after_lyrics(session, songs: list) -> list:
+    """The songs whose lyrics are stored, or that every lyrics module on now
+    has answered for, however long ago (lyrics_store.songs_missing_lyrics()
+    with `retry` False): a language goes mainly by the words (owner,
+    2026-12-15). The rest wait for the Lyrics step, not marked done, so they
+    come back - whether that step runs or not; songs Lyrics never looks up
+    (full albums, no words) never wait."""
+    lyrics_modules = [module_id for module_id, _, _ in load_discovery_modules(LYRICS)]
+    if not lyrics_modules or not songs:
+        return songs
+    with lyrics_db_session() as lyrics_session:
+        waiting = {song.id for song, _ in songs_missing_lyrics(session, lyrics_session, lyrics_modules, songs=songs,
+                                                                retry=False)}
+    if waiting:
+        show(f"{len(waiting)} song(s) wait for the Lyrics step.")
+    return [song for song in songs if song.id not in waiting]
+
+
 def _look_up(songs: list, modules: list, counts: dict, guesses: dict, asked: list, undecided: dict) -> list:
     """Ask `modules` about `songs`, saving the sure answers; an unsure one
     goes into `guesses` (song id -> match, a later sure one replaces it), one
@@ -198,6 +220,12 @@ def fill_missing_languages() -> int:
     covers = len(pending)
     pending = _from_originals(pending)
     covers -= len(pending)
+    pending = _after_lyrics(session, pending)
+    max_songs = load_max_songs_per_fetch()
+    if len(pending) > max_songs:
+        # The rest stay unmarked: the next run takes them
+        show(f"Looking up the first {max_songs} (see Settings to change this).")
+        pending = pending[:max_songs]
     counts = artist_languages(session)
     local = [module for module in modules if getattr(module[2], "LOCAL", False)]
     online = [module for module in modules if module not in local]
@@ -205,12 +233,8 @@ def fill_missing_languages() -> int:
     asked_locally, asked_online = [], []
     try:
         left = _look_up(pending, local, counts, guesses, asked_locally, undecided) if local else pending
-        max_songs = load_max_songs_per_fetch()
         if online and left:
-            if len(left) > max_songs:
-                show(f"Asking the sites about the first {max_songs} of the {len(left)} left (see Settings to "
-                     f"change this).")
-            _look_up(left[:max_songs], online, counts, guesses, asked_online, undecided)
+            _look_up(left, online, counts, guesses, asked_online, undecided)
     except KeyboardInterrupt:
         show("\nStopped - what was found so far is kept.")
     asked = list({song.id: song for song in asked_locally + asked_online}.values())

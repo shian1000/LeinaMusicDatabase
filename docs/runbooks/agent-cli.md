@@ -98,7 +98,7 @@ checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `pro
 
 | `kind` | `case_id` | Data |
 | --- | --- | --- |
-| `dead_link` | `dead:<song id>:<dead video>` | `song`, `dead_video_id`, `videos` (Leina Radio's, our search's, those found bad before - each with `plays`, `stream`, `names_version_song_isnt`) |
+| `dead_link` | `dead:<song id>:<dead video>` | `song`, `dead_video_id`, `videos` (Leina Radio's, our search's, those found bad before - each with `plays`, `stream`, `names_version_song_isnt`, `version_warning` - why it may be another recording: it names a version the song isn't, or the song is a version it doesn't name) |
 | `found_link` | `found:<song id>` | as above, for a song without a link |
 | `field_correction` | `field:<table>:<row id>:<column>` | `field`, `leina_radio_had`, `now`, `correction`, `error`, `warnings`, `earlier_values` |
 | `song_request` | `song:<artist>\|<title>` (normalized) | `request` (artist, title, sources, length, album, year, YouTube / Spotify ids), `looks_like` (the "Looks like" readings) and `looks_like_from`, `may_be` (a song of the database it may be although nothing settled it: `id`, `artist`, `title`, `why` - else null), `may_be_doubt` (why `same_as` isn't first: the request names another known performer - else null), `full_album_offer` |

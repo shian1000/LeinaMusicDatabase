@@ -109,6 +109,34 @@ def test_score_result_remix_no_longer_outscores_official_video():
     assert myd_remix_score < official_video_score or myd_remix_score[2] < 2
 
 
+@pytest.mark.parametrize("candidate, accepted", [
+    ("Alabama Shakes - Gimme All Your Love (Official Audio)", False),
+    ("Alabama Shakes - Gimme All Your Love (Live from the Artists Den)", True),
+    ("Alabama Shakes - Gimme All Your Love - Forty Kleparz 04.07.2021", True),
+])
+def test_score_result_takes_for_a_version_only_an_upload_naming_it(candidate, accepted):
+    # 2026-12-15: the live version (#14239) got the studio "(Official Audio)"
+    relevance, _, _ = m.score_result(candidate, "Alabama Shakes", "Gimme All Your Love (live From the Artists Den)",
+                                     "AlabamaShakesVEVO")
+    assert (relevance > 0) is accepted
+
+
+def test_score_result_a_version_named_only_in_the_tags_counts():
+    relevance, _, _ = m.score_result("Gimme All Your Love", "Alabama Shakes", "Gimme All Your Love (Live)",
+                                     tags=["alabama shakes live"])
+    assert relevance > 0
+
+
+def test_a_versions_latin_title_is_retried_with_its_marker():
+    assert m._alternative_titles("Группа крови (Live)", None, "Gruppa krovi") == ["Gruppa krovi (Live)"]
+    assert m._alternative_titles("Группа крови", None, "Gruppa krovi") == ["Gruppa krovi"]
+
+
+def test_score_result_a_plain_version_marker_narrows_nothing():
+    relevance, _, _ = m.score_result("Toccata", "Bach", "Toccata (Best Version Ever)")
+    assert relevance > 0
+
+
 def test_search_video_ytdlp_does_not_pick_the_remix_for_foals_2001(monkeypatch):
     # Real yt-dlp candidate list for "Foals - 2001 audio" (channel via
     # "channel" field), with the reported Dan Carey Dub reupload added in —

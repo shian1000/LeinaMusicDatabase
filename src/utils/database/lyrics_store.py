@@ -215,9 +215,10 @@ def forget_lookups(session, song_id: int) -> None:
     session.query(ModuleMiss).filter(ModuleMiss.song_id == song_id).delete()
 
 
-def answered_modules(session, now: datetime | None = None, keys: dict | None = None) -> dict:
+def answered_modules(session, now: datetime | None = None, keys: dict | None = None, retry: bool = True) -> dict:
     """{song id: module ids not to ask for it} - those that rejected text came
-    from, and those that found nothing less than LYRICS_RETRY_DAYS ago; with
+    from, and those that found nothing less than LYRICS_RETRY_DAYS ago (any
+    time ago with `retry` False: every module that has answered); with
     `keys` ({song id: lyrics_key()}), only the answers about the name the
     song has now."""
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=LYRICS_RETRY_DAYS)).strftime(_TIME_FORMAT)
@@ -225,7 +226,7 @@ def answered_modules(session, now: datetime | None = None, keys: dict | None = N
     for miss in session.query(ModuleMiss):
         if miss.asked_as is not None and keys is not None and keys.get(miss.song_id) != miss.asked_as:
             continue
-        if miss.reason != LYRICS_MISS_NOT_FOUND or miss.checked_at > cutoff:
+        if not retry or miss.reason != LYRICS_MISS_NOT_FOUND or miss.checked_at > cutoff:
             answered.setdefault(miss.song_id, set()).add(miss.module_id)
     return answered
 
@@ -255,19 +256,21 @@ def album_instrumental_shares(music_session) -> dict[int, tuple[float, int]]:
     return {album_id: (instrumental / songs, songs) for album_id, (instrumental, songs) in counts.items()}
 
 
-def songs_missing_lyrics(music_session, lyrics_session, module_ids, now: datetime | None = None) -> list:
+def songs_missing_lyrics(music_session, lyrics_session, module_ids, now: datetime | None = None,
+                         songs: list | None = None, retry: bool = True) -> list:
     """[(song, the module ids still to ask for it)] by artist then title: songs
     without lyrics that some of `module_ids` hasn't answered for (under the
-    name the song has now); full albums
-    in one recording (songs.kind) and songs without words never."""
+    name the song has now); full albums in one recording (songs.kind) and
+    songs without words never. Of every song, or only of `songs`. With
+    `retry` False an answer however old counts (answered_modules()): the
+    songs whose lookup isn't finished, which Languages waits for."""
     with_lyrics = {song_id for (song_id,) in lyrics_session.query(SongLyrics.song_id)}
-    songs = (music_session.query(Song).join(Song.artist)
-             .filter((Song.kind.is_(None)) | (Song.kind != SONG_KIND_FULL_ALBUM))
-             .order_by(Artist.name, Song.title).all())
-    answered = answered_modules(lyrics_session, now, {song.id: lyrics_key(song) for song in songs})
+    if songs is None:
+        songs = music_session.query(Song).join(Song.artist).order_by(Artist.name, Song.title).all()
+    answered = answered_modules(lyrics_session, now, {song.id: lyrics_key(song) for song in songs}, retry)
     missing = []
     for song in songs:
-        if song.id in with_lyrics or is_instrumental(song):
+        if song.id in with_lyrics or is_instrumental(song) or song.kind == SONG_KIND_FULL_ALBUM:
             continue
         left = [m for m in module_ids if m not in answered.get(song.id, ())]
         if left:

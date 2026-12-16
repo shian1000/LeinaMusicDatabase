@@ -24,6 +24,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from config.constants import PUBLIC_CHECK_ROWS_NAMED
 from settings import Settings
 from musicdatabase_core.file_tools import connect_read_only
 
@@ -83,11 +84,13 @@ TAG_SPEC = DatabaseSpec("tag.db", {
 })
 
 # Text that looks like a path on some computer. Song titles do have slashes
-# ("AC/DC"), so only well-known roots, URI schemes and drive letters count.
+# ("AC/DC"), so only well-known roots, URI schemes and drive letters count -
+# a drive letter only with a folder name right after it: Blank Banshee's
+# "B:/ Start Up" is a title.
 _PATH_PATTERNS = [
     re.compile(r"(^|[^A-Za-z0-9])/(home|media|mnt|run/media|Users|root|tmp|var|srv|Volumes)/"),
     re.compile(r"\b(smb|file|nfs|sftp):/", re.IGNORECASE),
-    re.compile(r"(^|[^A-Za-z])[A-Za-z]:[\\/]"),
+    re.compile(r"(^|[^A-Za-z])[A-Za-z]:[\\/][^\s\\/]"),
     re.compile(r"^\\\\[^\\]+\\"),
     re.compile(r"(^|[\s\"'(])~/"),
 ]
@@ -210,12 +213,15 @@ def check_public_database(path: Path, spec: DatabaseSpec, local_paths=None) -> l
                 if count:
                     problems.append(f"{spec.name}: {table} has {count} row(s) that should have been left out")
             for column in columns:
-                for value, in conn.execute(
-                        f"SELECT DISTINCT {_q(column)} FROM {_q(table)} WHERE typeof({_q(column)}) = 'text'"):
-                    if looks_like_local_path(value, local_paths):
-                        # The value itself isn't logged - it may be the private path
-                        problems.append(f"{spec.name}: {table}.{column} has a value that looks like a local path")
-                        break
+                rows = [row_id for row_id, value in conn.execute(
+                    f"SELECT rowid, {_q(column)} FROM {_q(table)} WHERE typeof({_q(column)}) = 'text' ORDER BY rowid")
+                    if looks_like_local_path(value, local_paths)]
+                if rows:
+                    # Only the row ids are named - the value itself may be the private path
+                    named = ", ".join(f"#{row_id}" for row_id in rows[:PUBLIC_CHECK_ROWS_NAMED])
+                    more = len(rows) - PUBLIC_CHECK_ROWS_NAMED
+                    problems.append(f"{spec.name}: {table}.{column} of {named}"
+                                    + (f" and {more} more" if more > 0 else "") + " looks like a local path")
     except sqlite3.Error as exc:
         problems.append(f"{spec.name}: unreadable: {exc}")
     finally:

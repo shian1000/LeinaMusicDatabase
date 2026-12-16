@@ -22,7 +22,7 @@ import questionary
 from utils.ui.prompts import ask_yes_no, choose, tick_items
 from utils.ui.song_colors import as_rich_markup, song_tokens
 
-from config.constants import INBOX_CHECK_MAX_AGE_HOURS, SONG_KIND_FULL_ALBUM, VERSION_KIND_LABELS
+from config.constants import INBOX_CHECK_MAX_AGE_HOURS, SONG_KIND_FULL_ALBUM, VERSION_KIND_LABELS, VERSION_OTHER
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.inbox_auto import auto_resolve
 from utils.database.inbox_field_corrections import (
@@ -82,7 +82,7 @@ from utils.database.song_artists import additional_artist_role, count_artist_son
 from utils.database.song_kinds import looks_like_full_album
 from utils.ui.artist_change import ask_old_artist_role, offer_removing_emptied
 from utils.common.cover_names import title_with_cover
-from utils.common.version_names import read_version
+from utils.common.version_names import title_with_version, video_names_version, video_version
 from utils.common.romanize import suggest_latin
 from utils.database.inbox_requests import (
     INBOX_DIR,
@@ -143,28 +143,49 @@ def _not_playing_note(value: bool | None) -> str:
     return " - didn't play here" if value is False else ""
 
 
+def _video_title(case, video_id: str) -> str | None:
+    """The video's title as Leina Radio sent it, else as YouTube lists it
+    (the check's Data API call - the only one our search's video has)."""
+    sent = next((r.title for r in case.all_replacements() if r.video_id == video_id and r.title), None)
+    return sent or (case.videos.get(video_id) or {}).get("title")
+
+
 def _unasked_version(case, video_id: str) -> str | None:
-    """"a remix (Space Cat Remix)" when the video's title (as Leina Radio
-    sent it) names a version the song isn't - 2026-11-25: "Nemreš Bolivit
-    (Space Cat Remix)" was offered first for Renman's original; None
-    otherwise, also for our search's video (its
-    matcher keeps a version's marker apart already)."""
-    title = next((r.title for r in case.all_replacements() if r.video_id == video_id and r.title), None)
-    reading = read_version(title)
+    """"a remix (Space Cat Remix)" when the video's title names a version
+    the song isn't - 2026-11-25: "Nemreš Bolivit (Space Cat Remix)" was
+    offered first for Renman's original; a concert's date counts as live
+    (version_names.video_version(): Myslovitz's "... Forty Kleparz
+    04.07.2021", 2026-12-15). None otherwise."""
+    reading = video_version(_video_title(case, video_id))
     if reading is None or reading.kind == case.song.version_kind:
         return None
     return f"a {VERSION_KIND_LABELS[reading.kind].lower()}" + (f" ({reading.label})" if reading.label else "")
 
 
+def _version_warning(case, video_id: str) -> str | None:
+    """Why the video may be another recording than the song: its title names
+    a version the song isn't (_unasked_version()), or the song is a version
+    its title doesn't name - Alabama Shakes' live "Gimme All Your Love" had
+    our search's "(Official Audio)" look right, 2026-12-15. None when
+    neither, or nothing tells the video's title."""
+    if version := _unasked_version(case, video_id):
+        return f"names {version}, the song isn't one"
+    kind, title = case.song.version_kind, _video_title(case, video_id)
+    if kind and kind != VERSION_OTHER and title and not video_names_version(title, kind):
+        return f"doesn't say {VERSION_KIND_LABELS[kind].lower()}, the song is that version"
+    return None
+
+
 def _version_note(case, video_id: str) -> str:
-    version = _unasked_version(case, video_id)
-    return f" - its title names {version}, the song isn't one" if version else ""
+    warning = _version_warning(case, video_id)
+    return f" - its title {warning}" if warning else ""
 
 
 def _offered_later(case, video_id: str) -> bool:
-    """A video not to offer first: a stream, or one naming a version the
-    song isn't - the other video comes first then (questionary's default)."""
-    return video_id in case.streams or _unasked_version(case, video_id) is not None
+    """A video not to offer first: a stream, or one that may be another
+    recording (_version_warning()) - the other video comes first then
+    (questionary's default)."""
+    return video_id in case.streams or _version_warning(case, video_id) is not None
 
 
 def _about(case, video_id: str, replacement=None) -> str:
@@ -187,8 +208,9 @@ def _show_ours(case) -> None:
     if case.our_video_id:
         same = " [green](same as Leina Radio's)[/green]" if any(
             r.video_id == case.our_video_id for r in case.replacements) else ""
+        warning = _version_warning(case, case.our_video_id)
         show(f"    Our search:   {_url(case.our_video_id)}  {_plays_of(case, case.our_video_id)}{same}"
-             f"{_about(case, case.our_video_id)}")
+             f"{_about(case, case.our_video_id)}" + (f"  [yellow]{escape(warning)}[/yellow]" if warning else ""))
     elif case.search_failed:
         show("    Our search:   [yellow]didn't answer (yt-dlp timed out)[/yellow]")
     else:
@@ -198,7 +220,7 @@ def _show_ours(case) -> None:
 def _show_case(case, position: str) -> None:
     """A dead link case, or a found link one (no dead_video_id)."""
     song = case.song
-    show(f"\n{position} [yellow]{escape(song_artist_label(song))} - {escape(song.title)}[/yellow]  (song #{song.id})")
+    show(f"\n{position} [yellow]{escape(song_artist_label(song))} - {escape(title_with_version(song))}[/yellow]  (song #{song.id})")
     if case.title_differs:
         shown = ", ".join(sorted({f"{r.artist} - {r.title}" for r in case.reports}))
         show(f"    [red]The request showed it as[/red] {escape(shown)}")
@@ -213,8 +235,8 @@ def _show_case(case, position: str) -> None:
     for i, r in enumerate(case.replacements):
         latest = ("  [dim](its latest pick)[/dim]" if not case.dead_video_id and i == 0
                   and len(case.replacements) > 1 else "")
-        version = _unasked_version(case, r.video_id)
-        warning = f"  [yellow]names {escape(version)}, the song isn't one[/yellow]" if version else ""
+        version = _version_warning(case, r.video_id)
+        warning = f"  [yellow]{escape(version)}[/yellow]" if version else ""
         show(f"    {'Suggested:  ' if case.dead_video_id else 'Leina Radio:'}  {_url(r.video_id)}  "
              f"{_plays_of(case, r.video_id)}" + _about(case, r.video_id, r) + warning + latest)
     _show_bad(case)
@@ -242,7 +264,7 @@ def _video_choices(case, label: str) -> list:
         note = _not_playing_note(case.plays.get(r.video_id)) + _version_note(case, r.video_id)
         choices.append(questionary.Choice(f"Use {label} ({r.video_id}){also}{note}", (USE_VIDEO, r.video_id)))
     if case.our_video_id and not any(r.video_id == case.our_video_id for r in case.replacements):
-        note = _not_playing_note(case.plays.get(case.our_video_id))
+        note = _not_playing_note(case.plays.get(case.our_video_id)) + _version_note(case, case.our_video_id)
         choices.append(questionary.Choice(f"Use the link our search found ({case.our_video_id}){note}", (USE_VIDEO, case.our_video_id)))
     choices.sort(key=lambda choice: _offered_later(case, choice.value[1]))  # stable: the order otherwise
     for r in case.bad_replacements:
@@ -419,7 +441,7 @@ def _show_correction(session, case, position: str) -> None:
     report = case.latest
     song = case.song
     if song is not None:
-        show(f"\n{position} [yellow]{escape(song_artist_label(song))} - {escape(song.title)}[/yellow]  (song #{song.id})")
+        show(f"\n{position} [yellow]{escape(song_artist_label(song))} - {escape(title_with_version(song))}[/yellow]  (song #{song.id})")
     else:
         show(f"\n{position} [yellow]{escape(report.artist)} - {escape(report.title)}[/yellow]  [red](that song is gone)[/red]")
     if case.title_differs:

@@ -391,7 +391,11 @@ non-trivial work in that area.
   the UK's countries as "United Kingdom - England", "City, Country" turned around, the old "#"
   dropped, junk from mp3 tags cleared. Leina Radio takes the part before the first " - " as the
   country. Filled by Fill missing data →
-  "Languages" (same file; the `get_language()` kind: the stored lyrics read by langdetect with the
+  "Languages" (same file; only for a song whose lyrics are stored or that every lyrics module on has
+  answered for, however long ago - `lyrics_store.songs_missing_lyrics(..., songs=, retry=False)`;
+  the rest wait for the Lyrics step unmarked, whether it runs or not (owner, 2026-12-15) -
+  `_after_lyrics()`; then at most "Max songs to process per fetch" a run, local modules too, the
+  rest unmarked for the next run; the `get_language()` kind: the stored lyrics read by langdetect with the
   owner's rules in `language_names.song_language()` - alphabet and letters narrow the field, each
   line counts once, the stanzas vote, a text holding a translation isn't read, a few languages
   langdetect lacks come from their letters / words (`LANGUAGE_MARKS`), a reading where it puts
@@ -402,8 +406,9 @@ non-trivial work in that area.
   work (`never_sure`: the work's language, an instrumental cover's too), last YouTube's audio language of the song's own video (`youtube_language_fetcher`, the
   Data API with `YOUTUBE_API_KEY` only, ~1/3 of videos, ~94% right: `never_sure`, always the
   owner's review list) - `docs/agent-notes/discovery-modules.md`). A Run all step, in
-  `LOOKUP_STEPS` but off for the timer (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) until the owner has
-  reviewed its rules (see Run all below).
+  `LOOKUP_STEPS` but off for the timer by default (`AUTOMATION_STEPS_OFF_BY_DEFAULT`; the owner
+  turned it on in Settings → "Automation" on 2026-12-15, once it waited for Lyrics and took the
+  per-run cap - see Run all below).
   `additional_videos.py` — `additional_youtube_videos` (migration 0018): a song's YouTube videos
   other than its own link, keyed by video, only so Leina Radio (after `songs.youtube_video_id`,
   which wins) and the inbox's song requests (`song_for_video()`) recognise another upload as the
@@ -500,6 +505,14 @@ non-trivial work in that area.
   incl. `_save_album_details()`, `fill_missing_years._collect()`) goes through that one check -
   a new one must too ([discovery-modules note](docs/agent-notes/discovery-modules.md) → "A live
   version takes only a live release's album and year").
+  A version's YouTube search names its marker (`project_names.search_title()` = `title_with_version()`
+  plus a project) and `score_result()` takes only an upload naming that kind in its title or tags
+  (`version_names.video_names_version()`; "version" alone narrows nothing): Alabama Shakes' live
+  "Gimme All Your Love" got the studio "(Official Audio)", 2026-12-15. A video's title reads a
+  concert's full date after the song's name ("... Forty Kleparz 04.07.2021") as live -
+  `video_version()`, for video titles only, never `read_version()` - and the request review's link
+  cases warn both ways (`inbox_request_review._version_warning()`: a version the song isn't, or the
+  song's version the title doesn't name), offering such a video after the other.
   Merges move the versions (`move_versions()`), a deleted original is dropped from its versions
   (`song_references`' flush listener).
   `soundtrack_albums.py` — a soundtrack's album is "<work> OST" (`utils/common/soundtrack_names.py`
@@ -824,7 +837,8 @@ non-trivial work in that area.
   file only when listed in `MUSIC_SPEC` / `TAG_SPEC` (other columns stay, NULLed — same schema as
   the server's copy); a new migration's data stays private until someone lists it on purpose, and
   `check_public_database()` refuses the publish otherwise (user / files.db tables, withheld values,
-  local paths, integrity). tag.db: moods only. The tag, asset names and `version.json` are the
+  local paths - named by row ids, never the value; a drive letter only with a folder name right
+  after it, as Blank Banshee's "B:/ Start Up" is a title -, integrity). tag.db: moods only. The tag, asset names and `version.json` are the
   app's contract. `request_packages.py` (Manage database → "Import a request package") puts a
   hand-sent `.zip` of the phone's outbox into `Inbox/new/` under the server's own checks; its files
   are recorded in `Inbox/packages.json` and their user part is a typed name, never a login

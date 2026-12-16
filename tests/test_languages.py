@@ -21,6 +21,8 @@ sys.path.insert(0, str(repo_root / "src"))
 from utils.common.language_names import clean_language
 from utils.database.datatables import Artist, Base, Song
 from utils.database.languages import spelling_fixes
+from config.constants import SONG_KIND_FULL_ALBUM
+from utils.discoveries.discovery_settings import LYRICS
 from utils.ui import language_review
 
 
@@ -575,8 +577,8 @@ def test_fill_missing_languages(session, monkeypatch):
     lyrics = _module(local=True)
     lyrics.get_language = lambda artist, title, songs=None: readings.get(songs[0].id)
     site = _module(lambda a, t: _result("eng", title="Away", artist="Solo") if t == "Away" else None)
-    monkeypatch.setattr(language_review, "load_discovery_modules",
-                        lambda kind: [("stored_lyrics_fetcher", "L", lyrics), ("site", "S", site)])
+    monkeypatch.setattr(language_review, "load_discovery_modules",  # no lyrics modules: nothing waits for them
+                        lambda kind: [] if kind == LYRICS else [("stored_lyrics_fetcher", "L", lyrics), ("site", "S", site)])
     monkeypatch.setattr(language_review, "load_max_songs_per_fetch", lambda: 50)
     monkeypatch.setattr(language_review, "open_and_set_global_database_sessions", lambda: (session, None))
     monkeypatch.setattr(language_review, "submit_global_database_session", session.commit)
@@ -600,10 +602,62 @@ def _fill_with(session, monkeypatch, readings, site=None):
     lyrics = _module(local=True)
     lyrics.get_language = lambda artist, title, songs=None: readings.get(songs[0].id)
     modules = [("stored_lyrics_fetcher", "L", lyrics)] + ([("site", "S", site)] if site else [])
-    monkeypatch.setattr(language_review, "load_discovery_modules", lambda kind: modules)
+    monkeypatch.setattr(language_review, "load_discovery_modules", lambda kind: [] if kind == LYRICS else modules)
     monkeypatch.setattr(language_review, "load_max_songs_per_fetch", lambda: 50)
     monkeypatch.setattr(language_review, "open_and_set_global_database_sessions", lambda: (session, None))
     monkeypatch.setattr(language_review, "submit_global_database_session", session.commit)
+
+
+def test_a_song_without_lyrics_waits_until_every_lyrics_module_answered(session, monkeypatch, tmp_path, capsys):
+    # Owner, 2026-12-15: a language goes mainly by the words, so a song whose
+    # lyrics weren't looked up by every lyrics module isn't guessed from the
+    # sites yet - nor marked done, so it comes back
+    from utils.database import lyrics_store as store
+
+    kult = Artist(name="Kult")
+    worded, asked, waits, album = (Song(title=t, artist=kult, language="und") for t in ("Worded", "Asked", "Waits", "Whole"))
+    album.kind = SONG_KIND_FULL_ALBUM  # Lyrics never looks it up: it never waits
+    session.add_all([worded, asked, waits, album])
+    session.flush()
+    path = store.ensure_lyrics_db(tmp_path / "lyrics.db")
+    with store.lyrics_db_session(path) as lyrics:
+        store.save_lyrics(lyrics, worded.id, store.Lyrics(plain="Ona jest", source="lrclib_fetcher"))
+        for song, module_id in ((asked, "lrclib_fetcher"), (asked, "genius_lyrics_fetcher"), (waits, "lrclib_fetcher")):
+            store.record_miss(lyrics, song, module_id)
+        lyrics.commit()
+    _fill_with(session, monkeypatch, {}, _module(lambda a, t: _result("pol", title=t, artist=a)))
+    language_modules = language_review.load_discovery_modules(None)
+    lyrics_modules = [("lrclib_fetcher", "L", None), ("genius_lyrics_fetcher", "G", None)]
+    monkeypatch.setattr(language_review, "load_discovery_modules",
+                        lambda kind: lyrics_modules if kind == LYRICS else language_modules)
+    monkeypatch.setattr(language_review, "lyrics_db_session", lambda: store.lyrics_db_session(path))
+    marked = []
+    monkeypatch.setattr(language_review, "mark_done", lambda step, ids, session: marked.extend(ids))
+
+    language_review.fill_missing_languages()
+
+    assert "1 song(s) wait for the Lyrics step." in capsys.readouterr().out
+    assert (worded.language, asked.language, album.language, waits.language) == ("pol", "pol", "pol", "und")
+    assert waits.id not in marked and asked.id in marked
+
+
+def test_languages_look_up_at_most_max_songs_a_run(session, monkeypatch, capsys):
+    # Owner, 2026-12-15: the local modules (the stored lyrics) took every song
+    # whatever Settings -> "Max songs to process per fetch" said
+    kult = Artist(name="Kult")
+    songs = [Song(title=f"Song {i}", artist=kult, language="und") for i in range(3)]
+    session.add_all(songs)
+    session.flush()
+    _fill_with(session, monkeypatch, {}, _module(lambda a, t: _result("pol", title=t, artist=a)))
+    monkeypatch.setattr(language_review, "load_max_songs_per_fetch", lambda: 2)
+    marked = []
+    monkeypatch.setattr(language_review, "mark_done", lambda step, ids, session: marked.extend(ids))
+
+    assert language_review.fill_missing_languages() == 2
+
+    assert "Looking up the first 2 (see Settings to change this)." in capsys.readouterr().out
+    assert [song.language for song in songs] == ["pol", "pol", "und"]
+    assert sorted(marked) == sorted(song.id for song in songs[:2])  # the third comes next run
 
 
 @pytest.mark.parametrize("type_now", [True, False])
@@ -646,7 +700,7 @@ def test_youtubes_audio_language_goes_to_the_review_after_the_sites(session, mon
     site = _module(lambda a, t: _result("eng", title="Away", artist="Kult") if t == "Away" else None)
     _fill_with(session, monkeypatch, {}, site)
     modules = language_review.load_discovery_modules(None) + [("youtube_language_fetcher", "Y", youtube.module)]
-    monkeypatch.setattr(language_review, "load_discovery_modules", lambda kind: modules)
+    monkeypatch.setattr(language_review, "load_discovery_modules", lambda kind: [] if kind == LYRICS else modules)
     shown = {}
 
     def checkbox(_question, choices):

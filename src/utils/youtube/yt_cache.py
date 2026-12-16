@@ -116,7 +116,8 @@ def _song_entry(song) -> dict:
         "title_latin": getattr(song, "title_latin", None),  # retried after the title, see search_video()
         # A project's whole set isn't looked for as a "full album", only by its name
         "full_album": getattr(song, "kind", None) == SONG_KIND_FULL_ALBUM and not project,  # songs.kind, see search_video()
-        "search_title": search_title(song) if project else None,  # with the project, or it finds the studio song
+        # with the project / version marker, or it finds the studio song
+        "search_title": search_title(song) if search_title(song) != title else None,
         "synonyms": artist_match_synonyms(song.artist),  # Latin form included
         "language": song.language,
         # None for a single-artist song; see song_artist_credits()

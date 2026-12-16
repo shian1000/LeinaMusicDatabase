@@ -99,6 +99,25 @@ def test_only_the_modules_that_havent_answered_are_asked(music, lyrics_db):
         assert [song for song, _ in store.songs_missing_lyrics(music, session, ["new_fetcher"])] == [asked, plain]
 
 
+def test_a_lookup_answered_long_ago_counts_as_finished(music, lyrics_db):
+    # Languages waits for the songs whose lookup isn't finished (retry=False):
+    # an answer older than LYRICS_RETRY_DAYS still counts there
+    old, half, album = _song("Old"), _song("Half"), _song("Whole", kind=SONG_KIND_FULL_ALBUM)
+    music.add_all([old, half, album])
+    music.commit()
+    with store.lyrics_db_session(lyrics_db) as session:
+        store.record_miss(session, old, "lrclib_fetcher")
+        store.record_miss(session, half, "lrclib_fetcher")
+        session.commit()
+        later = datetime.now(timezone.utc) + timedelta(days=LYRICS_RETRY_DAYS + 1)
+        assert [song for song, _ in store.songs_missing_lyrics(music, session, ["lrclib_fetcher"], now=later)] == \
+            [half, old]
+        assert store.songs_missing_lyrics(music, session, ["lrclib_fetcher"], now=later, songs=[old, album],
+                                          retry=False) == []
+        assert store.songs_missing_lyrics(music, session, ["lrclib_fetcher", "genius_lyrics_fetcher"],
+                                          songs=[half], retry=False) == [(half, ["genius_lyrics_fetcher"])]
+
+
 def test_a_song_renamed_since_is_asked_again_and_forgetting_asks_every_module(music, lyrics_db):
     song = _song("Arab - Moon (prod. Eazy Dyonizy)", "ARAB TV")
     music.add(song)

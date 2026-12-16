@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 import menu.main_menu  # noqa: F401 - import order, see AGENTS.md
 from utils.common.cover_names import title_with_cover
-from utils.common.version_names import read_version, title_with_version
+from utils.common.version_names import read_version, title_with_version, video_names_version, video_version
 from utils.database import song_references as sr
 from utils.database import versions
 from utils.database.datatables import Artist, Base, Song
@@ -270,3 +270,21 @@ def test_find_versions_looks_again_at_songs_new_words_read(session, monkeypatch)
         review.review_versions()  # other words: every song read as a version asked again
     assert asked() == [[acoustic.id], [declined.id]]
     assert {original.id} <= done_checks.done_ids("versions", session=session)
+
+
+@pytest.mark.parametrize("title, label", [
+    ("Myslovitz - Wszystkie Narkotyki Świata - NOWOŚĆ 2021 -  Forty Kleparz 04.07.2021", "04.07.2021"),
+    ("Song 2021-07-04 Warszawa", "2021-07-04"),
+    ("Song (Live at Wembley)", "Live at Wembley"),
+])
+def test_a_video_title_with_a_concerts_date_reads_as_live(title, label):
+    # 2026-12-15: a fan's concert upload had no "live" in its title
+    reading = video_version(title)
+    assert (reading.kind, reading.label) == ("live", label)
+    assert video_names_version(title, "live")
+
+
+@pytest.mark.parametrize("title", ["04.07.2021", "Song 2021", "Song (Official Audio)", "Song 12:04.07.2021"])
+def test_a_video_title_without_a_date_after_a_name_isnt_live(title):
+    assert video_version(title) is None
+    assert read_version("Song - Forty Kleparz 04.07.2021") is None  # the catalog's rule unchanged

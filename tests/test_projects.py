@@ -564,6 +564,15 @@ def test_the_youtube_search_names_the_project(session, versions):
     assert _song_entry(studio)["search_title"] is None
 
 
+def test_the_youtube_search_names_the_version(session, versions):
+    # 2026-12-15: Alabama Shakes' live "Gimme All Your Love" was searched
+    # without its marker and found the studio upload
+    studio, _ = versions
+    studio.version_kind, studio.version_label = "live", "Live from the Artists Den"
+    assert search_title(studio) == "Boys (Live from the Artists Den)"
+    assert _song_entry(studio)["search_title"] == "Boys (Live from the Artists Den)"
+
+
 def test_a_whole_set_isnt_searched_for_as_a_full_album(session):
     concert = _song(session, "yeule", "Tiny Desk Concert", "Tiny Desk", kind=SONG_KIND_FULL_ALBUM)
     album = _song(session, "Bonobo", "Migration", kind=SONG_KIND_FULL_ALBUM)

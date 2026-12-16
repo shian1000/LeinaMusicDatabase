@@ -135,6 +135,34 @@ def names_version_kind(text: str | None, kind: str | None) -> bool:
     return any(words.search(key) for each, words in _KIND_RES if each == kind)
 
 
+# A concert recording's upload titled with the concert's full date instead of "live":
+# "Myslovitz - Wszystkie Narkotyki Świata - NOWOŚĆ 2021 - Forty Kleparz 04.07.2021"
+# (a fan's channel, offered first for the studio song, 2026-12-15). Only for video
+# titles (video_version()): read_version() reads the catalog's, which this isn't measured on
+_CONCERT_DATE_RE = re.compile(
+    r"(?<![\d.:/-])(?:\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2}|(?:19|20)\d{2}[./-]\d{1,2}[./-]\d{1,2})(?![\d.:/-]?\d)")
+
+
+def video_version(title: str | None) -> VersionReading | None:
+    """read_version() of a YouTube video's title, which also reads a full
+    date after the song's name ("... - Forty Kleparz 04.07.2021") as a live
+    recording, the date its label."""
+    if reading := read_version(title):
+        return reading
+    date = _CONCERT_DATE_RE.search(title or "")
+    rest = title[:date.start()].strip(" -–—|,(") if date else ""
+    return VersionReading(rest, VERSION_LIVE, date[0]) if rest else None
+
+
+def video_names_version(text: str | None, kind: str | None) -> bool:
+    """Does a YouTube video's title (and tags) name a `kind` version anywhere -
+    names_version_kind(), or a concert's date for a live one (video_version())?"""
+    if names_version_kind(text, kind):
+        return True
+    reading = video_version(text) if kind == VERSION_LIVE else None
+    return reading is not None and reading.kind == kind
+
+
 def version_marker(song) -> str | None:
     """"(Live)", "(Cid Rim Remix)": how a version is marked after its title,
     None for a song that isn't one."""

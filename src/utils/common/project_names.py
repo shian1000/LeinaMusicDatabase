@@ -8,6 +8,7 @@ from functools import lru_cache
 
 from utils.common.cover_names import title_with_cover
 from utils.common.normalizer import composed
+from utils.common.version_names import title_with_version
 
 # What may be left at either end of a text once the project is cut out
 _EDGE_SEPARATORS = " -–—|:;,./~•·"
@@ -82,12 +83,15 @@ def title_with_project(song) -> str:
 
 
 def search_title(song) -> str:
-    """The title to look for on YouTube: "Boys Like a Version", or it finds
-    the studio song."""
+    """The title to look for on YouTube: "Boys Like a Version", "Gimme All
+    Your Love (Live from the Artists Den)" - a project's or a version's
+    marker with it, or it finds the studio song (score_result() then takes
+    only an upload naming that version)."""
+    title = title_with_version(song)
     project = song_project_name(song)
-    if not project or name_key(project) in name_key(song.title):
-        return song.title
-    return f"{song.title} {project}"
+    if not project or name_key(project) in name_key(title):
+        return title
+    return f"{title} {project}"
 
 
 @lru_cache(maxsize=256)

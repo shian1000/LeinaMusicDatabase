@@ -796,6 +796,24 @@ gets no selector bonus. Kind words of the bare title or the artist don't count o
 side ("Radio Ga Ga (Extended)" vs "Radio Ga Ga"), and an upload naming no kind at all isn't
 punished — uploads often leave the version out.
 
+## A version song is searched with its marker and takes only an upload naming it
+
+Since migration 0022 a live / remix / acoustic... version is stored titled *without* its marker,
+so a search by `song.title` looked for the studio song: Alabama Shakes' live "Gimme All Your
+Love" (#14239, "Live from the Artists Den") got `"(Official Audio)"` from the inbox link check
+(2026-12-15). `project_names.search_title()` now starts from `title_with_version()` ("Gimme All
+Your Love (Live from the Artists Den)"), so the query names it and the bracket becomes a selector
+hint as above. And `score_result()` sets relevance to 0 for a candidate whose title *and* tags name
+no such version (`version_names.video_names_version()`: the kind's marker words anywhere, or for
+live a concert's full date after the song's name, "... Forty Kleparz 04.07.2021"). That is the
+reverse of the rule just above, which is deliberately lenient (an upload naming no kind isn't
+punished): for a song that *is* a version the plain upload is the wrong recording, not a vaguer
+one. A plain "version" marker (kind `other`) narrows nothing, as everywhere else. The retries keep the marker
+(`_alternative_titles()` adds it to `title_latin`; a transliteration keeps it anyway), or the
+retry - run because a live upload is rarely an official release - would take the studio one. Not
+done: the LQ penalty for "live" / "remix" still applies to the
+version's own candidates (equally, so it only ranks them among themselves).
+
 ## `"official"` is a trust signal independent of the audio/video format preference
 
 `VIDEO_KEYWORDS`' format penalty and "is this genuinely the official upload" used to be conflated —

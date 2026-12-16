@@ -152,6 +152,8 @@ PUBLIC_DB_RELEASE_TAG = "database"
 PUBLIC_DB_RELEASE_NAME = "Public database"
 PUBLIC_DB_VERSION_FILE = "version.json"
 PUBLIC_DB_FORMAT = 1
+# How many row ids the public copy's check names per column holding a path
+PUBLIC_CHECK_ROWS_NAMED = 10
 # The automatic publish switch and the last publish's time and result
 PUBLIC_DB_STATE_FILE = PROJECT_ROOT / "data/public_database.json"
 # The day main.py last ran its once-a-day tasks (utils/common/startup_settings.py)
