@@ -4,8 +4,10 @@ actions -> "Set genre". Every value is stored in the database's one spelling
 per genre (clean_genres()); nothing the owner typed is overwritten - the
 lookup only fills songs with no genre.
 
-The lookup asks the get_genre() modules (Settings -> Discovery modules ->
-Genres) through discoveries_manager.discover_genre(): a sure source's
+The lookup first gives a version (songs.version_of) its original's stored
+genres, unasked (_from_originals()). Then it asks the get_genre() modules
+(Settings -> Discovery modules -> Genres) through
+discoveries_manager.discover_genre(): a sure source's
 (MusicBrainz's) song or album genres are saved at once. A song left without
 is first offered the genres the other songs of its album share (one list,
 rule genres_album_songs); the rest - an artist's genres and the never_sure
@@ -29,6 +31,7 @@ from utils.database.genres import (
     artist_genres,
     genre_key,
     known_genre_spellings,
+    original_genres,
     set_song_genre,
     songs_missing_genre,
     split_genres,
@@ -73,6 +76,11 @@ def fill_missing_genres() -> None:
     if not songs:
         show("Every song has a genre.")
         return
+    known = known_genre_spellings(session)
+    songs = _from_originals(session, songs, known)
+    if not songs:
+        submit_global_database_session()
+        return
     misses = load_misses()
     missing = list(songs)
 
@@ -96,7 +104,6 @@ def fill_missing_genres() -> None:
         show(f"Looking up the first {max_songs} (see Settings to change this).")
         songs = songs[:max_songs]
 
-    known = known_genre_spellings(session)
     names = {module_id: name for module_id, name, _ in modules}
     MBStats.reset()
     saved, unsure, not_found = 0, [], []
@@ -160,6 +167,20 @@ def fill_missing_genres() -> None:
     if from_album or saved_unsure or saved_artist or typed:
         show(f"Saved {len(from_album) + saved_unsure + saved_artist + typed} more.")
     submit_global_database_session()
+
+
+def _from_originals(session, songs: list, known: dict) -> list:
+    """Versions take their original's stored genres (genres.original_genres()),
+    saved at once, unattended too. Returns the other songs."""
+    left = []
+    for song in songs:
+        genres = original_genres(song)
+        if genres is None:
+            left.append(song)
+            continue
+        set_song_genre(session, song, genres, known)
+        show(f"{escape(_label(song))}: {escape(song.genre)} [dim](the original's)[/dim]")
+    return left
 
 
 def _source(match, names: dict) -> str:

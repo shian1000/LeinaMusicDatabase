@@ -85,8 +85,10 @@ def words_basis(song) -> tuple[int | None, str | None, list[str]]:
 
 
 def original_language(song) -> str | None:
-    """The language a cover that isn't translated takes from its original in
-    music.db (owner's rule, 2026-11-20). None when there's none to take, or
+    """The language a cover that isn't translated, or a version (live,
+    remix, ... - songs.version_of), takes from its original in music.db
+    (owner's rule, 2026-11-20; versions 2026-12-16: "Thunder (1LIVE Session)"
+    was left "und"). None when there's none to take, or
     the cover may be a translation not marked yet: its title isn't the
     original's beyond spelling (Lucie Vondráčková's "Vítr" of "Holding Out for
     a Hero"), or is in a script that language isn't written in ("Африка" of

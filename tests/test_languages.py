@@ -773,6 +773,34 @@ def test_fill_missing_languages_saves_the_originals_language_first(session, monk
     assert ceka.language == "hbs" and not lyrics.calls  # no module asked
 
 
+def test_a_version_takes_its_originals_language_before_any_module(session, monkeypatch):
+    # "Imagine Dragons - Thunder (1LIVE Session)" (#39445, live, version of
+    # #1151 "eng") was left "und" (2026-12-16)
+    from utils.database.languages import original_language
+    thunder = Song(title="Thunder", artist=Artist(name="Imagine Dragons"), language="eng")
+    session.add(thunder)
+    session.flush()
+    live = Song(title="Thunder", artist=thunder.artist, language="und", version_kind="live",
+                version_label="1LIVE Session", version_of=thunder.id)
+    # A translated cover's live take sings the translation, whatever the covered original's
+    toto = Song(title="Africa", artist=Artist(name="Toto"), language="eng")
+    session.add_all([live, toto])
+    session.flush()
+    translated = _cover(session, toto, "Someone", "Africa", cover_translated=1)
+    translated.language = "pol"
+    its_live = Song(title="Africa", artist=translated.artist, language="und", version_kind="live",
+                    version_of=translated.id)
+    session.add(its_live)
+    session.flush()
+    lyrics = _module(lambda a, t: _result("deu", 1.0, from_song=True), local=True)
+    _fill_with(session, monkeypatch, {})
+    monkeypatch.setattr(language_review, "load_discovery_modules", lambda kind: [("stored_lyrics_fetcher", "L", lyrics)])
+
+    assert original_language(translated) is None  # still never its original's
+    assert language_review.fill_missing_languages() == 2
+    assert (live.language, its_live.language) == ("eng", "pol") and not lyrics.calls
+
+
 def test_a_cover_waiting_for_an_origin_names_the_covered_artist(session, monkeypatch, capsys):
     # Nipplepeople - Frka (2015) was listed as "artist's origin isn't known"
     # while Nipplepeople is from Zagreb: it's a cover of Zdenka Kovačiček,

@@ -129,6 +129,21 @@ def keep_genre_on_merge(keep: Song, drop: Song) -> None:
         keep.genre = drop.genre
 
 
+def original_genres(song: Song) -> str | None:
+    """The genres a version (live, remix, ... - songs.version_of) takes from
+    its original in music.db (covers.original_song()), before any lookup:
+    "Thunder (1LIVE Session)" was offered Wikipedia's "electropop, synth-pop,
+    arena rock" beside its original's "alternative rock, pop, rock"
+    (2026-12-16). None for a song that isn't a version or whose original has
+    none - a cover's genres are its own."""
+    from utils.database.covers import original_song
+
+    if getattr(song, "version_of", None) is None:
+        return None
+    original = original_song(song)
+    return original.genre if original is not None and original.genre else None
+
+
 def songs_missing_genre(session) -> list[Song]:
     """Songs with no genre yet, by artist then title."""
     return (session.query(Song).join(Song.artist)

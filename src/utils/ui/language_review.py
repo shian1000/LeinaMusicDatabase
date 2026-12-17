@@ -135,7 +135,7 @@ def _country_rule(song, match):
 
 
 def _from_originals(songs: list) -> list:
-    """Covers that aren't translated get their original's stored language,
+    """Covers that aren't translated and versions get their original's stored language,
     saved at once (unattended too: a sure reading). Returns the other songs."""
     left = []
     for song in songs:
@@ -208,18 +208,24 @@ def fill_missing_languages() -> int:
         show("No language modules are on (Settings -> Discovery modules -> Languages).")
         return 0
     pending = songs_missing_language(session)
+    # Covers and versions take their original's first, even one looked up
+    # before the original had a language
+    covers = len(pending)
+    pending = _from_originals(pending)
+    covers -= len(pending)
     # Not the songs looked up already, whatever was found, nor those with a
     # question waiting for the owner (checks.db; new lyrics forget both -
     # lyrics_store.save_lyrics())
     missed = done_ids("languages", session=session)
     pending = [song for song in pending if song.id not in missed]
     if not pending:
+        if covers:
+            submit_global_database_session()
+            show(f"Saved the language of {covers} song(s).")
+            return covers
         show("Every song has a language, or was looked up recently.")
         return 0
     show(f"{len(pending)} song(s) without a language.")
-    covers = len(pending)
-    pending = _from_originals(pending)
-    covers -= len(pending)
     pending = _after_lyrics(session, pending)
     max_songs = load_max_songs_per_fetch()
     if len(pending) > max_songs:

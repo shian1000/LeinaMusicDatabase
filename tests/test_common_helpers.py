@@ -122,6 +122,21 @@ def test_matching_key_is_near_equal_across_transliteration_schemes():
     assert similarity(su.matching_key("Tam, de ty ye"), su.matching_key("Dzień dobry")) < 0.5
 
 
+@pytest.mark.parametrize("a, b, variant", [
+    # A word's first letters left out with an apostrophe (2026-12-16: "Meja -
+    # All 'Bout The Money" was Maja's "All About The Money")
+    ("All 'Bout The Money", "All About The Money", True),
+    ("’Til Tuesday", "Until Tuesday", True),
+    # ... only with the apostrophe: another first letter is another word
+    ("All Bout The Money", "All About The Money", False),
+    ("Old Town", "Gold Town", False),
+    ("Du hasst", "Du hast", True),
+])
+def test_title_spelling_variant(a, b, variant):
+    from utils.common.text_utils import title_spelling_variant
+    assert title_spelling_variant(a, b) is variant and title_spelling_variant(b, a) is variant
+
+
 def test_matching_key_of_nothing_is_empty():
     assert su.matching_key(None) == su.matching_key("") == ""
 

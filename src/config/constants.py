@@ -1440,6 +1440,10 @@ SONG_REQUEST_JOINED_TITLE_MIN_CHARS = 12
 # Muzgó" / "Defekt mózgu", the stored song titled like the band): offered
 # as "already in the database" first, never settled by itself
 SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY = 0.75
+# rapidfuzz's ratio (0-100) a stored title must reach to be compared with a
+# requested one by title_spelling_variant() (TitleIndex.resembling(); that
+# test asks SequenceMatcher for more than SPELLING_CHECK_THRESHOLD, 0.7)
+SONG_REQUEST_RESEMBLING_TITLE_MIN_RATIO = 65
 # A YouTube request whose artist the database doesn't know is only a
 # stylised spelling of its video's channel name ("Šventinão bankuchenão" on
 # the channel "Šventinis bankuchenas", 2026-12-10): the review offers the

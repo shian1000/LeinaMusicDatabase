@@ -256,7 +256,13 @@ non-trivial work in that area.
   shown, `offer_named_song()`, as a real title needs no video data. A song the video names another
   performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt`, and readings with a
   number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
-  100-song playlist: 39 → 82 settled or offered);
+  100-song playlist: 39 → 82 settled or offered; a request saying "cover" also names the artist's one cover
+  of another artist named there. Also `_resembling_artist_song()`: the one song of the title whose artist
+  the requested name starts / is started by ("Elijah N" / "Elijah"; never pre-selected, owner 2026-12-17: "Queen" / Queen Latifah), is one of its joined
+  artists ("Vanic x K.Flay" / Zella Day's with K.Flay) or is a typo apart ("Meja" / "Maja", the title too,
+  `TitleIndex.resembling()`), none of them pre-selected; and, right before the case is shown, a request
+  with no artist (" - Topic") is the one song of its title crediting every artist of its video's
+  "Provided to YouTube" line, by surname too, `described_song()` - 2026-12-16);
   a reading that cut a known artist out of a title MusicBrainz has as asked ("Mountain" / "Mississippi Queen")
   isn't pre-selected, `doubt_title_split()` → `case.reading_doubt`, and a record label's channel
   (`RECORD_LABEL_CHANNELS`, "... Records") is never read as the artist, `is_label_channel()`;
@@ -453,7 +459,8 @@ non-trivial work in that area.
   newly marked songs' stored lyrics and remembered answers - often the original's text). Such a
   cover is never asked nor matched as the original for lyrics; one that isn't takes its original's
   stored language in Languages before any module, unattended too (`languages.original_language()`,
-  `covers.original_song()`), and the language rules go by the original's year and the covered
+  `covers.original_song()`; a version - `songs.version_of` - too, and its original's genres in Genres,
+  `genres.original_genres()`; 2026-12-16), and the language rules go by the original's year and the covered
   artist (`words_basis()`; `words_artist()` names that artist, so the Serbian / Croatian / Bosnian
   "origin isn't known" list says a cover waits for its covered artist's origin). Not in `MUSIC_SPEC` until the owner decides
   ([handoff](docs/handoffs/translated-covers-for-musicdatabaseapp.md)). No `ForeignKey`
@@ -582,7 +589,7 @@ non-trivial work in that area.
   written only by `set_song_kind()`; `songs_for_entry()` is the rule every song matcher applies so
   a track never matches the full album of its name. Details: `docs/data-model.md`,
   `docs/agent-notes/normalization-and-matching.md`. Filled by Fill missing data
-  → "Genres" (`utils/ui/genre_review.py`: the `get_genre()` discovery kind through
+  → "Genres" (`utils/ui/genre_review.py`: a version takes its original's genres first, unasked; then the `get_genre()` discovery kind through
   `discoveries_manager.discover_genre()` - MusicBrainz first, song tags → album → artist, its song
   and album genres saved; the artist level, and Wikipedia's infobox / iTunes' store genre /
   Last.fm's tags (`LASTFM_API_KEY`) / Google's panel - `GENRE_NEVER_SURE`, asked only while nothing has answered - in one list, only

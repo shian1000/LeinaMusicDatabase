@@ -535,3 +535,34 @@ def test_a_found_genre_is_measured_against_the_artists_other_songs():
     assert gr._artist_agreement(sinatra, "metal")["artist_has_genre"] is False
     assert gr._artist_agreement(None, "rock") == {"artist_songs": 0, "artist_share": None,
                                                   "artist_has_genre": None}
+
+
+def test_a_version_takes_its_originals_genres_before_any_lookup(monkeypatch, session):
+    # "Imagine Dragons - Thunder (1LIVE Session)" (#39445, a live version of
+    # #1151) was offered Wikipedia's "electropop, synth-pop, arena rock"
+    # (2026-12-16) - its original has "alternative rock, pop, rock"
+    from utils.ui import prompts
+    thunder = Song(title="Thunder", artist=Artist(name="Imagine Dragons"), genre="alternative rock, pop, rock")
+    session.add(thunder)
+    session.flush()
+    live = Song(title="Thunder", artist=thunder.artist, version_kind="live", version_label="1LIVE Session",
+                version_of=thunder.id)
+    session.add(live)
+    session.flush()
+    gr, looked_up = _genre_step(monkeypatch, live)
+
+    with prompts.unattended():
+        gr.fill_missing_genres()
+
+    assert live.genre == "alternative rock, pop, rock" and looked_up == []
+
+
+def test_a_cover_doesnt_take_its_originals_genres(session):
+    from utils.database import covers
+    toto = Song(title="Africa", artist=Artist(name="Toto"), genre="soft rock")
+    cover = Song(title="Africa", artist=Artist(name="Guitars & Dragons"))
+    session.add_all([toto, cover])
+    session.flush()
+    covers.set_covered_artist([cover], toto.artist)
+    session.flush()
+    assert covers.original_song(cover) is toto and gn.original_genres(cover) is None

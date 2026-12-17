@@ -496,6 +496,10 @@ def strip_trailing_feat(title: str) -> str:
     return _TRAILING_FEAT_RE.sub("", title or "")
 
 
+# A word whose first letters an apostrophe stands for: "'Bout", "’til"
+_ELIDED_WORD_RE = re.compile(r"(?:^|(?<=\s))['‘’`](\w+)")
+
+
 def title_spelling_variant(a: str, b: str) -> bool:
     """Could title `a` be `b` spelt differently - for asking whether a new
     song is one already there? Without brackets and a leading "The", the same
@@ -504,13 +508,16 @@ def title_spelling_variant(a: str, b: str) -> bool:
     or the same letters spaced otherwise. Similarity alone asked about "The
     Seed" / "The Essence" (0.74), "If I Don't Have You" / "If I Leave You"
     (0.73) and every "Słoń 1" / "Słoń 2" (2026-12-03: 132 such pairs of one
-    artist in the catalog, 78 by this rule, all near-identical)."""
+    artist in the catalog, 78 by this rule, all near-identical). A word
+    written with its first letters left out and an apostrophe for them is
+    the full word ("All 'Bout The Money" / "All About The Money", 'til, 'cause)."""
     from rapidfuzz.distance import OSA
 
     def core(title):
         key = normalize(remove_brackets(title or ""))
         return key.removeprefix("the ") if key != "the" else key
 
+    elided = {normalize(w) for w in _ELIDED_WORD_RE.findall(f"{a or ''} {b or ''}")} - {""}
     a, b = core(a), core(b)
     if not a or not b:
         return False
@@ -522,6 +529,8 @@ def title_spelling_variant(a: str, b: str) -> bool:
     def typo(x, y):
         # Another first letter is another word: "Cicho" / "Ticho", "Fold" / "Gold"
         shorter = min(len(x), len(y))
+        if (x in elided and y.endswith(x)) or (y in elided and x.endswith(y)):
+            return True
         return OSA.distance(x, y) <= (2 if shorter >= 8 else 1 if shorter >= 4 and x[0] == y[0] else 0)
 
     return all(x == y or typo(x, y) for x, y in zip(words_a, words_b))

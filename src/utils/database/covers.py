@@ -12,7 +12,9 @@ its own in another language than the original's (Mistmorn's Ukrainian "Дарм�
 of American Football's "Never Meant"). Its lyrics are never looked up as the
 original's (discoveries_manager._lyrics_queries()), nor its language read from
 them; a cover that isn't translated takes its original's language
-(languages.original_language(), original_song() here).
+(languages.original_language(), original_song() here), and so does a version
+(songs.version_of), which also takes its original's genres
+(genre_review._from_originals()).
 """
 from dataclasses import dataclass
 
@@ -153,11 +155,19 @@ def _title_keys(titles) -> set[str]:
 
 
 def original_song(song, session=None) -> Song | None:
-    """The original of a cover of an artist, when music.db has it: a song of
-    the covered artist titled like the cover's covered_title or its own title,
-    not a cover itself; a plain song before a version of it. Reads only."""
-    covered_id = getattr(song, "covered_artist_id", None)
+    """The song whose words `song` sings, when music.db has it: a version's
+    original (songs.version_of - a live take of a cover is that cover's
+    version, so a translated cover's live take gets the translation's), else
+    the original of a cover of an artist: a song of the covered artist titled
+    like the cover's covered_title or its own title, not a cover itself; a
+    plain song before a version of it. Reads only."""
     session = session or object_session(song)
+    version_of = getattr(song, "version_of", None)
+    if version_of is not None and version_of != getattr(song, "id", None) and session is not None:
+        original = session.get(Song, version_of)
+        if original is not None:
+            return original
+    covered_id = getattr(song, "covered_artist_id", None)
     if covered_id is None or session is None:
         return None
     keys = _title_keys([song.covered_title, song.title])

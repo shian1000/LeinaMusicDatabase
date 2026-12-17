@@ -75,7 +75,7 @@ def _names_of(artist: Artist) -> list[str]:
     return [normalize(n) for n in (artist.name, *artist_synonyms(artist)) if normalize(n)]
 
 
-def _credited_as(song: Song, name: str) -> Artist | None:
+def credited_as(song: Song, name: str) -> Artist | None:
     """The song's artist `name` stands for: its name or a synonym, or the
     surname of one ("Malenczuk" of "Maciej Maleńczuk" - not any word:
     "Orkiestra" of "Męskie Granie Orkiestra 2022" is a song's title)."""
@@ -107,11 +107,11 @@ def split_title_artists(session, song: Song) -> list[Artist] | None:
              if split else [(prefix.strip(), ADDITIONAL_ARTIST_ROLE_MAIN)])
     names = [n for n, _role in roles]
     compilation = is_unknown_artist(song.artist) or normalize(song.artist.name or "") in COMPILATION_ARTIST_NAMES
-    if not compilation and not any(_credited_as(song, n) is song.artist for n in names):
+    if not compilation and not any(credited_as(song, n) is song.artist for n in names):
         return None
     new = []
     for name, role in roles:
-        if _credited_as(song, name) and not compilation:
+        if credited_as(song, name) and not compilation:
             continue
         found = artists_named(session, name)
         if not found:

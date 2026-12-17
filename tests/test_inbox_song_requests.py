@@ -2648,3 +2648,105 @@ def test_mdcli_keeps_an_explicit_full_album_answer_the_review_doesnt_offer(env):
     answer = {"option": "correct", "artist": "Feng Suave", "title": "Feng Suave EP", "full_album": True}
     assert rr._song_answer(case, answer) == ("Feng Suave", "Feng Suave EP", True)
     assert rr._song_answer(case, {**answer, "full_album": False})[2] is False
+
+
+# ==================== 2026-12-16's playlist: songs stored under a slightly other artist ====================
+
+def _first_choice_is_the_song(case, song) -> bool:
+    from utils.ui import inbox_request_review as review
+    return review._song_request_choices(case)[0].value == (review._SAME_SONG, song)
+
+
+def test_a_song_of_an_artist_the_requested_name_starts_with_is_offered_not_pre_selected(env):
+    # "Elijah N" / "I Will Find a Way" (2026-12-16): #1135 was stored under
+    # "Elijah" (that one song), "Elijah N" being an artist too - add* was
+    # offered. Without the video's data too (yt-dlp blocked, the automatic pass)
+    song = _add(env["session"], "Elijah", "I Will Find a Way")
+    _add(env["session"], "Elijah N", "Another Song")
+
+    [case] = _reviewed_cases(env, [{"title": "I Will Find a Way", "artist": "Elijah N", "youtube_video_id": "v1"}])
+
+    # Offered, never pre-selected (owner, 2026-12-17): "Queen" / Queen
+    # Latifah's song would be the same reading
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert case.possible_doubt
+    assert not _first_choice_is_the_song(case, song)
+
+
+def test_a_song_whose_artist_and_title_are_each_a_typo_apart_is_offered_not_pre_selected(env):
+    # "Meja" / "All 'Bout The Money" (2026-12-16) was #1189 "Maja - All About The Money"
+    song = _add(env["session"], "Maja", "All About The Money")
+    _add(env["session"], "Somebody Else", "Another Song")
+    env["videos"]["v1"] = {"title": "Meja - All 'Bout The Money", "channel": "MejaVEVO"}
+
+    [case] = _reviewed_cases(env, [{"title": "All 'Bout The Money", "artist": "Meja", "youtube_video_id": "v1"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert case.possible_doubt
+    assert not _first_choice_is_the_song(case, song)
+
+
+def test_a_song_crediting_one_of_the_joined_artists_with_the_title_is_offered_not_pre_selected(env):
+    # "Vanic x K.Flay" / "Make Me Fade" (2026-12-16) was #1187, Zella Day's with K.Flay
+    from utils.database.datatables import AdditionalSongArtist
+    session = env["session"]
+    song = _add(session, "Zella Day", "Make Me Fade")
+    kflay = _add(session, "K.Flay", "Blood in the Cut")
+    session.add(AdditionalSongArtist(song_id=song.id, artist_id=kflay.artist.id, role="main"))
+    session.commit()
+    env["videos"]["v1"] = {"title": "Vanic x K.Flay - Make Me Fade", "channel": "Trap City"}
+
+    [case] = _reviewed_cases(env, [{"title": "Make Me Fade", "artist": "Vanic x K.Flay", "youtube_video_id": "v1"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert case.possible_doubt
+    assert not _first_choice_is_the_song(case, song)
+
+
+def test_a_cover_of_the_requested_artist_by_the_channels_artist_is_offered(env):
+    # "Baldur's Gate II + Dark Alliance" / "Acoustic Guitar Cover (with TABs)"
+    # on "Guitars & Dragons" (2026-12-16) was #1137, that channel's cover of it
+    session = env["session"]
+    song = _add(session, "Guitars & Dragons", "Acoustic Guitar Medley")
+    covered = _add(session, "Baldur's Gate II + Dark Alliance")
+    song.covered_artist_id = covered.id
+    _add(session, "Guitars & Dragons", "Skyrim Theme")
+    session.commit()
+    env["videos"]["v1"] = {"title": "Baldur's Gate II + Dark Alliance - Acoustic Guitar Cover (with TABs)",
+                           "channel": "Guitars & Dragons"}
+
+    [case] = _reviewed_cases(env, [{"title": "Acoustic Guitar Cover (with TABs)",
+                                    "artist": "Baldur's Gate II + Dark Alliance", "youtube_video_id": "v1"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is_the_song(case, song)
+
+
+@pytest.mark.parametrize("artist", ["", None, " - Topic"])
+def test_a_request_without_an_artist_is_the_song_its_topic_description_credits(env, artist):
+    # "" / "Melancholia" on " - Topic" (2026-12-16): "Melancholia · Mazolewski
+    # · Porter" was #1177 Wojtek Mazolewski x John Porter's - only "correct" offered
+    from utils.database.datatables import AdditionalSongArtist
+    session = env["session"]
+    song = _add(session, "Wojtek Mazolewski", "Melancholia")
+    porter = _add(session, "John Porter", "Bad Times")
+    session.add(AdditionalSongArtist(song_id=song.id, artist_id=porter.artist.id, role="main"))
+    _add(session, "Someone Else", "Melancholia Blues")
+    session.commit()
+    env["videos"]["v1"] = {"title": "Melancholia", "channel": " - Topic"}
+    env["descriptions"]["v1"] = ("Provided to YouTube by Agora Digital Music\n\nMelancholia · Mazolewski · Porter"
+                                 "\n\nPhilosophia\n\n℗ 2021 Agora\n\nAuto-generated by YouTube.")
+    row = {"title": "Melancholia", "youtube_video_id": "v1", **({"artist": artist} if artist is not None else {})}
+
+    [case] = _reviewed_cases(env, [row])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert _first_choice_is_the_song(case, song)
+
+
+def test_collecting_reads_no_description_for_a_request_without_an_artist(env, monkeypatch):
+    # The automatic pass asks yt-dlp nothing for it: only the review, right before the case
+    monkeypatch.setattr(sr, "fetch_video_description", lambda video_id: pytest.fail("fetched"))
+    _add(env["session"], "Wojtek Mazolewski", "Melancholia")
+    [case] = _real_cases(env, [{"title": "Melancholia", "artist": "", "youtube_video_id": "v1"}], fetch=True)
+    assert case.pending and case.possible is None
