@@ -39,9 +39,12 @@ from utils.common.sanitize import (
     sanitize_field,
     sanitize_raw,
     strip_hashtags,
+    strip_junk_suffix,
+    strip_trailing_junk_suffix,
 )
 from utils.common.song_entry import SongEntry, as_entry, describe_cuts
-from config.constants import GENERIC_TOPIC_CHANNELS, LANGUAGE_UNKNOWN, TITLE_FIRST_CHANNELS, YTDLP_PLAYLIST_LANG
+from config.constants import (CORNER_BRACKET_TAIL_JUNK, GENERIC_TOPIC_CHANNELS, LANGUAGE_UNKNOWN, TITLE_FIRST_CHANNELS,
+                              YTDLP_PLAYLIST_LANG)
 from utils.common.debug import flog, mlog
 from utils.common import trace
 
@@ -60,16 +63,31 @@ def is_placeholder_title(title: str | None) -> bool:
 # Japanese uploads credit a song as "<Artist>「<Title>」" with no " - " at
 # all (real case, channel "GOKUMON(UchikubiGokumonDoukoukai)": "打首獄門同好会
 # 「なつのうた」" - artist 打首獄門同好会, title なつのうた). Only "「」" - "『』"
-# also sets off album/work names, so it's too ambiguous to split on.
-_CORNER_BRACKET_CREDIT_RE = re.compile(r"^(.+?)\s*「([^「」]+)」$")
+# also sets off album/work names, so it's too ambiguous to split on. Upload
+# junk may follow the bracket: "嘘とカメレオン「されど奇術師は賽を振る」MV"
+# (2026-12-17), "…」(Official Video)" - _junk_annotation_only().
+_CORNER_BRACKET_CREDIT_RE = re.compile(r"^(.+?)\s*「([^「」]+)」(.*)$")
+_CORNER_BRACKET_TAIL_WORD_RE = re.compile(
+    r"\s*(?<!\w)(?:" + "|".join(map(re.escape, CORNER_BRACKET_TAIL_JUNK)) + r")\s*$", re.IGNORECASE)
+
+
+def _junk_annotation_only(text: str) -> bool:
+    """Is `text` (what follows a "「Title」") nothing but upload junk: the
+    junk phrases and brackets the title cleanup cuts (TITLE_JUNK_SUFFIXES,
+    strip_junk_suffix()) or CORNER_BRACKET_TAIL_JUNK ("MV"), stacked?"""
+    rest = f"x {text}"
+    while (cut := _CORNER_BRACKET_TAIL_WORD_RE.sub("", strip_trailing_junk_suffix(strip_junk_suffix(rest)))) != rest:
+        rest = cut
+    return rest.strip() == "x"
 
 
 def split_corner_bracket_credit(title: str) -> tuple | None:
-    """Return (artist, title) from a whole "<Artist>「<Title>」" title, or
-    None if it isn't one - including when the bracket only holds a junk
-    annotation (e.g. "Song「Lyric Video」")."""
+    """Return (artist, title) from a whole "<Artist>「<Title>」" title, upload
+    junk after it allowed (_junk_annotation_only()), or None if it isn't one
+    - including when the bracket only holds a junk annotation (e.g.
+    "Song「Lyric Video」")."""
     match = _CORNER_BRACKET_CREDIT_RE.match((title or "").strip())
-    if not match:
+    if not match or not _junk_annotation_only(match.group(3)):
         return None
     artist, song_title = match.group(1).strip(), match.group(2).strip()
     if not (artist and song_title) or YOUTUBE_TITLE_JUNK_MARKER_ANYWHERE_RE.search(song_title):

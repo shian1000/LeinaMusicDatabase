@@ -2750,3 +2750,103 @@ def test_collecting_reads_no_description_for_a_request_without_an_artist(env, mo
     _add(env["session"], "Wojtek Mazolewski", "Melancholia")
     [case] = _real_cases(env, [{"title": "Melancholia", "artist": "", "youtube_video_id": "v1"}], fetch=True)
     assert case.pending and case.possible is None
+
+
+# ==================== 2026-12-17's playlist ====================
+
+@pytest.mark.parametrize("duration_s, offered", [(206, False), (3600, True)])  # as long as an album: may be it
+def test_a_soundtrack_requests_track_is_never_offered_a_full_album_of_its_title(env, duration_s, offered):
+    # "Original Soundtrack" / "The Last of Us Part II", 206 s: #39444 Gustavo
+    # Santaolalla's full album of that title was pre-selected as the song
+    album = _add(env["session"], "Gustavo Santaolalla", "The Last of Us Part II")
+    album.kind = "full_album"
+    env["session"].commit()
+    env["videos"]["iAkWMD-5sm0"] = {"title": "The Last of Us Part II", "channel": "Original Soundtrack"}
+
+    [case] = _reviewed_cases(env, [{"title": "The Last of Us Part II", "artist": "Original Soundtrack",
+                                    "youtube_video_id": "iAkWMD-5sm0", "duration_s": duration_s}])
+
+    assert (case.possible is not None and case.possible[0].id == album.id) is offered
+
+
+@pytest.mark.parametrize("artist, title, stored", [
+    ("嘘とカメレオン", "嘘とカメレオン「されど奇術師は賽を振る」MV", "されど奇術師は賽を振る"),
+    # A halfwidth katakana middle dot, stored with the fullwidth one
+    ("ポルカドットスティングレイ", "ポルカドットスティングレイ「テレキャスター･ストライプ」MV", "テレキャスター・ストライプ"),
+    ("ポルカドットスティングレイ", "ポルカドットスティングレイ「テレキャスター･ストライプ」MUSIC VIDEO",
+     "テレキャスター・ストライプ"),
+    ("SHISHAMO", "SHISHAMO「中庭の少女たち」(Official Video)", "中庭の少女たち"),
+    ("SHISHAMO", "SHISHAMO「中庭の少女たち」", "中庭の少女たち"),
+])
+def test_a_japanese_artist_title_upload_with_a_junk_word_after_it_is_offered(env, artist, title, stored):
+    # 2026-12-17: "嘘とカメレオン「されど奇術師は賽を振る」MV" (#1396) and
+    # "ポルカドットスティングレイ「テレキャスター･ストライプ」MV" (#1390) were offered nothing
+    song = _add(env["session"], artist, stored)
+    _add(env["session"], artist, "Another Song")
+    env["videos"]["v1"] = {"title": title, "channel": f"{artist}official"}
+
+    [case] = _reviewed_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v1"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert _first_choice_is_the_song(case, song)
+
+
+def test_a_title_quoted_after_a_guest_credit_is_the_artists_song(env):
+    # 2026-12-17: "Die Antwoord" / "ft. The Black Goat ‘ALIEN’" was offered
+    # nothing, #1234 "Alien" stored; "The Black Goat" is no artist of the database
+    song = _add(env["session"], "Die Antwoord", "Alien")
+    _add(env["session"], "Die Antwoord", "Baby's on Fire")
+    env["videos"]["yF2y5y7BxgM"] = {"title": "DIE ANTWOORD ft. The Black Goat ‘ALIEN’ (Official Video)",
+                                    "channel": "Die Antwoord"}
+
+    [case] = _reviewed_cases(env, [{"title": "ft. The Black Goat ‘ALIEN’", "artist": "Die Antwoord",
+                                    "youtube_video_id": "yF2y5y7BxgM"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert _first_choice_is_the_song(case, song)
+
+
+@pytest.mark.parametrize("marked_cover", [True, False])
+def test_a_title_artist_swap_with_a_cover_and_guest_credit_is_the_channels_song(env, marked_cover):
+    # 2026-12-17: "The Edge of Glory" / "Walk off the Earth (Lady Gaga Cover)
+    # Ft. Roomie" on Walk off the Earth's channel was offered only the reading
+    # "Walk off the Earth" / "(Lady Gaga Cover) Ft. Roomie", pre-selected
+    session = env["session"]
+    gaga = _add(session, "Lady Gaga", "Poker Face")
+    song = _add(session, "Walk off the Earth", "The Edge of Glory")
+    _add(session, "Walk off the Earth", "Somebody That I Used to Know")
+    if marked_cover:
+        song.covered_artist_id = gaga.artist.id
+    session.commit()
+    title = "Walk off the Earth (Lady Gaga Cover) Ft. Roomie"
+    env["videos"]["9iGWdpEoiE0"] = {"title": f"The Edge of Glory - {title}", "channel": "Walk off the Earth"}
+
+    [case] = _reviewed_cases(env, [{"title": title, "artist": "The Edge of Glory",
+                                    "youtube_video_id": "9iGWdpEoiE0"}])
+
+    # Marked a cover: the swapped reading is the song, settled; else offered
+    assert (case.existing if marked_cover else case.possible[0]).id == song.id
+    assert case.pending is not marked_cover
+    assert ("Walk off the Earth", "(Lady Gaga Cover) Ft. Roomie") not in case.suggestions
+
+
+def test_a_reading_titled_only_with_credits_is_never_offered(env):
+    [case] = _real_cases(env, [{"title": "Unrelated", "artist": "Nobody Known"}])
+    case.suggested, case.also_suggested = ("Walk off the Earth", "(Lady Gaga Cover) Ft. Roomie"), [("A", "Song")]
+    sr.drop_implausible_readings(case)
+    assert case.suggestions == [("A", "Song")]
+
+
+def test_a_joined_readings_known_artist_with_a_song_of_that_title_is_offered(env):
+    # 2026-12-17: "ZuNamkiagna" / "\"1984\" & Archive: \"Collapse/Collide\""
+    # was offered only "1984 & Archive" / "Collapse/Collide", pre-selected;
+    # Archive's #2964 "Collapse/Collide" stored
+    song = _add(env["session"], "Archive", "Collapse/Collide")
+    _add(env["session"], "Archive", "Bullets")
+    env["videos"]["hHd5OjCheV8"] = {"title": "\"1984\" & Archive: \"Collapse/Collide\"", "channel": "ZuNamkiagna"}
+
+    [case] = _reviewed_cases(env, [{"title": "\"1984\" & Archive: \"Collapse/Collide\"", "artist": "ZuNamkiagna",
+                                    "youtube_video_id": "hHd5OjCheV8", "duration_s": 542}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert _first_choice_is_the_song(case, song)  # not the joined reading

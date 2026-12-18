@@ -1567,6 +1567,12 @@ TITLE_JUNK_SUFFIXES = [
     "4k",
 ]
 
+# Japanese uploads' word for a music video / a promotion video after an
+# "<Artist>「<Title>」" title ("嘘とカメレオン「されど奇術師は賽を振る」MV",
+# 2026-12-17) - only there (import_from_playlist.split_corner_bracket_credit()),
+# not in TITLE_JUNK_SUFFIXES: a title of the catalog may end with the word
+CORNER_BRACKET_TAIL_JUNK = ("mv", "pv")
+
 # A subtitled / sing-along lyrics upload's annotation ("English Sub & Singable
 # Lyrics", "Eng Subs", "with English subtitles"): a song request's reading whose
 # title is only these words, with at least one marker word among them, has no

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import re
 
 from config.constants import VERSION_KINDS, VERSION_REMIX
-from utils.common.normalizer import normalize
+from utils.common.normalizer import and_word_key, normalize
 from utils.common.version_names import read_version
 from utils.database.datatables import Song
 from utils.database.song_kinds import looks_like_full_album, sure_version
@@ -44,11 +44,15 @@ class VersionProposal:
 
 def original_of(session, song: Song, title: str) -> Song | None:
     """The one song of `song`'s artist titled `title` (normalized) that isn't a
-    version, of the same kind and project, or None when there's none or more."""
-    key = normalize(title)
+    version, of the same kind and project, or None when there's none or more.
+    "&" and the words for "and" count as one (and_word_key()): Michael
+    Kiwanuka's "Love & Hate (Live In Session ...)" is a version of his "Love
+    and Hate" (2026-12-17: version_of stayed NULL)."""
+    keys = normalize(title), and_word_key(title)
     found = [s for s in session.query(Song).filter(Song.artist_id == song.artist_id, Song.id != song.id,
                                                    Song.version_kind.is_(None))
-             if normalize(s.title) == key and s.kind == song.kind and s.project_id == song.project_id]
+             if (normalize(s.title) == keys[0] or and_word_key(s.title) == keys[1])
+             and s.kind == song.kind and s.project_id == song.project_id]
     return found[0] if len(found) == 1 else None
 
 

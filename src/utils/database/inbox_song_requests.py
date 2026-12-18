@@ -125,6 +125,7 @@ from utils.common.debug import flog, mlog
 from utils.common.normalizer import fold_diacritics, name_key, normalize, normalize_apostrophes
 from utils.common.version_names import read_version
 from utils.common.text_utils import remove_brackets, strip_track_number_prefix
+from utils.common.title_patterns import FEAT_WORD
 from utils.database.additional_videos import apply_video_links, plan_video_links, song_for_video
 from utils.database.datatables import AdditionalSongArtist, RejectedSongRequest, SettledSongRequest, Song, SongIdChange
 from utils.database.latin_names import artist_synonyms
@@ -688,10 +689,20 @@ def _artists_at_start(artist: str | None, title: str, matcher) -> tuple | None:
     if asked is not None and asked.id not in {a.id for a in known}:
         return None
     rest = title[words[i].start():].strip()
-    # "Lykke Li (La Vie d'Adèle)" with the song's title as the artist: no title left
-    if not _BRACKETED.sub("", rest).strip():
+    # "Lykke Li (La Vie d'Adèle)" with the song's title as the artist: no title
+    # left, nor in "Walk off the Earth (Lady Gaga Cover) Ft. Roomie"
+    if _credits_only(rest):
         return None
     return " & ".join(names), rest
+
+
+def _credits_only(title: str | None) -> bool:
+    """Whether `title` is nothing but brackets (a cover's credit, a version)
+    and a guest's credit: "(Lady Gaga Cover) Ft. Roomie" is no title."""
+    from utils.common.artist_credits import strip_feat_credits
+    bare = _BRACKETED.sub("", title or "").strip()
+    # "x " first: a title of nothing but a credit comes back unchanged
+    return not bare or strip_feat_credits(f"x {bare}") == "x"
 
 
 def _artist_at_end(title: str, matcher) -> tuple | None:
@@ -722,20 +733,27 @@ def _swapped_artist_title(artist: str | None, title: str, matcher) -> tuple | No
     "Eslabon Armado & Peso Pluma") and `artist` is one it
     doesn't: "Chciałem być" / "Krzysztof Krawczyk" -> ("Krzysztof Krawczyk",
     "Chciałem być"). Brackets don't count ("Summer Vibe" / "Walk off the
-    Earth (Original)"); one naming a version goes to the title. None for a
-    short lone name ("Air"), which too many songs are called, and for a
-    generic Topic channel, which is no song title."""
+    Earth (Original)"); one naming a version or a cover goes to the title,
+    and so does a guest's credit: "The Edge of Glory" / "Walk off the Earth
+    (Lady Gaga Cover) Ft. Roomie" -> ("Walk off the Earth", "The Edge of
+    Glory (Lady Gaga Cover) ft. Roomie") (2026-12-17). None for a short lone
+    name ("Air"), which too many songs are called, and for a generic Topic
+    channel, which is no song title."""
+    from utils.common.artist_credits import split_feat_credits
+    from utils.common.cover_names import read_cover
+
     if not artist or is_generic_channel_artist(artist) or matcher.artist(artist) is not None:
         return None
-    name = _BRACKETED.sub("", title).strip()
+    name, guests = split_feat_credits(_BRACKETED.sub("", title).strip())
     if len(name_key(name)) < SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS:
         return None
     db_artist = _known_exactly(name, matcher)
     joined = [db_artist.name] if db_artist is not None else _joined_known_artists(name, matcher)
     if not joined:
         return None
-    versions = [b for b in _BRACKETED.findall(title) if read_version(f"{artist} {b}")]
-    return " & ".join(joined), " ".join([artist, *versions])
+    kept = [b for b in _BRACKETED.findall(title)
+            if read_version(f"{artist} {b}") or read_cover(None, f"{artist} {b}") is not None]
+    return " & ".join(joined), " ".join([artist, *kept, *([f"ft. {', '.join(guests)}"] if guests else [])])
 
 
 def _joined_known_artists(name: str, matcher) -> list[str] | None:
@@ -1279,6 +1297,17 @@ class TitleIndex:
                      if title_spelling_variant(title, song.title)}.values())
 
 
+def _kind_fits(case: SongRequestCase, songs: list) -> list:
+    """`songs` less the full albums unless the request looks like one (its
+    title's marker or its length, song_kinds.looks_like_full_album()) -
+    songs_for_entry()'s rule, for the songs a request may be: "Original
+    Soundtrack" / "The Last of Us Part II", 206 s, was offered Gustavo
+    Santaolalla's full album of that title, pre-selected (2026-12-17)."""
+    from utils.database.song_kinds import is_full_album, looks_like_full_album
+    whole = looks_like_full_album(case.latest.title, case.duration_s)
+    return [s for s in songs if whole or not is_full_album(s)]
+
+
 def joined_title_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple | None:
     """(song, sure) when the request's artist - one the database doesn't
     know - and its title are the two halves of the one song of the database
@@ -1291,7 +1320,7 @@ def joined_title_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tup
     if not artist or not title or is_generic_channel_artist(artist) or matcher.artist(artist) is not None:
         return None
     joined = f"{artist} - {title}"
-    found = titles.songs(joined)
+    found = _kind_fits(case, titles.songs(joined))
     if len(found) != 1:
         return None
     key = normalize(joined)
@@ -1318,7 +1347,7 @@ def possible_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple |
                  if n}
         if (credited := _credited_title_song(case, known, names)) is not None:
             return credited
-        songs = [s for s in getattr(known, "songs", None) or [] if normalize(s.title or "") in names]
+        songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or [] if normalize(s.title or "") in names])
         if len(songs) == 1 and any(similarity(normalize(title), n) >= SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY
                                    for n in names):
             return songs[0], f'{known.name}\'s song titled as the artist itself - "{title}" may be its real title'
@@ -1554,23 +1583,35 @@ def _segment_words(texts) -> list[str]:
 
 
 # Where a title may start or end inside a request's or a video's title: a
-# dash, a colon, a bracket, quotes, "by" / "with" / "feat." ("Paulina by No
-# Doubt", "Renegade Styx with lyrics", "Fela Kuti- Zombie")
-_TITLE_CHUNK_RE = re.compile(r"\s+[-–—~]+\s*|\s*[-–—~]+\s+|[:|/\\()\[\]{}\"“”„«»]+|''|"
-                             r"\s+(?:by|with|feat\.?|ft\.?|featuring)\s+|\s+(?:feat|ft|prod)\.", re.IGNORECASE)
+# dash, a colon, a bracket (Japanese "「」" too: "嘘とカメレオン「されど奇術師は賽を振る」MV"),
+# quotes, "by" / "with" / "feat." ("Paulina by No Doubt", "Renegade Styx with
+# lyrics", "Fela Kuti- Zombie")
+_TITLE_CHUNK_PATTERN = (r"\s+[-–—~]+\s*|\s*[-–—~]+\s+|[:|/\\()\[\]{}\"“”„«»「」『』]+|''|"
+                        r"\s+(?:by|with|feat\.?|ft\.?|featuring)\s+|\s+(?:feat|ft|prod)\.")
+_TITLE_CHUNK_RE = re.compile(_TITLE_CHUNK_PATTERN, re.IGNORECASE)
+# ... a "/" kept too, being part of a title: Archive's "Collapse/Collide" in
+# '"1984" & Archive: "Collapse/Collide"' (2026-12-17)
+_TITLE_CHUNK_KEEPING_SLASH_RE = re.compile(_TITLE_CHUNK_PATTERN.replace("/", "", 1), re.IGNORECASE)
+# A title quoted after a guest's credit: "DIE ANTWOORD ft. The Black Goat
+# ‘ALIEN’ (Official Video)" is Die Antwoord's "Alien" (2026-12-17); single
+# quotes count only here, being apostrophes elsewhere
+_FEAT_QUOTED_TITLE_RE = re.compile(
+    rf"(?:^|\s){FEAT_WORD}\s+[^'‘’\"“”]+?\s+['‘\"“]([^'‘’\"“”]+)['’\"”](?=\s|$|[(\[])", re.IGNORECASE)
 _VERSION_CUT_WORDS = {"live", "acoustic", "unplugged", "remix", "edit", "official", "lyrics", "video", "audio"}
 _EDGE_JUNK_WORDS = _NAMED_ARTIST_STOP_WORDS | {"lyrics", "official", "song", "hd", "hq", "ost", "soundtrack", "the"}
 
 
 def _title_chunk_keys(texts: list[str], names: "ArtistNames") -> set[str]:
     """Every way a title may stand in the texts: a piece between separators
-    (_TITLE_CHUNK_RE), also with known artists' names, junk words
+    (_TITLE_CHUNK_RE, also keeping a "/") or quoted after a "ft. X"
+    (_FEAT_QUOTED_TITLE_RE), also with known artists' names, junk words
     (_EDGE_JUNK_WORDS) and numbers (a track number, a year) cut off either
     end - "Renegade Styx" -> "renegade". A title is one of these whole,
     never a part of a longer one ("Love" isn't "Love Me Do")."""
     by_name, keys = names.by_name(), set()
-    for text in texts:
-        for chunk in _TITLE_CHUNK_RE.split(text or ""):
+    for text in filter(None, texts):
+        for chunk in (*_TITLE_CHUNK_RE.split(text), *_TITLE_CHUNK_KEEPING_SLASH_RE.split(text),
+                      *_FEAT_QUOTED_TITLE_RE.findall(text)):
             todo = [tuple(normalize((chunk or "").replace("&", " and ")).split())]
             while todo:
                 words = todo.pop()
@@ -1671,7 +1712,13 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
     words = _segment_words(texts)
     wanted = _wanted_version(case, texts)
     whole_album = any(looks_like_full_album(t, case.duration_s) for t in texts[1:])
-    cover = any(read_cover(None, t) is not None for t in texts[1:])
+    covers = [reading for t in texts[1:] if (reading := read_cover(None, t)) is not None]
+    cover = bool(covers)
+    # A cover credit naming the original's artist: the performer's song of the
+    # title is its cover, marked or not ("The Edge of Glory - Walk off the
+    # Earth (Lady Gaga Cover) Ft. Roomie", 2026-12-17); "Nadji me (Band
+    # Cover)" names none, Oktobar 1864's "Nadji me" being the original
+    covered = {name_key(r.covered) for r in covers if r.covered}
     spans = names.spans(words)
     chunks = _title_chunk_keys(texts, names)
     found = {}
@@ -1686,7 +1733,7 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
         others = {other.id for _, _, other in spans if other.id != artist.id}
         for song in getattr(artist, "songs", None) or []:
             if (is_full_album(song) and not whole_album) or not _fits_version(song, wanted) \
-                    or (cover and not is_cover(song)):
+                    or (cover and not is_cover(song) and (not covered or name_key(artist.name) in covered)):
                 continue
             if cover and getattr(song, "covered_artist_id", None) in others and song.id not in found:
                 # Its cover of another artist named, whatever its title: "Baldur's
@@ -1804,7 +1851,8 @@ def described_song(case: SongRequestCase, titles: "TitleIndex") -> tuple | None:
     credits = _description_credits(case, nameless=True)
     if not credits:
         return None
-    songs = [s for s in titles.songs(case.latest.title) if all(credited_as(s, name) for name in credits)]
+    songs = [s for s in _kind_fits(case, titles.songs(case.latest.title))
+             if all(credited_as(s, name) for name in credits)]
     if len(songs) != 1:
         return None
     return songs[0], (f'{_song_artist_name(songs[0])}\'s "{songs[0].title}" - its video\'s description credits '
@@ -1813,7 +1861,9 @@ def described_song(case: SongRequestCase, titles: "TitleIndex") -> tuple | None:
 
 def drop_implausible_readings(case: SongRequestCase) -> None:
     """Never offer a reading whose artist is a number ("04" / "Free
-    Yourself [feat. Raff] (L Marie)"); with a song the request may be
+    Yourself [feat. Raff] (L Marie)") nor one titled only with credits
+    (_credits_only(): "Walk off the Earth" / "(Lady Gaga Cover) Ft. Roomie",
+    2026-12-17); with a song the request may be
     (`possible`, not doubted) also none of that song's artist with another
     title ("Rusty Draper" / "Farrell") nor one whose artist is a single word
     of the request's title ("POLKA" / "Mafia 2: Vict'ry", "Journey" / "GTA
@@ -1823,7 +1873,7 @@ def drop_implausible_readings(case: SongRequestCase) -> None:
     keep = []
     for artist, title in case.suggestions:
         key = normalize(artist or "")
-        if not key or key.replace(" ", "").isdigit():
+        if not key or key.replace(" ", "").isdigit() or _credits_only(title):
             continue
         if song is not None:
             song_artist = normalize(_song_artist_name(song))
@@ -1849,7 +1899,7 @@ def _soundtrack_title_song(case, names: ArtistNames, titles: "TitleIndex", wante
     title = remove_brackets(_LEADING_NUMBER_RE.sub("", strip_track_number_prefix(report.title))).strip()
     if len(normalize(title).replace(" ", "")) < 4:
         return None
-    found = [s for s in titles.songs(title) if _fits_version(s, wanted)]
+    found = [s for s in _kind_fits(case, titles.songs(title)) if _fits_version(s, wanted)]
     if len({s.id for s in found}) != 1:
         return None
     song = found[0]
@@ -1883,7 +1933,8 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
             break
     if not key:
         return None
-    songs = [s for s in getattr(known, "songs", None) or [] if key in {normalize(t) for t in song_titles(s)}]
+    songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or []
+                              if key in {normalize(t) for t in song_titles(s)}])
     if len(songs) != 1:
         return None
     return songs[0], (f'{known.name}\'s song "{songs[0].title}" - the request\'s title is it '

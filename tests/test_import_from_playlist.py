@@ -308,6 +308,27 @@ def test_corner_bracket_credit_ignores_junk_and_partial_brackets():
     assert m.split_corner_bracket_credit("A「B」 C") is None
 
 
+@pytest.mark.parametrize("title, expected", [
+    ("嘘とカメレオン「されど奇術師は賽を振る」MV", ("嘘とカメレオン", "されど奇術師は賽を振る")),
+    ("ポルカドットスティングレイ「テレキャスター･ストライプ」MUSIC VIDEO",
+     ("ポルカドットスティングレイ", "テレキャスター･ストライプ")),
+    ("SHISHAMO「中庭の少女たち」Music Video", ("SHISHAMO", "中庭の少女たち")),
+    ("SHISHAMO「中庭の少女たち」(Official Video)", ("SHISHAMO", "中庭の少女たち")),
+    ("打首獄門同好会「なつのうた」", ("打首獄門同好会", "なつのうた")),
+    # Anything else after the bracket isn't junk: no credit read
+    ("打首獄門同好会「なつのうた」ライブ", None),
+    ("Song「Lyric Video」", None),
+])
+def test_corner_bracket_credit_allows_a_junk_annotation_after_it(title, expected):
+    # 2026-12-17: "嘘とカメレオン「されど奇術師は賽を振る」MV" was read as one title
+    assert m.split_corner_bracket_credit(title) == expected
+
+
+def test_corner_bracket_credit_with_a_junk_word_after_it_splits_artist_from_title():
+    metadata = _build("嘘とカメレオン「されど奇術師は賽を振る」MV", channel="嘘とカメレオンofficial")
+    assert (metadata["artist_name"], metadata["title"]) == ("嘘とカメレオン", "されど奇術師は賽を振る")
+
+
 # ---------------------------------------------------------
 # Channels titling uploads "Title - Artist" (TITLE_FIRST_CHANNELS)
 # ---------------------------------------------------------

@@ -469,7 +469,9 @@ non-trivial work in that area.
   `reassign_additional_artist_links()`. Every matcher keeps covers apart (`song_kinds.songs_for_entry(...,
   cover)`, `SongEntry.is_cover`, `song_kinds.is_cover()`): a cover entry - credit moved out or still in the
   title - matches only covers, the rest try covers last ("Oktobar 1864 - Nadji me (Band Cover)", a song request,
-  was settled as the original until 2026-11-17).
+  was settled as the original until 2026-11-17). One exception, only in the request review's offers
+  (`named_artist_song()`): a credit naming the original's artist ("(Lady Gaga Cover)") also lets the performer's
+  song of that title through when it isn't marked as a cover yet - a credit naming nobody ("(Band Cover)") never.
   `versions.py` — `songs.version_kind` / `version_label` / `version_of` (migration 0022,
   [ADR-0007](docs/decisions/0007-song-versions.md)): a live / remix / acoustic... version stays a row of
   its own, titled without the marker, shown "Title (Marker)" (`version_names.title_with_version()`, also

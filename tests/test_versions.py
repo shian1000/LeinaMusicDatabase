@@ -115,6 +115,16 @@ def test_a_plain_version_marker_is_offered_unticked(session):
     assert [p.certain for p in versions.find_versions(session)] == [False]
 
 
+def test_a_new_version_finds_its_original_spelt_with_and_for_the_ampersand(session):
+    # 2026-12-17: Michael Kiwanuka's "Love & Hate (Live In Session At RAK
+    # Studios / 2016)" was added as a live "Love & Hate" with version_of NULL,
+    # his #1263 "Love and Hate" beside it
+    original = _song(session, "Michael Kiwanuka", "Love and Hate")
+    live = _song(session, "Michael Kiwanuka", "Love & Hate (Live In Session At RAK Studios / 2016)")
+    versions.mark_new_song_version(session, live)
+    assert (live.title, live.version_kind, live.version_of) == ("Love & Hate", "live", original.id)
+
+
 def test_a_version_points_at_the_original_never_at_another_version(session):
     original = _song(session, "A", "Song")
     live = _song(session, "A", "Song", version_kind="live")
