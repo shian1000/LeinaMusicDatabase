@@ -107,7 +107,7 @@ def test_first_scan_indexes_audio_files_by_relative_path(env):
     assert (report.files, report.added, report.changed, report.removed, report.matched_now) == (2, 2, 0, 0, 1)
     assert report.unmatched == [("Folder/Sub/Nobody - Unknown.MP3", "Nobody", "Unknown")]
     with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT filename FROM schema_version").fetchall() == [("0001_files.sql",)]
+        assert conn.execute("SELECT filename FROM schema_version").fetchall() == [("0001_files.sql",), ("0002_file_trims.sql",)]
 
 
 def test_unchanged_library_reads_and_matches_nothing(env):

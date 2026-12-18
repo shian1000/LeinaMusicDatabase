@@ -678,3 +678,56 @@ def song_add(artist: str, title: str, youtube: str | None = None, kind: str | No
         song = _song(session, entry.song_id)
         return {"song_id": song.id, "new_song": song.id in [s.id for s in result], "song": song_json(session, song),
                 **log}
+
+
+def song_trim(song_id, video: str | None = None, file_id: int | None = None, start: str | None = None,
+              end: str | None = None, clear: bool = False) -> dict:
+    """Where the music of one of the song's recordings starts and ends
+    (recording_trims.py). Without --video / --file: the song's recordings and
+    their trims. --start / --end: a time ("3:45.5", "-" = none, left out =
+    unchanged); --clear: no trim. Set here = the owner's: a trim from Leina
+    Radio never replaces it (a cleared one too)."""
+    from musicdatabase_core.lyrics_timing import RECORDING_SERVER, RECORDING_YOUTUBE
+    from utils.database.database_sessions import submit_global_database_session
+    from utils.database.recording_trims import format_ms, parse_ms, song_recordings, store_trim
+    from utils.youtube.manage_youtube_playlists import extract_video_id
+
+    def recordings_json(session, song):
+        return [{**r, "start": format_ms(r["start_ms"]), "end": format_ms(r["end_ms"])}
+                for r in song_recordings(session, song)]
+
+    if (video is None) == (file_id is None):
+        if video is None and start is None and end is None and not clear:
+            with database(write=False) as session:
+                song = _song(session, song_id)
+                return {"song_id": song.id, "recordings": recordings_json(session, song)}
+        raise CliError("give one of --video / --file", code="bad_arguments")
+    if clear and (start is not None or end is not None):
+        raise CliError("--clear takes no --start / --end", code="bad_arguments")
+    if video is not None:
+        kind, recording_id = RECORDING_YOUTUBE, extract_video_id(video.strip())
+        if recording_id is None:
+            raise CliError(f"{video!r} isn't a YouTube video link", code="bad_value")
+    else:
+        kind, recording_id = RECORDING_SERVER, str(file_id)
+    with database(write=True) as session:
+        song = _song(session, song_id)
+        recordings = recordings_json(session, song)
+        current = next((r for r in recordings if (r["kind"], r["id"]) == (kind, recording_id)), None)
+        if current is None:
+            raise CliError(f"{kind} {recording_id} isn't a recording of song #{song.id}", code="not_found",
+                           recordings=recordings)
+        times = {}
+        for name, text in (("start_ms", start), ("end_ms", end)):
+            try:
+                times[name] = None if clear or text == "-" else current[name] if text is None else parse_ms(text)
+            except ValueError as exc:
+                raise CliError(str(exc), code="bad_value") from exc
+        try:
+            store_trim(session, kind, recording_id, times["start_ms"], times["end_ms"])
+        except ValueError as exc:
+            raise CliError(str(exc), code="bad_value") from exc
+        submit_global_database_session()
+        after = next(r for r in recordings_json(session, song) if (r["kind"], r["id"]) == (kind, recording_id))
+        return {"song_id": song.id, "recording": after,
+                "before": {"start": current["start"], "end": current["end"]}}

@@ -39,6 +39,10 @@ OFFSETS = """CREATE TABLE lyrics_offsets (song_id INTEGER, title TEXT NOT NULL, 
     lrclib_id INTEGER, set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id));"""
 GOOD_OFFSET = (f"INSERT INTO lyrics_offsets VALUES (NULL, 'Tytuł', 'Ktoś', 'youtube', 'abcdefghijk', -1500, "
                f"'{'ab' * 32}', 4567, 'now');")
+TRIMS = """CREATE TABLE recording_trims (song_id INTEGER, title TEXT NOT NULL, artist TEXT,
+    recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, start_ms INTEGER, end_ms INTEGER, duration_ms INTEGER,
+    set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id));"""
+GOOD_TRIM = "INSERT INTO recording_trims VALUES (NULL, 'Tytuł', 'Ktoś', 'youtube', 'abcdefghijk', 5000, 225500, 241000, '2026-12-18T10:00:00+01:00');"
 CORRECTIONS = """CREATE TABLE field_corrections (table_name TEXT NOT NULL, row_id INTEGER NOT NULL,
     column_name TEXT NOT NULL, old_value, new_value, song_id INTEGER NOT NULL, title TEXT NOT NULL,
     artist TEXT NOT NULL, corrected_at TEXT NOT NULL, PRIMARY KEY (table_name, row_id, column_name));"""
@@ -110,6 +114,12 @@ def _stored(inbox: Path, name: str = NAME) -> Path:
     ("a negative year", REQUEST + SONGS + "INSERT INTO song_requests VALUES ('x', NULL, NULL, -1, NULL, NULL, NULL, 'youtube', 'now');"),
     ("a song id of zero", REQUEST + DEAD + "INSERT INTO dead_youtube_links (song_id, title, artist, dead_video_id, detected_at) VALUES (0, 't', 'a', 'abcdefghijk', 'now');"),
     ("a required column missing", REQUEST + "CREATE TABLE song_requests (title TEXT); INSERT INTO song_requests VALUES ('x');"),
+    ("a trim of an unknown kind", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'spotify', 'abcdefghijk', 1, 2, NULL, 'now');"),
+    ("a negative trim", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'youtube', 'abcdefghijk', -1, 2, NULL, 'now');"),
+    ("a trim ending before it starts", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'youtube', 'abcdefghijk', 5, 2, NULL, 'now');"),
+    ("a trim past the length", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'server', '812', NULL, 9000, 8000, 'now');"),
+    ("a bad file id", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'server', 'abc', NULL, 9000, NULL, '2026-12-18');"),
+    ("a trim's time that isn't one", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'server', '812', NULL, 9000, NULL, 'now');"),
 ])
 def test_a_bad_file_is_refused_and_logged_without_its_contents(server, tmp_path, name, script):
     put, inbox = server
@@ -247,6 +257,15 @@ def test_lyrics_offsets_are_handed_on_as_sent(server, tmp_path):
     assert report.error is None and report.unknown_tables == []
     assert [(r.song_id, r.recording_kind, r.recording_id, r.offset_ms, r.lrclib_id)
             for r in report.lyrics_offsets] == [(None, "youtube", VIDEO, -1500, 4567)]
+
+
+def test_recording_trims_are_handed_on_as_sent(server, tmp_path):
+    put, inbox = server
+    assert put(request_bytes(tmp_path, REQUEST + TRIMS + GOOD_TRIM)) == 201
+    report = inbox_requests.read_request_file(_stored(inbox))
+    assert report.error is None and report.unknown_tables == []
+    assert [(r.recording_kind, r.recording_id, r.start_ms, r.end_ms, r.duration_ms)
+            for r in report.recording_trims] == [("youtube", VIDEO, 5000, 225500, 241000)]
 
 
 def test_a_file_with_only_rejected_songs_counts_as_sent(server, tmp_path):

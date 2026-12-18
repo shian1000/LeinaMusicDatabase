@@ -19,6 +19,8 @@ Anything skipped stays in review/ for next time. The screen also lists what
 the automatic pass changed."""
 
 import questionary
+from utils.database.recording_trims import held_trims
+from utils.ui.trim_review import review_held_trims
 from utils.ui.prompts import ask_yes_no, choose, tick_items
 from utils.ui.song_colors import as_rich_markup, song_tokens
 
@@ -1050,16 +1052,19 @@ def resolve_new_requests(after_import=None) -> None:
     new_count, review_count = len(new_request_paths()), len(review_request_paths())
     session = open_and_set_global_database_sessions()[0]
     deleted_count = len(deleted_song_requests(session))
+    held_count = len(held_trims())
     history = auto_report()
     show(f"New request files (not checked yet): {new_count}")
     show(f"Waiting for your review (checked automatically): {review_count}")
     if deleted_count:
         show(f"Songs Leina Radio asked for, deleted since: {deleted_count}")
+    if held_count:
+        show(f"Start / end times of recordings from Leina Radio waiting for you: {held_count}")
     rejected_count = session.query(RejectedSongRequest).count()
     review_label = "Review the requests"
     history_label = f"Show what the automatic check changed ({len(history)})"
     reopen_label = "Reopen rejected requests (asked again in the next review)"
-    choices = (([review_label] if new_count or review_count or deleted_count else [])
+    choices = (([review_label] if new_count or review_count or deleted_count or held_count else [])
                + ([history_label] if history else []) + ([reopen_label] if rejected_count else []))
     if not choices:
         show("No new requests in the inbox.")
@@ -1087,6 +1092,7 @@ def resolve_new_requests(after_import=None) -> None:
     stopped = _review_request_files(session, requests, after_import) if requests else False
     if not stopped:
         _review_deleted_requests(session)
+        review_held_trims(session)
 
 
 def _review_request_files(session, requests: list, after_import=None) -> bool:

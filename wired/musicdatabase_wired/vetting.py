@@ -25,6 +25,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
 from musicdatabase_core.lyrics_timing import MAX_OFFSET_MS, RECORDING_KINDS
+from musicdatabase_core.recording_trims import MAX_TRIM_MS, trim_problem
 from musicdatabase_core.request_format import CORRECTABLE_FIELDS, REQUEST_NAME_RE
 
 REQUEST_FORMAT = 1
@@ -134,6 +135,21 @@ class LyricsOffset(_Row):
     set_at: Stamp
 
 
+Millis = Annotated[StrictInt, Field(ge=0, le=MAX_TRIM_MS)]
+
+
+class RecordingTrim(_Row):
+    song_id: RowId | None = None
+    title: Text
+    artist: Text | None = None
+    recording_kind: Annotated[StrictStr, Field(min_length=1, max_length=32), AfterValidator(_no_nul)]
+    recording_id: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    start_ms: Millis | None = None
+    end_ms: Millis | None = None
+    duration_ms: Millis | None = None
+    set_at: Stamp
+
+
 # The app's schemas (outbox.dart): MDHS reads these tables by name
 _REQUEST_SCHEMA = """CREATE TABLE request (format INTEGER NOT NULL, created_at TEXT NOT NULL, user_name TEXT,
     app TEXT NOT NULL)"""
@@ -159,6 +175,9 @@ REPORT_TABLES = {
         artist TEXT, recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, offset_ms INTEGER NOT NULL,
         synced_hash TEXT NOT NULL, lrclib_id INTEGER, set_at TEXT NOT NULL,
         PRIMARY KEY (recording_kind, recording_id))"""),
+    "recording_trims": (RecordingTrim, """CREATE TABLE recording_trims (song_id INTEGER, title TEXT NOT NULL,
+        artist TEXT, recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, start_ms INTEGER, end_ms INTEGER,
+        duration_ms INTEGER, set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id))"""),
 }
 _ALLOWED_PRAGMAS = {"table_xinfo", "quick_check", "trusted_schema"}
 _AUTOINDEX_RE = re.compile(r"^sqlite_autoindex_[A-Za-z_]+_[0-9]+$")
@@ -250,6 +269,12 @@ def _check_kinds(table: str, rows: list[_Row]) -> None:
             raise _Hold("an album request source this version doesn't know")
         if table == "lyrics_offsets" and row.recording_kind not in RECORDING_KINDS:
             raise _Hold("a kind of recording this version doesn't know")
+        if table == "recording_trims":
+            # A bad trim is the phone's bug, not a newer app: refused (MDHS's own reader too)
+            problem = trim_problem(row.recording_kind, row.recording_id, row.start_ms, row.end_ms, row.duration_ms,
+                                   row.set_at)
+            if problem:
+                raise _Refuse(f"recording_trims: {problem}")
         if table == "field_corrections" and (row.table_name, row.column_name) not in CORRECTABLE_FIELDS:
             raise _Hold("a corrected field this version doesn't know")
 

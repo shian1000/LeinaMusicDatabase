@@ -321,6 +321,20 @@ class YoutubeVideoDuration(Base):
 
 
 # --------------------
+# Where a YouTube video's music starts and ends (migration 0030), by video id -
+# read by Leina Radio. utils/database/recording_trims.py
+# --------------------
+class YoutubeVideoTrim(Base):
+    __tablename__ = "youtube_video_trims"
+
+    video_id = Column(String, primary_key=True)
+    start_ms = Column(Integer)  # None = at the very start
+    end_ms = Column(Integer)  # None = at the very end
+    set_at = Column(String, nullable=False)
+    set_by_owner = Column(Integer)  # 1 = the owner's: Leina Radio's never replace it
+
+
+# --------------------
 # A song's YouTube videos other than its own link (migration 0018), by video
 # id - read by Leina Radio too, to recognise a played video.
 # utils/database/additional_videos.py

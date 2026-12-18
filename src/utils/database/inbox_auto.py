@@ -34,6 +34,9 @@ What it does with the files in new/:
   settled;
 - Leina Radio's lyrics timing per recording is taken into lyrics.db and
   settled there (lyrics_offsets.py), never left to the owner;
+- where a recording's music starts and ends is taken into the inbox's
+  recording_trims.json and stored for a recording a song has, while the
+  rule "recording_trims" is on (recording_trims.py);
 - every case left over gets an auto_note (why), and its YouTube check is
   kept in auto_checks.json, so the review shows both without searching
   YouTube again;
@@ -93,6 +96,7 @@ from utils.database.inbox_requests import (
 )
 from utils.database.inbox_album_requests import collect_album_request_cases
 from utils.database.lyrics_offsets import settle_lyrics_offsets
+from utils.database.recording_trims import settle_recording_trims
 from utils.database.inbox_song_requests import (
     TitleIndex,
     artist_as_musicbrainz_spells,
@@ -488,6 +492,7 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
     # Lyrics timing: into lyrics.db, never the owner's (lyrics_offsets.py) -
     # after the songs added above, which waiting offsets may be for
     result.changes += settle_lyrics_offsets(session, requests)
+    result.changes += settle_recording_trims(session, requests, may)
     cases = dead_cases + found_cases + field_cases + song_cases + album_cases
     left_cases = [c for c in cases if c.pending]
     result.to_review = len(left_cases)

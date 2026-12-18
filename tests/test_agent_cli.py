@@ -684,6 +684,26 @@ def test_song_remove_video_takes_an_additional_video_off(env):
     assert code == 1 and result["code"] == "not_found"
 
 
+def test_song_trim_lists_sets_and_clears_a_video_s_trim(env):
+    s = env["factory"]()
+    s.get(Song, 4601).youtube_video_id = "ownLinkVid1"
+    s.commit()
+    code, result = _run("song", "trim", 4601)
+    assert code == 0 and [(r["kind"], r["id"], r["start"]) for r in result["recordings"]] == [
+        ("youtube", "ownLinkVid1", "")]
+    code, result = _run("song", "trim", 4601, "--video", "ownLinkVid1", "--start", "0:05.5", "--end", "3:45")
+    assert code == 0, result
+    assert (result["recording"]["start_ms"], result["recording"]["end_ms"]) == (5500, 225_000)
+    code, result = _run("song", "trim", 4601, "--video", "ownLinkVid1", "--end", "-")
+    assert (result["recording"]["start_ms"], result["recording"]["end_ms"]) == (5500, None)
+    assert _run("song", "trim", 4601, "--video", "ownLinkVid1", "--start", "4:00", "--end", "1:00")[1]["code"] \
+        == "bad_value"
+    assert _run("song", "trim", 4601, "--video", "otherVideo1", "--start", "1")[1]["code"] == "not_found"
+    code, result = _run("song", "trim", 4601, "--video", "ownLinkVid1", "--clear")
+    assert code == 0 and (result["recording"]["start_ms"], result["recording"]["end_ms"]) == (None, None)
+    assert result["recording"]["by_owner"]  # kept, so Leina Radio's trims don't replace it
+
+
 def test_song_add_goes_through_the_import(env, monkeypatch):
     entries_seen = []
 

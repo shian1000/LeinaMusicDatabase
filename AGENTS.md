@@ -81,7 +81,7 @@ GPLv2-only or proprietary).
 each step's questions logged),
 Resolve new requests (`requests status|auto|list|answer <answers.json>`), Pending questions
 (`pending list|answer <answers.json>`), the song / artist
-editor (`song show|find|set|artist|kind|cover|add-video|remove-video|feat|add|merge|delete`, `artist
+editor (`song show|find|set|artist|kind|cover|add-video|remove-video|trim|feat|add|merge|delete`, `artist
 show|find|rename|set|delete|split`), `share submit` and `share publish` (GitHub), answering in JSON
 on stdout (messages on stderr). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
 file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
@@ -172,8 +172,8 @@ non-trivial work in that area.
   sent as requests' `lyrics_offsets` table and served in that answer's `"offsets"` while the song's
   synced lines keep the `synced_hash` they were set against (`musicdatabase_core/lyrics_timing.py`,
   the hash the phone computes too); `utils/database/lyrics_offsets.py` takes them in the automatic
-  pass (`waiting_lyrics_offsets` until the song / LRCLIB's lines are settled) - no review, the one
-  kind of phone value that lands without it (a timing, no catalog data; the lyrics a case fetches
+  pass (`waiting_lyrics_offsets` until the song / LRCLIB's lines are settled) - no review, like
+  recording trims (`recording_trims.py`, below) the only phone values that land without it (timings, no catalog data; the lyrics a case fetches
   from LRCLIB pass the Lyrics step's checks, `discoveries_manager.check_lyrics()`)
   ([handoff](docs/handoffs/lyrics-offsets-for-musicdatabaseapp.md)). Its `lyrics_latin` holds the lyrics in Latin
   letters (`utils/common/lyrics_latin.py`: romanize's rules per line, Ukrainian also in the
@@ -311,7 +311,8 @@ non-trivial work in that area.
   import itself always asks about, never picking one unattended), which no rule
   overrides. A user's `add_songs` permission is only such a fact. The rest goes to `Inbox/review/` with
   a note why. Lyrics timing (`lyrics_offsets`) is never reviewed: taken into lyrics.db
-  (`lyrics_offsets.py`, the lyrics.db entry above). Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
+  (`lyrics_offsets.py`, the lyrics.db entry above); recording trims are taken by the built-in rule
+  `recording_trims` (`recording_trims.py`, below). Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
   same pass, then asks about `review/`. Otherwise a phone's value never lands without review or a
   rule the owner made. The
   pass never runs while the app is open (`app_lock.py`: `main.py` holds an flock shared, the pass
@@ -435,6 +436,22 @@ non-trivial work in that area.
   in `collect_song_request_cases()`, one batched API call for all, stored uncommitted in the
   caller's session), so `SongRequestCase.duration_s` - the `video_minutes` fact, the full-album
   offer - is known for them too; no API = unknown, never 0.
+  `recording_trims.py` — where a recording's music starts and ends (the intro / outro around the
+  song), per recording, never per song: music.db's public `youtube_video_trims` (migration 0030,
+  by video like the durations) and files.db's private `file_trims` (files/0002 - never music.db,
+  which would publish library file ids); NULL start / end = the very start / end. `set_by_owner`
+  1 = the owner's (Song actions / mdcli): never replaced from Leina Radio, a cleared one kept as a
+  row with neither time; Leina Radio's cleared trim deletes the row, the latest of its `set_at`s
+  wins. Taken only from a logged-in user with the `edit_recording_trims` permission (owner,
+  2026-12-18; `take_trims(requests, may)`), anyone else's rows dropped. Leina Radio sends `recording_trims`
+  request rows (one check, `musicdatabase_core/recording_trims.trim_problem()`, in the inbox reader
+  and MDW's vetting: a bad row rejects the file); the automatic pass takes them into
+  `Inbox/recording_trims.json` and stores those of a recording a song has (link, music video,
+  additional video, a settled request's video, any files.db file) while the built-in rule
+  `recording_trims` is on - off, they wait for the owner at the end of "Resolve new requests"
+  (`utils/ui/trim_review.py`); a requested song's video waits for its request (90 days). The owner
+  sets them in Song actions → "Start and end of recordings" and `mdcli song trim`. Names and
+  columns are the app's contract ([handoff](docs/handoffs/recording-trims-for-musicdatabaseapp.md)).
   `projects.py` — the `projects` dictionary and `songs.project_id` (migration 0019): the series a
   recording was made for (Tiny Desk, Like a Version). The artist stays the real one, shown "Project:
   Artist - Title". A project's recording and the studio song of that title are two rows:
@@ -1243,7 +1260,9 @@ non-trivial work in that area.
   `youtube_video_durations` (migration 0017: a YouTube video's length by video id, joined on
   `songs.youtube_video_id`, for playlist lengths; `utils/database/video_durations.py`, which asks
   the Data API only about videos not stored yet), and `additional_youtube_videos` (migration 0018:
-  more videos of a song, only for recognising a played video; `songs.youtube_video_id` wins). Matching keeps a track apart from the full album of the same name
+  more videos of a song, only for recognising a played video; `songs.youtube_video_id` wins), and
+  `youtube_video_trims` (migration 0030: where a video's music starts and ends, by video; a library
+  file's are files.db's `file_trims`; [handoff](docs/handoffs/recording-trims-for-musicdatabaseapp.md)). Matching keeps a track apart from the full album of the same name
   (`song_kinds.songs_for_entry()`, entries carry `duration_s`); candidates are reviewed in Manage
   database → "Find full albums".
   [ADR-0003](docs/decisions/0003-phone-client-fills-gaps.md).

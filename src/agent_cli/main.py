@@ -87,6 +87,14 @@ def build_parser() -> argparse.ArgumentParser:
     feat.add_argument("--id", dest="artist_id", type=int, help="the artist's id (needed when several share the name)")
     feat.add_argument("--new", action="store_true", help="add: a new artist of that name")
     feat.add_argument("--role", choices=("main", "feat"), default="feat", help="add: main = co-artist, feat = guest")
+    trim = sub.add_parser("trim", help="where the music of a song's video / library file starts and ends "
+                                       "(no --video / --file: list them)")
+    trim.add_argument("id", type=int)
+    trim.add_argument("--video", help="the YouTube video (link or id)")
+    trim.add_argument("--file", type=int, help="the library file (files.id)")
+    trim.add_argument("--start", help="where the music starts, e.g. 0:05.5 ('-' = at the very start)")
+    trim.add_argument("--end", help="where it ends, e.g. 3:45 ('-' = at the very end)")
+    trim.add_argument("--clear", action="store_true", help="no trim")
     remove_video = sub.add_parser("remove-video", help="take an additional YouTube video off the song")
     remove_video.add_argument("id", type=int)
     remove_video.add_argument("video")
@@ -170,6 +178,8 @@ def _dispatch(args) -> dict:
         return editing.song_merge(args.id, args.into)
     if key == ("song", "feat"):
         return editing.song_feat(args.id, args.change, args.name, args.artist_id, args.role, args.new)
+    if key == ("song", "trim"):
+        return editing.song_trim(args.id, args.video, args.file, args.start, args.end, args.clear)
     if key == ("song", "remove-video"):
         return editing.song_remove_video(args.id, args.video)
     if key == ("song", "add"):

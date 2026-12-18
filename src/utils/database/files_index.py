@@ -72,6 +72,18 @@ class LibraryFile(FilesBase):
     indexed_at = Column(String, nullable=False)
 
 
+class FileTrim(FilesBase):
+    """Where a library file's music starts and ends (migrations/files/0002,
+    utils/database/recording_trims.py): never touched by the scan."""
+    __tablename__ = "file_trims"
+
+    file_id = Column(Integer, primary_key=True)
+    start_ms = Column(Integer)  # None = at the very start
+    end_ms = Column(Integer)  # None = at the very end
+    set_at = Column(String, nullable=False)
+    set_by_owner = Column(Integer)  # 1 = the owner's: Leina Radio's never replace it
+
+
 class LibraryUnavailableError(Exception):
     """The library folder isn't set, isn't there (e.g. its drive isn't plugged in) or isn't local."""
 

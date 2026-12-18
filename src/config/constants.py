@@ -206,6 +206,8 @@ AUTOMATION_RULE_LABELS = {
                              "found the same video and it plays here",
     "field_correction_permitted": "Requests - field correction: save it when its sender may save corrections "
                                   "without review and nothing about it conflicts",
+    "recording_trims": "Requests - start and end of a recording: save the times Leina Radio sent for a "
+                       "YouTube video or library file a song of the database has",
     "clean_names_lookalike_letters": "Clean names: fix names mixing Latin and Cyrillic look-alike letters",
     "clean_names_producer_credit": "Clean names: take producer credits out of titles and albums",
     "clean_names_feat": "Clean names: move featured artists from titles to the songs' artists (not a name "
@@ -462,7 +464,7 @@ AUTOMATION_STEPS_OFF_BY_DEFAULT = frozenset({"languages", "incomplete_albums"})
 # the window stays open after the run (Enter closes it sooner)
 AUTOMATION_TERMINAL_LINGER_S = 30
 AUTOMATION_RULES_ON_BY_DEFAULT = frozenset({"dead_link_same_video", "found_link_same_video",
-                                            "field_correction_permitted",
+                                            "field_correction_permitted", "recording_trims",
                                             "latin_forms"})  # owner, 2026-11-22
 # The automation's proposals nobody answered, once kept here for 14 days; now
 # pending questions in checks.db (done_checks.ask_later()). Only read once,
@@ -872,12 +874,15 @@ PERMISSION_EDIT_GLOBAL_MOODS = "edit_global_moods"
 PERMISSION_APPLY_CORRECTIONS = "apply_corrections"
 PERMISSION_ADD_SONGS = "add_songs"
 PERMISSION_VIEW_AUTOMATION = "view_automation"
+PERMISSION_EDIT_RECORDING_TRIMS = "edit_recording_trims"
 PERMISSION_LABELS = {
     PERMISSION_EDIT_GLOBAL_MOODS: "Edit global moods from Leina Radio (add and remove songs)",
     PERMISSION_APPLY_CORRECTIONS: "Field corrections from Leina Radio are saved without review (when nothing conflicts)",
     PERMISSION_ADD_SONGS: "Songs asked for from Leina Radio may be added without review (by your rules in "
                           "Settings -> Automation)",
     PERMISSION_VIEW_AUTOMATION: "See what the automation did (MDB Portable)",
+    PERMISSION_EDIT_RECORDING_TRIMS: "Set where a recording's music starts and ends from Leina Radio (the "
+                                     "times reach every Leina Radio)",
 }
 
 # ==================== Languages (utils/common/language_names.py, songs.language) ====================
@@ -1197,6 +1202,11 @@ INSTRUMENTAL_GENRE_HINTS = ("instrumental", "ambient", "post-rock", "jazz", "cla
 # waiting for its song (a song request the owner hasn't settled) or for
 # LRCLIB is dropped after this many days
 LYRICS_OFFSET_WAIT_DAYS = 90
+# Leina Radio's start / end of a recording (utils/database/recording_trims.py):
+# kept in this inbox file until settled; one for a video no song has yet (its
+# song request not settled) is dropped after this many days
+RECORDING_TRIMS_FILE = "recording_trims.json"
+RECORDING_TRIM_WAIT_DAYS = 90
 # lyrics.source of text not from a discovery module (those store their module id)
 LYRICS_SOURCE_ORIGINAL = "original"  # a version's lyrics, the plain text of its original
 LYRICS_SOURCE_MANUAL = "manual"  # pasted by the owner (Song actions -> "Lyrics")

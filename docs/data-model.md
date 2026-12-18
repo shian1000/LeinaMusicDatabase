@@ -63,6 +63,15 @@ video_id      PK, a YouTube video id (joined on songs.youtube_video_id)
 duration_s    NOT NULL, > 0
 fetched_at    NOT NULL, default datetime('now')
 
+YoutubeVideoTrim  (table youtube_video_trims, migration 0030)
+--------------------
+video_id      PK, a YouTube video id
+start_ms      where the music starts; NULL = at the very start
+end_ms        where it ends; NULL = at the very end (never both NULL: no row then)
+set_at        NOT NULL, ISO-8601, when it was set (the latest of Leina Radio's wins)
+set_by_owner  1 = set by the owner in MusicDatabase (never replaced from Leina Radio; a cleared
+              one stays as a row with neither time), NULL = from Leina Radio; NULLed in the public copy
+
 AdditionalYoutubeVideo  (table additional_youtube_videos, migration 0018)
 --------------------
 video_id      PK, a YouTube video id - one song's only
@@ -144,6 +153,13 @@ aliases       other spellings, comma-separated
   uses any more just stay). A live or upcoming stream (0) and a video YouTube doesn't list aren't
   stored. Leina Radio reads it (playlist lengths); public on GitHub. App side:
   [`handoffs/video-durations-for-musicdatabaseapp.md`](handoffs/video-durations-for-musicdatabaseapp.md).
+- `youtube_video_trims` — where a YouTube video's music starts and ends (the intro / outro an
+  upload has around the song), set from Leina Radio's `recording_trims` requests (only users with
+  the `edit_recording_trims` permission) or by the owner (whose trims Leina Radio's never replace):
+  `utils/database/recording_trims.py`. Keyed by video like `youtube_video_durations` (a changed
+  link never brings the old video's trim; rows of videos no song uses may stay). Public. A library
+  file's trims are files.db's `file_trims`, never here (they'd publish the library's file ids).
+  App side: [`handoffs/recording-trims-for-musicdatabaseapp.md`](handoffs/recording-trims-for-musicdatabaseapp.md).
 
 - `Artist.name` has **no uniqueness constraint** — the DB will happily hold two rows with the same
   name. Preventing accidental duplicates is an application-layer concern (fuzzy matching before

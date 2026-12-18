@@ -305,6 +305,18 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   music.db yet waits for its song request (90 days at most). Each stored offset is a line of
   `auto_report.json`; dropped ones are only in `debug.log`'s `mlog()` lines. The timer skips its
   run while lyrics.db, like music.db, waits for a migration. Rules: `utils/database/lyrics_offsets.py`.
+- **Start and end of recordings (2026-12-18):** a file's `recording_trims` rows (where a video's /
+  library file's music starts and ends) from a logged-in user with the `edit_recording_trims`
+  permission (Users → Permissions; anyone else's are dropped) are taken into `Inbox/recording_trims.json` by the
+  automatic pass (latest `set_at` per recording) and stored in music.db's `youtube_video_trims` /
+  files.db's `file_trims` for a recording a song has, while Settings → Automation's rule
+  "Requests - start and end of a recording" is on; off, they wait for the owner at the end of
+  "Resolve new requests" (ticked = saved, the rest dropped on a yes). A requested song's video
+  waits for its request (90 days at most), a rejected one is dropped. A bad row (kind, id shape,
+  negative / reversed / past-the-length times) sends the whole file to `rejected/`. The owner sets
+  them in Song actions → "Start and end of recordings" or `mdcli song trim`; those are never
+  replaced by Leina Radio's (`set_by_owner`, a cleared one kept as an empty row). Each stored trim is a
+  line of `auto_report.json`. Rules: `utils/database/recording_trims.py`.
 - **Automatic pass (2026-10-14)** — `utils/database/inbox_auto.py`, run by the `musicdatabase-inbox`
   systemd user timer (`auto_resolve_requests.py` at the repo root, the venv's python with
   `venv/bin` on PATH for yt-dlp/deno; installed with the sharing service by
