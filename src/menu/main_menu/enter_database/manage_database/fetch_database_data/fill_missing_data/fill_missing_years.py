@@ -31,7 +31,7 @@ from config.constants import (SINGLES_ALBUM, MANUAL_YEAR_SAMPLE_SONGS, MUSICBRAI
                               SONG_KIND_FULL_ALBUM)
 from utils.common.normalizer import compare, normalize
 from utils.common.script_utils import cyrillic_search_variant
-from utils.common.version_names import lookup_fits_version, version_needing_own_release
+from utils.common.version_names import lookup_fits_version, own_release_kind, version_needing_own_release
 
 
 def fill_missing_years(songs: list | None = None, entries: dict | None = None):
@@ -319,20 +319,23 @@ def _years_from_titles(results, entries, review_results) -> list:
 def _collect(label, result, songs, results, review_results, own_release: bool = False) -> None:
     """File a lookup's `result` for `songs` under `results` (saved) or
     `review_results` (unsure). A live version's year is of its release only
-    when that release is live too (version_names.lookup_fits_version()):
+    when that release is live too, a cover's only when the source names the
+    performer as its artist (version_names.lookup_fits_version()):
     otherwise it is most likely the studio original's ("The Rolling Stones -
     The Last Time", live, got 1965) and goes to the review apart, unticked -
     unless the result is the recording's own (`own_release`)."""
     matched = getattr(result, "matched_title", None)
     held = [] if result is None or own_release else [
-        song for song in songs if not lookup_fits_version(song, [matched], getattr(result, "release_kind", None))]
+        song for song in songs if not lookup_fits_version(song, [matched], getattr(result, "release_kind", None),
+                                                          getattr(result, "matched_artist", None))]
     if held:
-        kind = version_needing_own_release(held[0])
+        kind = own_release_kind(held[0])
         held_label = label if len(held) == len(songs) else f"{label} ({', '.join(song.title for song in held)})"
-        print(f"Found year {YELLOW}{result.year}{RESET} for the {kind} version {YELLOW}{held_label}{RESET}, "
-              f"of a release that isn't {kind} (to review at the end)")
+        isnt = "isn't known to be the performer's" if kind == "cover" else f"isn't {kind}"
+        print(f"Found year {YELLOW}{result.year}{RESET} for the {kind} {YELLOW}{held_label}{RESET}, "
+              f"of a release that {isnt} (to review at the end)")
         release = f'the release "{matched}"' if matched else "the release found"
-        review_results.append((held_label, result.year, held, f"{release} isn't {kind}, maybe the original's", kind))
+        review_results.append((held_label, result.year, held, f"{release} {isnt}, maybe the original's", kind))
         songs = [song for song in songs if not any(song is h for h in held)]
         if not songs:
             return
@@ -385,7 +388,8 @@ def _review_unsure_years(review_results) -> list:
     held = sum(1 for found in review_results if found[4])
     review_header(f"REVIEW: {len(review_results)} unsure release year(s), taken from a YouTube video's date "
                   f"or a title, or a project's release" + (", or of a release that isn't the version's" if held else ""),
-                  *([f"Unticked: {held} version(s) with the year of a release that isn't that version - looked up "
+                  *([f"Unticked: {held} version(s) / cover(s) with the year of a release that isn't that version "
+                     "or the performer's - looked up "
                      "by artist and title, it is most likely the original's. Tick one only if it's right."]
                     if held else []))
     selected = tick_items("Save the ticked years; untick a wrong one to type it (space toggles, enter confirms):",

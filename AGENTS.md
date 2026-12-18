@@ -83,7 +83,8 @@ Resolve new requests (`requests status|auto|list|answer <answers.json>`), Pendin
 (`pending list|answer <answers.json>`), the song / artist
 editor (`song show|find|set|artist|kind|cover|add-video|remove-video|trim|feat|add|merge|delete`, `artist
 show|find|rename|set|delete|split`), `share submit` and `share publish` (GitHub), answering in JSON
-on stdout (messages on stderr). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
+on stdout (messages on stderr; an answer's `case_id` is compared in NFC - a listed id may hold
+decomposed Hangul). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
 file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
 - Every command calls what the menu calls: the review's own choice lists
   (`inbox_request_review._choices()` / `_found_choices()` / `_correction_choices()` /
@@ -497,7 +498,7 @@ non-trivial work in that area.
   its own, titled without the marker, shown "Title (Marker)" (`version_names.title_with_version()`, also
   inside `title_with_cover()`, so in files too); `version_of` is the original when music.db has it, never
   another version. A marker is read by `utils/common/version_names.py` (`read_version()`; "Radio Edit",
-  "Remastered", "Bonus track" name a release, not a version - a dash-set one, "-2021 Remastered-", leaves
+  "Remastered", "Bonus track", "Studio Version" name a release, not a version - a dash-set one, "-2021 Remastered-", leaves
   every title, sanitize's `remaster_suffix` step, shared with `track_key()`; "slowed + reverb", "sped up",
   "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
   "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
@@ -533,7 +534,8 @@ non-trivial work in that area.
   MusicBrainz's "Live" / "Remix" release group); else it goes to that step's review unticked and the timer
   never saves it. Every lookup writing `songs.album` / `songs.year` for a song (`fill_missing_albums()`
   incl. `_save_album_details()`, `fill_missing_years._collect()`) goes through that one check -
-  a new one must too ([discovery-modules note](docs/agent-notes/discovery-modules.md) → "A live
+  a new one must too; it holds a cover's found release too unless the source names the performer
+  as its artist (`matched_artist`; LiSA's EP for Sati Akura's "Gurenge" cover, 2026-12-18) ([discovery-modules note](docs/agent-notes/discovery-modules.md) → "A live
   version takes only a live release's album and year").
   A version's YouTube search names its marker (`project_names.search_title()` = `title_with_version()`
   plus a project) and `score_result()` takes only an upload naming that kind in its title or tags
@@ -917,6 +919,7 @@ non-trivial work in that area.
   `match_confident()`), which is matched without asking, listed after matching and offered the
   name/tag fix — (the tags' artist and title swapped, else a
   similar title of the tag artist — `FILE_TITLE_SIMILARITY_THRESHOLD`, "Losing TimeGrande Finale",
+  or a stored title's part after "〜" / "～" ("悲しみがとまらない 〜I CAN'T STOP THE LONELINESS"),
   or one the file's title starts with, `FILE_TITLE_PREFIX_MIN_LENGTH`, "Tubthumping  Officiel …",
   never taken by `match()` since nobody confirms there; for a file with no artist, the one song
   with its title, also not in `match()`, and when 2–5 songs share it, a list to pick from

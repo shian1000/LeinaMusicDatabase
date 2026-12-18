@@ -307,6 +307,13 @@ Gdańsk", "Koncert w Jarocinie", not "Live Through This") or the source says the
 Left as it was: MusicBrainz still never picks a live release for an album or a single's year, so
 a live version's album from it is usually held now rather than found - searching live releases for
 a live version would need the modules to know the version (they get artist and title only).
+
+A cover (`covered_artist_id` / `covered_title`) goes through the same check (2026-12-18: "Sati
+Akura - Gurenge (LiSA cover)" got LiSA's EP "Gurenge" and its 2019): its found album / year is
+saved unasked only when the source names the release's or track's artist (`matched_artist`,
+which `_match_resembles()` already checked against the performer; `AlbumMatch` carries it, the
+tracklist cache from the track's credit) or it is the "Singles" fallback. Else it waits in the
+same unticked lists (`own_release_kind()` = "cover" for the messages).
 Tests: `tests/test_live_version_lookups.py`.
 
 ## Release-year lookups ("Fill missing data -> Years") and `get_release_year()`

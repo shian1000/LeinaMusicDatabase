@@ -2933,3 +2933,47 @@ def test_a_joined_readings_known_artist_with_a_song_of_that_title_is_offered(env
 
     assert case.pending and case.possible is not None and case.possible[0].id == song.id
     assert _first_choice_is_the_song(case, song)  # not the joined reading
+
+
+def test_a_studio_version_request_is_the_original_pre_selected(env):
+    # 2026-12-18: "Money - Pink Floyd HD (Studio Version)" found #1581 Pink
+    # Floyd - Money but doubted it as "a version (other)": "Studio Version"
+    # names the original recording, like "Album Version"
+    song = _add(env["session"], "Pink Floyd", "Money", "Time")
+
+    [case] = _reviewed_cases(env, [{"title": "Pink Floyd HD (Studio Version)", "artist": "Money",
+                                    "youtube_video_id": "money1"}])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt
+    assert _first_choice_is_the_song(case, song)
+
+
+def test_a_title_after_a_wave_dash_is_the_songs_title(env):
+    # 2026-12-18: 杏里 / "I Can't Stop The Loneliness" was offered nothing;
+    # #1560 is "悲しみがとまらない 〜I CAN'T STOP THE LONELINESS"
+    song = _add(env["session"], "杏里", "悲しみがとまらない 〜I CAN'T STOP THE LONELINESS", "Cat's Eye",
+                name_latin="Anri")
+
+    [case] = _reviewed_cases(env, [{"title": "I Can't Stop The Loneliness", "artist": "杏里",
+                                    "youtube_video_id": "anri1"}])
+
+    assert case.possible is not None and case.possible[0].id == song.id
+
+
+def test_a_trailing_mv_is_upload_junk(env):
+    # 2026-12-18: "John Park(존박)" / "Falling MV" (1theK's upload) was
+    # offered nothing; #1524 John Park(존박) - Falling. Found, as "M/V" was
+    song = _add(env["session"], "John Park(존박)", "Falling", "Baby")
+    env["videos"]["jp1"] = {"title": "John Park(존박) _ Falling MV", "channel": "1theK (원더케이)"}
+
+    [case] = _reviewed_cases(env, [{"title": "Falling MV", "artist": "John Park(존박)", "youtube_video_id": "jp1"}])
+
+    assert case.existing is song
+
+
+@pytest.mark.parametrize("title, cut", [("Falling MV", "Falling"), ("Falling - MV", "Falling"),
+                                        ("Falling mv", "Falling mv"), ("MV", "MV"), ("HMV", "HMV")])
+def test_only_a_standalone_upper_case_mv_is_cut(title, cut):
+    from utils.common.sanitize.text import strip_trailing_junk_suffix
+    assert strip_trailing_junk_suffix(title) == cut

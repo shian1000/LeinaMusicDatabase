@@ -260,6 +260,21 @@ def test_a_skipped_or_unanswered_case_keeps_its_file_and_unknown_ids_are_reporte
     assert env["factory"]().get(Song, 4601).youtube_video_id == "dead0"
 
 
+def test_a_case_id_typed_in_composed_hangul_is_the_listed_decomposed_one(env):
+    # 2026-12-18: 'song:john park 존박|falling mv' typed (NFC) was reported
+    # unknown: the listed id, from the names as sent, had the Hangul in jamo (NFD)
+    import unicodedata
+    sent = unicodedata.normalize("NFD", "John Park(존박)")
+    _request(env["inbox"], songs=[(sent, "Falling Again")])
+    _, listed = _run("requests", "list")
+    assert _case(listed, f"song:{unicodedata.normalize('NFD', 'john park 존박')}|falling again")
+
+    code, result = _answer(env, [{"case_id": "song:john park 존박|falling again", "option": "reject"}])
+
+    assert code == 0 and result["unknown_cases"] == [], result
+    assert [r["status"] for r in result["results"]] == ["rejected"]
+
+
 def test_both_links_take_the_main_one_and_keep_the_other_as_additional(env, monkeypatch):
     def check(cases, on_case=None):
         for case in cases:

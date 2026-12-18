@@ -12,6 +12,7 @@ from config.constants import (
     GENERIC_TOPIC_CHANNELS,
     SITE_NAME_TLDS,
     TITLE_JUNK_SUFFIXES,
+    TITLE_JUNK_UPPERCASE_SUFFIXES,
 )
 from utils.common.normalizer import fold_diacritics
 from utils.common.title_patterns import PIPE, YEAR, YOUTUBE_BRACKET_PAIRS, YOUTUBE_BRACKETED
@@ -185,6 +186,9 @@ _TITLE_JUNK_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+_TITLE_JUNK_UPPERCASE_SUFFIX_RE = re.compile(
+    r"\s*(?<!\w)(?:" + "|".join(map(re.escape, TITLE_JUNK_UPPERCASE_SUFFIXES)) + r")\s*$")
+
 # A separator a junk phrase leaves dangling ("Secret Youth - Music Video")
 _JUNK_LEFTOVER_SEPARATOR_RE = re.compile(r"\s*[-–—:|]+$")
 
@@ -192,14 +196,15 @@ _JUNK_LEFTOVER_SEPARATOR_RE = re.compile(r"\s*[-–—:|]+$")
 def strip_trailing_junk_suffix(title: str) -> str:
     """Repeatedly strip a trailing phrase from TITLE_JUNK_SUFFIXES off the
     end of `title`, handling more than one stacked suffix (e.g. "Song Music
-    Video Official Audio"). Returns `title` unchanged if nothing matches.
+    Video Official Audio"), and an upper-case one of
+    TITLE_JUNK_UPPERCASE_SUFFIXES ("Falling MV"). Returns `title` unchanged if nothing matches.
     A separator the phrase leaves dangling goes with it ("Secret Youth -
     Music Video" -> "Secret Youth"). A title that is nothing but such a
     phrase ("Ending Theme") stays.
     """
     title = (title or "").strip()
     while True:
-        new_title = _TITLE_JUNK_SUFFIX_RE.sub("", title).strip()
+        new_title = _TITLE_JUNK_UPPERCASE_SUFFIX_RE.sub("", _TITLE_JUNK_SUFFIX_RE.sub("", title)).strip()
         if new_title == title or not _JUNK_LEFTOVER_SEPARATOR_RE.sub("", new_title):
             return title
         title = _JUNK_LEFTOVER_SEPARATOR_RE.sub("", new_title)

@@ -5,7 +5,9 @@ live too - its title reads so, or the source says (MusicBrainz's "Live"
 release group) - else the owner reviews it, and unattended nothing of it is
 saved (owner, 2026-11-24). Real case 2026-11-22: "The Rolling Stones - The
 Last Time" (live, video kvIIM2AZgCA) got the 1965 studio single's album and
-year. Every lookup, prompt and DB write mocked."""
+year. A cover the same way, unless the source names its performer as the
+release's artist: "Sati Akura - Gurenge (LiSA cover)" got LiSA's EP "Gurenge"
+and 2019 (2026-12-18). Every lookup, prompt and DB write mocked."""
 
 import importlib
 import sys
@@ -266,3 +268,62 @@ def test_unattended_a_live_versions_studio_album_is_never_saved(monkeypatch):
         edits, shown, _ = _albums(monkeypatch, [live, studio], AlbumMatch("Out of Our Heads", matched_title="x"))
     assert edits == [("Heart of Stone", "album", "Out of Our Heads")]
     assert shown == []  # nothing asked
+
+
+# ==================== Covers ====================
+
+def _cover(title="Gurenge", album=None):
+    song = _song(title, album=album)
+    song.artist, song.covered_artist_id, song.covered_title = SimpleNamespace(name="Sati Akura"), 7, None
+    return song
+
+
+@pytest.mark.parametrize("titles, matched_artist, fits", [
+    (["Gurenge", "Gurenge"], None, False),             # the module can't tell whose release: LiSA's EP
+    (["Gurenge", "Gurenge"], "Sati Akura", True),      # named, and checked to be the performer
+    (["Singles", None], None, True),                   # the fallback, no release
+])
+def test_a_cover_takes_a_release_only_when_its_performers(titles, matched_artist, fits):
+    assert lookup_fits_version(_cover(), titles, None, matched_artist) is fits
+
+
+def test_a_covers_album_of_unknown_artist_goes_to_review_unticked(monkeypatch, capsys):
+    edits, shown, details = _albums(monkeypatch, [_cover()], AlbumMatch("Gurenge", year=2019, matched_title="Gurenge"))
+
+    assert edits == [] and details == []  # neither LiSA's EP nor its 2019
+    assert len(shown) == 1 and "album: Gurenge (2019)" in shown[0]
+    assert "isn't known to be the performer's release" in capsys.readouterr().out
+
+
+def test_a_covers_album_by_its_performer_is_saved(monkeypatch):
+    match = AlbumMatch("Covers Vol. 2", matched_title="Gurenge", matched_artist="Sati Akura")
+    edits, shown, _ = _albums(monkeypatch, [_cover()], match)
+    assert edits == [("Gurenge", "album", "Covers Vol. 2")] and shown == []
+
+
+def test_a_covers_year_of_unknown_artist_goes_to_review_unticked_and_unattended_is_never_saved(monkeypatch):
+    edits, shown, _ = _years(monkeypatch, [_cover()], YearDiscoveryResult(2019, matched_title="Gurenge"))
+    assert edits == []
+    assert shown == [('Sati Akura - Gurenge: 2019  (the release "Gurenge" isn\'t known to be the performer\'s, '
+                      "maybe the original's)", False)]
+
+    monkeypatch.setattr(prompts, "rule_on", lambda rule: True)
+    monkeypatch.setattr(prompts, "user_rule_taking", lambda rule, facts: "anything")
+    with prompts.unattended():
+        edits, _, _ = _years(monkeypatch, [_cover()], YearDiscoveryResult(2019, matched_title="Gurenge"))
+    assert edits == []
+
+
+def test_a_covers_year_from_its_performers_release_is_saved(monkeypatch):
+    edits, _, _ = _years(monkeypatch, [_cover()],
+                         YearDiscoveryResult(2020, matched_title="Gurenge", matched_artist="Sati Akura"))
+    assert edits == [("Gurenge", "year", "2020")]
+
+
+def test_the_album_lookup_keeps_the_artist_the_module_matched():
+    from utils.discoveries import discoveries_manager as dm
+    from utils.discoveries.discovery_result import DiscoveryResult
+    module = SimpleNamespace(get_album_name=lambda artist, title: DiscoveryResult(
+        "Covers Vol. 2", matched_title="Gurenge", matched_artist="Sati Akura"))
+    match = dm._call_module_match(module, "test_module", "Test", "Sati Akura", "Gurenge")
+    assert match.matched_artist == "Sati Akura"

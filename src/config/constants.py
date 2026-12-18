@@ -1586,6 +1586,11 @@ TITLE_JUNK_SUFFIXES = [
 # 2026-12-17) - only there (import_from_playlist.split_corner_bracket_credit()),
 # not in TITLE_JUNK_SUFFIXES: a title of the catalog may end with the word
 CORNER_BRACKET_TAIL_JUNK = ("mv", "pv")
+# ... while a standalone upper-case "MV" ends a request's or an upload's title
+# anywhere ("John Park(존박) _ Falling MV", 1theK's upload, 2026-12-18): matched
+# case-sensitively (sanitize.text.strip_trailing_junk_suffix()); no catalog
+# title ended in "mv" / "pv" in any case then
+TITLE_JUNK_UPPERCASE_SUFFIXES = ("MV",)
 
 # A subtitled / sing-along lyrics upload's annotation ("English Sub & Singable
 # Lyrics", "Eng Subs", "with English subtitles"): a song request's reading whose

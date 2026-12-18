@@ -255,9 +255,11 @@ class AlbumMatch:
     """An album found for a song, with the song's place on it when the
     module knew it (None = unknown; disc None also means a one-disc album).
     load_tracks, needs_review, year, album_type, album_ids, matched_title,
-    release_kind: the module's, checked, see DiscoveryResult (matched_title:
-    the recording or track it was found by). source: the module's id (None
-    for a fallback)."""
+    release_kind, matched_artist: the module's, checked, see DiscoveryResult
+    (matched_title: the recording or track it was found by; matched_artist:
+    the release's or track's artist, None when the module can't tell - a
+    cover's album is saved unasked only with it, lookup_fits_version()).
+    source: the module's id (None for a fallback)."""
     album: str
     track_number: int | None = None
     disc_number: int | None = None
@@ -269,6 +271,7 @@ class AlbumMatch:
     source: str | None = None
     matched_title: str | None = None
     release_kind: str | None = None
+    matched_artist: str | None = None
 
 
 def _call_module(module, module_id: str, module_name: str, artist: str, title: str,
@@ -317,7 +320,8 @@ def _call_module_match(module, module_id: str, module_name: str, artist: str, ti
                        if column in ALBUM_EXTERNAL_ID_COLUMNS and _is_external_id(value)},
                       module_id,
                       result.matched_title if isinstance(result.matched_title, str) else None,
-                      result.release_kind if isinstance(result.release_kind, str) else None)
+                      result.release_kind if isinstance(result.release_kind, str) else None,
+                      result.matched_artist if isinstance(result.matched_artist, str) else None)
 
 
 def _is_external_id(value) -> bool:
@@ -392,7 +396,8 @@ class AlbumTrackCache:
                                         _positive_int(track.disc_number), year=match.year,
                                         album_type=match.album_type, album_ids=match.album_ids,
                                         source=match.source, matched_title=track.title,
-                                        release_kind=match.release_kind)
+                                        release_kind=match.release_kind,
+                                        matched_artist=track.artist or match.matched_artist)
                 added += 1
         if added:
             print(f"Remembered {added} tracks of {match.album} for the other songs of {song.artist.name}")

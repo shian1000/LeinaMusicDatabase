@@ -9,6 +9,7 @@ the missing albums / years for them), the request files moved,
 last the requested songs deleted since."""
 
 import json
+import unicodedata
 from pathlib import Path
 
 from rich.text import Text
@@ -68,6 +69,26 @@ def case_id(kind: str, case) -> str:
     if kind == "deleted_song_request":
         return f"deleted:{case.case.key}"
     return case.key
+
+
+class _ByCaseId(dict):
+    """Answers by case id, compared in NFC: an id typed in composed Hangul
+    ("song:john park 존박|falling mv") is the listed one, whose Hangul may be
+    stored decomposed into jamo (song_key() keeps the names as sent; it is
+    also the id saved in decisions.json, so it isn't changed)."""
+
+    def __setitem__(self, key, value):
+        super().__setitem__(_nfc(key), value)
+
+    def __contains__(self, key):
+        return super().__contains__(_nfc(key))
+
+    def get(self, key, default=None):
+        return super().get(_nfc(key), default)
+
+
+def _nfc(case_id: str) -> str:
+    return unicodedata.normalize("NFC", case_id)
 
 
 def _option(key: str, label: str, value, /, **params) -> dict:
@@ -630,7 +651,7 @@ def answer(path: str, fill_missing=None) -> dict:
     from utils.discoveries.import_engine import LocalSongMatcher
 
     data = read_answers(path)
-    wanted = {}
+    wanted = _ByCaseId()
     for given in data.get("answers", []):
         wanted[given["case_id"]] = given
     steps = data.get("fill_missing", True) if fill_missing is None else fill_missing
@@ -643,7 +664,7 @@ def answer(path: str, fill_missing=None) -> dict:
         given = wanted.get(cid)
         if given is None:
             return
-        used.add(cid)
+        used.add(_nfc(cid))
         try:
             outcome = apply(given)
         except CliError as exc:
@@ -744,7 +765,7 @@ def answer(path: str, fill_missing=None) -> dict:
             given = wanted.get(cid)
             if given is None:
                 continue
-            used.add(cid)
+            used.add(_nfc(cid))
             if given["option"] not in ("reject", SKIP):
                 results.append({"case_id": cid, "kind": "deleted_song_request", "option": given["option"],
                                 "status": "error", "code": "unknown_option", "error": "offered: reject, skip"})

@@ -808,6 +808,9 @@ def _dropped_g_twin(title: str, artist_songs: list) -> Song | None:
 
 
 _SLASH_RE = re.compile(r"\s+/\s+")
+# A Japanese title's subtitle - often its English title - follows a wave dash
+# or a fullwidth tilde: "悲しみがとまらない 〜I CAN'T STOP THE LONELINESS"
+_WAVE_DASH_RE = re.compile(r"\s*[〜～]\s*")
 _TRAILING_BRACKET_RE = re.compile(r"^(.*\S)\s*[(\[]([^()\[\]]+)[)\]]\s*$")
 
 
@@ -1302,13 +1305,15 @@ class LocalSongMatcher:
     def _similar_title(self, artist: Artist, title: str, duration_s: int | None = None,
                        project: str | None = None, cover: bool = False) -> Song | None:
         """The one song of `artist` whose whole title, bracket text
-        included, is at least FILE_TITLE_SIMILARITY_THRESHOLD similar to
-        `title`."""
+        included, or its part after a wave dash ("悲しみがとまらない 〜I CAN'T
+        STOP THE LONELINESS": a Japanese title's English one) is at least
+        FILE_TITLE_SIMILARITY_THRESHOLD similar to `title`."""
         wanted = normalize(title)
         found = [
             song for song in songs_for_entry(self._artist_songs(artist), title, duration_s, project, cover)
             if any(similarity(wanted, known) >= scaled_similarity_threshold(wanted, known, FILE_TITLE_SIMILARITY_THRESHOLD)
-                   for known in map(normalize, song_titles(song)))
+                   for stored in song_titles(song)
+                   for known in {normalize(stored), *map(normalize, _WAVE_DASH_RE.split(stored)[1:2])} - {""})
         ]
         return found[0] if len(found) == 1 else None
 

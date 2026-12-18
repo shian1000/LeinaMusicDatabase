@@ -2,12 +2,13 @@
 acoustic take - as text only; utils/database/versions.py owns the database.
 "Boję się (Live)", "Recover (Cid Rim Remix)", "Matylda (na żywo, akustycznie)",
 "Engel (extended version)". A marker that only says which release the recording
-is on ("Radio Edit", "Album Version", "Remastered") isn't a version: the same
+is on ("Radio Edit", "Album Version", "Studio Version", "Remastered") isn't a version: the same
 recording."""
 import re
 from dataclasses import dataclass
 
 from config.constants import (
+    SINGLES_ALBUM,
     VERSION_ACOUSTIC,
     VERSION_DEMO,
     VERSION_EDIT,
@@ -62,9 +63,9 @@ _KIND_WORDS = (
     (VERSION_OTHER, rf"{PLAIN_VERSION_WORDS}|{ARRANGEMENT_WORDS}"),
 )
 _KIND_RES = [(kind, re.compile(rf"(?:^| )(?:{words})(?: |$)")) for kind, words in _KIND_WORDS]
-# Which release, not which recording
+# Which release, not which recording; "Studio Version" is the original recording
 _SAME_RECORDING_RE = re.compile(
-    r"^(?:\d{4} )?(?:radio|album|single|original|clean|explicit|explicit album|mono|stereo|lp|ep)"
+    r"^(?:\d{4} )?(?:radio|album|single|original|clean|explicit|explicit album|mono|stereo|lp|ep|studio)"
     r"(?: (?:edit|version|mix|cut))?$|remaster")
 # Brackets other readings own: a cover credit, a featured artist
 _OTHER_CREDIT_RE = re.compile(r"(?:^| )(?:cover|covered|feat|ft|featuring|with)(?: |$)")
@@ -209,13 +210,28 @@ def version_needing_own_release(song) -> str | None:
     return kind if kind in VERSIONS_NEEDING_OWN_RELEASE else None
 
 
-def lookup_fits_version(song, titles, release_kind: str | None = None) -> bool:
+def lookup_fits_version(song, titles, release_kind: str | None = None, matched_artist: str | None = None) -> bool:
     """May an album or year an artist-and-title lookup found be saved on
     `song` without asking? Always for a song that isn't such a version
-    (version_needing_own_release()); for one, only when the release found is
-    that kind of version too: one of `titles` (the release's, the matched
-    recording's) reads so, or the source says (`release_kind`, e.g.
-    MusicBrainz's "Live" release group). Else the owner reviews the value -
-    a live take otherwise gets the studio single's album and year."""
+    (version_needing_own_release()) nor a cover; for a version, only when the
+    release found is that kind of version too: one of `titles` (the release's,
+    the matched recording's) reads so, or the source says (`release_kind`, e.g.
+    MusicBrainz's "Live" release group). For a cover (covered_artist_id /
+    covered_title) only when the source names the release's artist
+    (`matched_artist`, checked by the lookup to be the song's own performer),
+    or it is the "Singles" fallback, no release. Else the owner reviews the
+    value - a live take otherwise gets the studio single's album and year,
+    "Sati Akura - Gurenge (LiSA cover)" got LiSA's EP and its 2019 (2026-12-18)."""
+    if (getattr(song, "covered_artist_id", None) or getattr(song, "covered_title", None)) \
+            and not matched_artist and SINGLES_ALBUM not in titles:
+        return False
     kind = version_needing_own_release(song)
     return kind is None or release_kind == kind or any(reads_as_version(title, kind) for title in titles)
+
+
+def own_release_kind(song) -> str | None:
+    """What a song whose found release lookup_fits_version() may hold is, for
+    the messages and the review: its version kind, "cover", or None."""
+    if kind := version_needing_own_release(song):
+        return kind
+    return "cover" if getattr(song, "covered_artist_id", None) or getattr(song, "covered_title", None) else None

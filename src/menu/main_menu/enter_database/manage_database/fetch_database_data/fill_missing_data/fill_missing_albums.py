@@ -1,5 +1,5 @@
 from utils.common.project_names import song_project_name
-from utils.common.version_names import lookup_fits_version, version_needing_own_release
+from utils.common.version_names import lookup_fits_version, own_release_kind, version_needing_own_release
 from utils.database.database_getter import get_songs_with_empty_category
 from utils.database.database_management import edit_db_entry
 from utils.database.done_checks import Question, done_ids, mark_done
@@ -109,8 +109,9 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
     album_guesses = []
     # (song, album) where the song's artist may be the game or film itself
     soundtrack_guesses = []
-    # (song, AlbumMatch) of a live version whose album found isn't a live one: most
-    # likely the studio original's (lookup_fits_version())
+    # (song, AlbumMatch) of a live version whose album found isn't a live one, or
+    # of a cover whose album's artist the source didn't name: most likely the
+    # original's (lookup_fits_version())
     version_finds = []
     known_works = listed = None  # read at the first song no module found an album for
     looked_at = []  # the songs whose lookup ended (not one a stop cut short)
@@ -149,9 +150,12 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
                     print(f"The artist may be a soundtrack: {YELLOW}{guess}{RESET}, asking about it at the end")
                     soundtrack_guesses.append((song, guess))
             elif not lookup_fits_version(song, [match.album, getattr(match, "matched_title", None)],
-                                         getattr(match, "release_kind", None)):
-                print(f"Album {YELLOW}{match.album}{RESET} found for the {song.version_kind} version isn't "
-                      f"a {song.version_kind} release (likely the original's), asking about it at the end")
+                                         getattr(match, "release_kind", None), getattr(match, "matched_artist", None)):
+                kind = own_release_kind(song)
+                isnt = ("isn't known to be the performer's release" if kind == "cover"
+                        else f"version isn't a {kind} release")
+                print(f"Album {YELLOW}{match.album}{RESET} found for the {kind} {isnt} (likely the original's), "
+                      "asking about it at the end")
                 version_finds.append((song, match))
             else:
                 if match.album == SINGLES_ALBUM:
