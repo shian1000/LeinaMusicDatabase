@@ -589,7 +589,7 @@ def test_album_with_a_track_number_between_artist_and_title_is_the_album(title, 
     ("Artist - Song #12 - Official Video", "Song #12"),  # an upload annotation
     ("Artist - Mixtape #5 - Song", "Mixtape #5 - Song"),  # only two digits count as a track number
     ("Shema - Hava Nagila", "Hava Nagila"),
-    ("Led Zeppelin - Kashmir - Remaster", "Kashmir - Remaster"),
+    ("Led Zeppelin - Kashmir - Remaster", "Kashmir"),  # the remaster marker goes (2026-12-18)
 ])
 def test_title_without_an_album_track_number_gets_no_album(title, song_title):
     assert m.split_album_track_title(title) is None

@@ -229,6 +229,14 @@ def test_a_tracklist_of_another_album_or_artist_is_discarded_and_the_next_module
     assert search.match.total_tracks == 1 and search.match.album_ids == {"itunes_collection_id": 3}
 
 
+def test_musicbrainz_special_track_titles_are_no_tracks():
+    # 2026-12-18: "[data track]", track 1 of Closterkeller's "Cyan", was added as a song
+    tracks = (AlbumTrack("[data track]", 1), AlbumTrack("Agnieszka", 2), AlbumTrack("[Silence]", 3))
+    search = dm.discover_album_tracks("Closterkeller", "Cyan",
+                                      [("a", "A", _Module(_answer("Cyan", "Closterkeller", tracks)))])
+    assert [(t.title, t.track_number) for t in search.match.tracks] == [("Agnieszka", 2)]
+
+
 def test_a_module_that_couldnt_be_asked_is_reported_as_failed():
     search = dm.discover_album_tracks("A", "B", [("a", "A", _Module(error=OSError("x")))])
     assert search.match is None and search.failed == ["a"]

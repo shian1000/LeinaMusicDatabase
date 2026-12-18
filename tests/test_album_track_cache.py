@@ -76,6 +76,9 @@ class _Fetcher:
     ("Song (2011 Remaster)", "song"),
     ("Song [Digital Remaster]", "song"),
     ("Song - Remastered 2009", "song"),
+    # MusicBrainz's tracklist of Utada's "One Last Kiss" (2026-12-18)
+    ("Beautiful World -2021 Remastered-", "beautiful world"),
+    ("Fly Me To The Moon (In Other Words) -2021 Remastered", "fly me to the moon in other words"),
     ("Song (feat. Guest)", "song"),
     ("Song (Remix)", "song remix"),  # a remix is a song of its own
     ("Lain: The Wired World (REMASTERED)", "lain the wired world"),

@@ -1780,6 +1780,86 @@ def test_the_automatic_pass_leaves_a_request_that_may_be_a_song(env, monkeypatch
     automation_settings.CONFIG_PATH.unlink()
 
 
+def test_a_title_of_junk_only_neither_crashes_nor_is_added(env, monkeypatch):
+    # 2026-12-18: "Defekt Muzgó" / "(HQ)" cleans to no title - matching it
+    # raised a TypeError that stopped the automatic pass for every file
+    from utils.common import automation_settings
+    from utils.ui import inbox_request_review as rr
+    session = env["session"]
+    _add(session, "Defekt Muzgó", "Dzieci")
+    import utils.discoveries.import_engine as ie
+    monkeypatch.setattr(ie, "LocalSongMatcher", RealLocalSongMatcher)
+    imported = _rule_adds_everything(monkeypatch, env)
+    monkeypatch.setattr(RealLocalSongMatcher, "best_guesses", lambda self, entry, limit, min_score: [])
+    _request(env["inbox"], "2026-12-18_10-00-00_001.db", [{"title": "(HQ)", "artist": "Defekt Muzgó",
+                                                          "youtube_video_id": "2bWEk5_uBak", "duration_s": 155}])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert imported == []
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=RealLocalSongMatcher(session),
+                                           fetch=False)
+    pr.load_case_checks([case], 24)
+    assert case.pending and case.auto_note == "it has no artist or no title to be added as"
+    sr.offer_named_song(case, sr.ArtistNames(session), sr.TitleIndex(session))
+    values = [choice.value for choice in rr._song_request_choices(case)]
+    assert rr._ADD not in values and rr._ADD_FULL_ALBUM not in values  # nothing to add it as
+    automation_settings.CONFIG_PATH.unlink()
+
+
+def test_a_request_naming_a_live_version_isnt_the_studio_song_pre_selected(env, monkeypatch):
+    # 2026-12-18: "Nullizmatyka - Chyba ją znałem [Live Session]" was offered
+    # the studio song #1479 first; the owner added the live version
+    from utils.common import automation_settings
+    from utils.ui import inbox_request_review as rr
+    session = env["session"]
+    _add(session, "Nullizmatyka", "Chyba ją znałem", "Inna")
+    import utils.discoveries.import_engine as ie
+    monkeypatch.setattr(ie, "LocalSongMatcher", RealLocalSongMatcher)
+    imported = _rule_adds_everything(monkeypatch, env)
+    monkeypatch.setattr(RealLocalSongMatcher, "best_guesses", lambda self, entry, limit, min_score: [])
+    _request(env["inbox"], "2026-12-18_10-00-00_001.db", [{"title": "Chyba ją znałem [Live Session]",
+                                                          "artist": "Nullizmatyka", "youtube_video_id": "live1"}])
+
+    ia.auto_resolve(session, pr.read_new_requests())
+
+    assert imported == []  # nor settled as the studio song
+    studio = session.query(Song).filter_by(title="Chyba ją znałem").one()
+    assert studio.youtube_video_id is None
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=RealLocalSongMatcher(session),
+                                           fetch=False)
+    assert case.pending and case.possible[0] is studio
+    assert case.possible_doubt == 'the request names a live version, "Live Session"; this is the studio song'
+    values = [choice.value for choice in rr._song_request_choices(case)]
+    assert values[0] == rr._ADD and (rr._SAME_SONG, studio) in values  # offered, not first
+    automation_settings.CONFIG_PATH.unlink()
+
+
+@pytest.mark.parametrize("video, on_musicbrainz", [
+    ({"title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)", "channel": "Rick Astley"},
+     None),
+    ({"title": "Never Gonna Give You Up", "channel": "Rick Astley - Topic"}, None),
+    ({"title": "Never Gonna Give You Up", "channel": "RickAstleyVEVO"}, None),
+    (None, True),
+])
+def test_an_unknown_real_performers_request_isnt_another_artists_song_pre_selected(env, monkeypatch, video,
+                                                                                   on_musicbrainz):
+    # 2026-12-18: Rick Astley's own video was offered The Black Keys' "Never
+    # Gonna Give You Up" first, as "the only song titled so" by an uploader
+    from utils.common import musicbrainz_artists
+    from utils.ui import inbox_request_review as rr
+    monkeypatch.setattr(musicbrainz_artists, "artist_on_musicbrainz", lambda name: on_musicbrainz)
+    if video:
+        env["videos"]["dQw4w9WgXcQ"] = video
+    _add(env["session"], "The Black Keys", "Never Gonna Give You Up", "Lonely Boy")
+    [case] = _real_cases(env, [{"title": "Never Gonna Give You Up", "artist": "Rick Astley",
+                                "youtube_video_id": "dQw4w9WgXcQ"}], fetch=bool(video))
+
+    assert case.pending and case.possible[0].title == "Never Gonna Give You Up"
+    assert case.possible_doubt.startswith('"Rick Astley" may be a real performer - ')
+    assert rr._song_request_choices(case)[0].value == rr._ADD
+
+
 def _musicbrainz_agrees_rule(extra=()):
     from utils.common import automation_settings
     automation_settings.save_user_rules([{
@@ -2328,7 +2408,7 @@ def test_split_artist_pipe():
 # music.db, so each was added again or answered by hand. (stored artist,
 # stored title, extra Song fields, request artist, request title)
 _MISSED_SONGS = [
-    # A live performance named by the upload: offered, the owner decides
+    # A live performance named by the upload: offered, not pre-selected (2026-12-18), the owner decides
     ("Nelly Ciobanu", "Hora Din Moldova", {}, "Nelly Ciobanu",
      "Hora Din Moldova - Moldova - Official Music Video - Eurovision 2009"),
     ("Älskar", "Płaszcz", {}, "Älskar", "Płaszcz (Live session)"),
@@ -2370,7 +2450,10 @@ def test_the_review_offers_the_song_the_database_has(env, artist, title, fields,
     assert case.possible is not None and case.possible[0].id == song.id
     assert case.possible[1]
     from utils.ui import inbox_request_review as review
-    assert review._song_request_choices(case)[0].value == (review._SAME_SONG, song)
+    values = [choice.value for choice in review._song_request_choices(case)]
+    live = sr.read_version(asked_title) is not None
+    assert (values[0] == (review._SAME_SONG, song)) != live and (review._SAME_SONG, song) in values
+    assert bool(case.possible_doubt) == live
 
 
 @pytest.mark.parametrize("stored, asked", [

@@ -205,6 +205,23 @@ def strip_trailing_junk_suffix(title: str) -> str:
         title = _JUNK_LEFTOVER_SEPARATOR_RE.sub("", new_title)
 
 
+# A remaster named after a dash, Spotify's and MusicBrainz's way: "Song -
+# 2014 Remastered", "Song - Remastered 2011", Japanese releases' "Beautiful
+# World -2021 Remastered-" (Utada's "One Last Kiss" tracklist, whose four
+# tracks "Fill incomplete albums" added again next to the stored ones,
+# 2026-12-18). It names a release, not a version (version_names); never a
+# bare trailing "Remastered" ("Cave Story Remastered" may be a title)
+_REMASTER_SUFFIX_RE = re.compile(
+    r"\s*[-–—]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?\s*[-–—]?\s*$",
+    re.IGNORECASE)
+
+
+def strip_remaster_suffix(title: str) -> str:
+    """`title` without a dash-set remaster marker at its end
+    (_REMASTER_SUFFIX_RE); a title that is nothing but one stays."""
+    return _REMASTER_SUFFIX_RE.sub("", title or "").strip() or title
+
+
 # ==================== YouTube titles ====================
 
 # Trailing "(...)"/"[...]" annotations that don't identify a genuinely
@@ -259,9 +276,12 @@ YOUTUBE_TITLE_JUNK_MARKER_WORDS = [
 # A bracket naming a version of the song is never junk, whatever else it
 # says: "(live at Le Bataclan, Paris, France, 6/25/1998)", "(Official
 # Acoustic Live Video)". "From" was a marker word once: "(from “Chess”)",
-# "(WHERE ARE YOU FROM?)" are titles or the work a song is from
+# "(WHERE ARE YOU FROM?)" are titles or the work a song is from. A "Mix" too
+# ("Kiss & Cry (2007 MIX)" lost its bracket as a year's, while read_version()
+# reads a remix, 2026-12-18) - not "Original Mix", which is junk
 VERSION_MARKER_RE = re.compile(
-    r"\b(?:Live|Cover|Remix|Acoustic|Extended|Club Edit|Unplugged|Demo|Instrumental)\b", re.IGNORECASE)
+    r"\b(?:Live|Cover|Remix|Acoustic|Extended|Club Edit|Unplugged|Demo|Instrumental|(?<!original )Mix)\b",
+    re.IGNORECASE)
 _YOUTUBE_TITLE_JUNK_MARKER_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(w) for w in YOUTUBE_TITLE_JUNK_MARKER_WORDS) + r")\b",
     re.IGNORECASE,

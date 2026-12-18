@@ -719,6 +719,10 @@ DISCOVERY_ALBUM_TYPES = (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP, ALBUM_TYPE_SOUNDTRACK)
 # A tracklist lookup may also say the album is a compilation: Fill incomplete
 # albums then leaves it (album_tracks.update_album_row())
 TRACKLIST_ALBUM_TYPES = DISCOVERY_ALBUM_TYPES + (ALBUM_TYPE_COMPILATION,)
+# MusicBrainz's special-purpose track titles: a CD's data track, a silent
+# track, one with no known name - never a song to add ("[data track]", track 1
+# of Closterkeller's "Cyan", was added by Fill incomplete albums, 2026-12-18)
+TRACKLIST_SPECIAL_TITLES = frozenset({"[data track]", "[silence]", "[untitled]", "[unknown]"})
 # albums' ids of a release on another site (migration 0005), filled by the
 # album lookups (DiscoveryResult.album_ids) and kept by merges
 ALBUM_EXTERNAL_ID_COLUMNS = ("musicbrainz_release_group_id", "itunes_collection_id", "deezer_album_id",
@@ -1679,7 +1683,8 @@ SANITIZE_SWITCH_LABELS = {
                   "'Zespół Hurt' -> 'Hurt' (a YouTube channel's name); 'Zespół Pieśni i Tańca Śląsk' stays."),
     "junk_in_titles": ("Removing", "Junk in titles",
                        "'(Official Video)', '(Visualiser)', '(Remastered)', '(prod. Rumak)', 'Lyric Video', 'HD', "
-                       "'| Label', '#hashtags'. A bracket naming a version ('(Live at ...)', '(Remix)') always stays."),
+                       "'| Label', '#hashtags', ' -2021 Remastered-'. A bracket naming a version ('(Live at ...)', '(Remix)') "
+                       "always stays."),
     "quote_marks": ("Removing", "Quote marks around a title",
                     "'“Golden”' -> 'Golden', \"'Hydrogen'\" -> 'Hydrogen'; quotes inside a title stay "
                     "('Take The \"A\" Train', \"Rock 'n' Roll\")."),

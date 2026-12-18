@@ -735,19 +735,21 @@ def _song_request_choices(case) -> list:
     offer = full_album_offer(case)
     as_full_album = ([questionary.Choice([("", "Add it as a full album / mix ("),
                                           *song_tokens(report.artist, report.title), ("", ")")], _ADD_FULL_ALBUM)]
-                     if offer is not False and report.artist and not is_generic_channel_artist(report.artist) else [])
+                     if offer is not False and report.artist and not is_generic_channel_artist(report.artist)
+                     and case.metadata().title else [])
     # A song of the database it may be, though nothing settled it, first
     # ("Defekt Muzgó" / "Defekt mózgu", 2026-12-02)
     same = ([questionary.Choice([("", f"It is #{case.possible[0].id} "),
                                  *song_tokens(song_artist_label(case.possible[0]), case.possible[0].title),
                                  ("", " already - nothing to add")], (_SAME_SONG, case.possible[0]))]
             if case.possible is not None else [])
+    # A title of junk only ("(HQ)") is no title once cleaned: nothing to add as
     readings = [questionary.Choice([("", "Add it as "), *song_tokens(*suggestion)], (_ADD_SUGGESTED, suggestion))
-                for suggestion in case.suggestions]
+                for suggestion in case.suggestions if case.metadata(*suggestion).title]
     # A generic Topic channel ("Release") is never the artist
     as_asked = ([questionary.Choice([("", "Add it as asked (" if suggested else "Add it to the database ("),
                                      *song_tokens(report.artist, report.title), ("", ")")], _ADD)]
-                if report.artist and not is_generic_channel_artist(report.artist) else [])
+                if report.artist and not is_generic_channel_artist(report.artist) and case.metadata().title else [])
     # A reading MusicBrainz doubts goes after the names as asked
     # ("Mountain" / "Mississippi Queen" isn't Queen's "Mississippi", 2026-12-11)
     in_order = [*as_asked, *readings] if case.reading_doubt and as_asked else [*readings, *as_asked]
@@ -788,8 +790,8 @@ def _ask_song_request(case):
         default_artist, default_title = suggested or (report.artist, report.title)
         artist = (questionary.text("Artist:", default=default_artist or "").ask() or "").strip()
         title = (questionary.text("Title:", default=default_title or "").ask() or "").strip()
-        if not (artist and title):
-            show("[red]Both the artist and the title are needed.[/red]")
+        if not (artist and title and case.metadata(artist, title).title):
+            show("[red]Both the artist and the title are needed. A title of upload words only (\"(HQ)\") is none.[/red]")
             continue
         full_album = offer is not False and bool(ask_yes_no("Add it as a full album / mix (no = a song)?"))
         return _ADD, artist, title, full_album

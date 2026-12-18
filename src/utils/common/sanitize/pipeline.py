@@ -33,6 +33,7 @@ from utils.common.sanitize.text import (
     strip_pipe_suffix,
     strip_producer_credit,
     strip_quote_marks,
+    strip_remaster_suffix,
     strip_site_names,
     strip_title_year,
     strip_topic_channel,
@@ -293,6 +294,8 @@ STEPS = {step.name: step for step in (
     # A title that is nothing but junk is kept (it *is* the title: "HD")
     _step("junk_phrases_any_bracket", "junk_in_titles", _FIELD, {TITLE}, lambda v, ctx: strip_trailing_junk(v) or v),
     _step("junk_phrases", "junk_in_titles", _FIELD, {TITLE}, lambda v, ctx: strip_trailing_junk_suffix(v) or v),
+    # "Beautiful World -2021 Remastered-" -> "Beautiful World": a release's marker
+    _step("remaster_suffix", "junk_in_titles", _FIELD, {TITLE}, lambda v, ctx: strip_remaster_suffix(v)),
     _step("media_extension", "file_names_in_titles", _BOTH, {TITLE}, _media_extension),
     _step("file_name_artifacts", "file_names_in_titles", _FIELD, {TITLE, ARTIST}, _file_name_artifacts),
     _step("quote_marks", "quote_marks", _FIELD, {TITLE}, lambda v, ctx: strip_quote_marks(v)),
@@ -310,7 +313,7 @@ FIELD_ORDER = (
     "invisible_chars", "whitespace", "lookalike_letters",
     PROJECT_NAME, COVER_CREDIT, FEAT_TO_CREDITS, "title_year", "artist_in_title",
     "site_names", "topic_channel", "band_word", "pipe_suffix", "junk_brackets_anywhere", "producer_credit",
-    "hashtags", "block_decorations", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year", "junk_marker_brackets",
+    "hashtags", "block_decorations", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "remaster_suffix", "title_year", "junk_marker_brackets",
     "quote_marks",
     "whitespace", "edge_separators",
 )
@@ -412,7 +415,7 @@ CUTTING_STEPS = frozenset({
     "site_names", "topic_channel", "band_word", "pipe_suffix", "junk_brackets_anywhere", "producer_credit", "hashtags",
     "block_decorations",
     "media_extension",
-    "artist_in_title", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "title_year", FEAT_TO_CREDITS, PROJECT_NAME, COVER_CREDIT,
+    "artist_in_title", "junk_marker_brackets", "junk_phrases_any_bracket", "junk_phrases", "remaster_suffix", "title_year", FEAT_TO_CREDITS, PROJECT_NAME, COVER_CREDIT,
 })
 
 

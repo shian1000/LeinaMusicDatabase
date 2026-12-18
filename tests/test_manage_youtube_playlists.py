@@ -112,6 +112,8 @@ def test_is_video_id_valid_false_when_ytdlp_reports_error(monkeypatch):
     # A 429 warning before a definite answer doesn't hide the answer
     ("WARNING: HTTP Error 429: Too Many Requests\nERROR: [youtube] x: This video is not available", False),
     ("ERROR: [youtube] x: Sign in to confirm your age.", None),
+    # Leina Radio can't play it either (2026-12-18, Utada - Topic)
+    ("ERROR: [youtube] 2L7Luz6bJQM: This video is only available to Music Premium members", False),
     ("ERROR: [youtube] x: The uploader has not made this video available in your country", None),
 ])
 def test_video_playability_tells_gone_from_blocked(monkeypatch, stderr, expected):

@@ -1504,19 +1504,22 @@ _YTDLP_BLOCKED_ERRORS = (
     "not a bot", "sign in to confirm", "429", "too many requests", "try again later",
 )
 # ...and the ones that mean the video itself is gone: removed, private,
-# unavailable, channel terminated. Any other error (region, members-only,
-# network) leaves the answer unknown.
+# unavailable, channel terminated - or there but never playable without a
+# paid account, which Leina Radio hasn't ("only available to Music Premium
+# members": Utada's "Beautiful World (Planitb Acoustica Mix / 2014
+# Remastered)" on "Utada - Topic" became a song's link, 2026-12-18). Any
+# other error (region, channel members-only, network) leaves the answer unknown.
 _VIDEO_GONE_ERRORS = (
     "video unavailable", "this video is not available", "this video is no longer available",
     "private video", "has been removed", "account associated with this video has been terminated",
-    "this video does not exist",
+    "this video does not exist", "only available to music premium members",
 )
 
 
 def video_playability(video_id: str | None, timeout: int = 20) -> bool | None:
     """Whether a YouTube video plays, asked with yt-dlp (`--simulate`, no
     download, no API quota): True = plays, False = gone (removed, private,
-    unavailable, channel terminated), None = couldn't tell (YouTube blocked
+    unavailable, channel terminated) or Music Premium only, None = couldn't tell (YouTube blocked
     the check, rate limiting, region/age limits, yt-dlp missing or too slow)."""
     if not video_id:
         return False

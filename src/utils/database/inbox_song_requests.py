@@ -1059,16 +1059,37 @@ def _song_in_database(session, case: SongRequestCase, matcher) -> Song | None:
     return None if song is not None and _names_another_version(case, song) else song
 
 
-def _names_another_version(case: SongRequestCase, song: Song) -> bool:
-    """Whether the request's title (as asked or read) names a version
-    (read_version()) the song found by its names isn't one of. Matching
+def _names_another_version(case: SongRequestCase, song: Song):
+    """The version (read_version()) the request's title (as asked or read)
+    names when the song found by its names isn't one, else None. Matching
     keeps a plain "<word> Version" with the originals (song_kinds.sure_version():
     "Best Version Ever" may be a title), so "While My Guitar Gently Weeps
     [Love Version]" found the 1968 song and got its video (2026-12-03) - such
     a request goes to the owner instead."""
     if getattr(song, "version_kind", None) or read_version(song.title):
-        return False
-    return any(read_version(title) for title in (case.latest.title, *(s[1] for s in case.suggestions)) if title)
+        return None
+    return next((reading for title in (case.latest.title, *(s[1] for s in case.suggestions))
+                 if (reading := read_version(title))), None)
+
+
+def _possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetch: bool) -> str | None:
+    """Why the song a request may be (case.possible) isn't pre-selected: the
+    request names another performer (another_artist_named()), its unknown
+    artist looks like a real one (_performer_named()) or it names a version
+    the song isn't - "Nullizmatyka - Chyba ją znałem [Live Session]" was
+    offered the studio song first (2026-12-18), the owner added the live
+    one. None when nothing doubts it."""
+    from config.constants import VERSION_LIVE
+    if other := another_artist_named(case, song, names, fetch):
+        return f'the request names another artist, "{other}"'
+    if case.possible is not None and case.possible[1].endswith(_UPLOADER_READING) \
+            and (performer := _performer_named(case, fetch)) is not None:
+        return f'"{case.latest.artist}" may be a real performer - {performer}'
+    if (version := _names_another_version(case, song)) is not None:
+        kind = "live version" if version.kind == VERSION_LIVE else f"version ({version.kind})"
+        return (f'the request names a {kind}, "{version.label or version.kind}"; this is the '
+                + ("studio song" if version.kind == VERSION_LIVE else "original"))
+    return None
 
 
 def _song_by_names(case: SongRequestCase, matcher) -> Song | None:
@@ -1088,7 +1109,9 @@ def _song_by_names(case: SongRequestCase, matcher) -> Song | None:
     # second one may start a description: "K. Pronko" / "Jestes Lekiem Na
     # Cale Zlo - a great Polish song". Not when it names a version ("- Live"),
     # a project or a cover, which the title alone would lose
-    title_part = _TITLE_ARTIST_SEPARATOR.split(metadata.title, maxsplit=1)[0]
+    # a title made only of junk ("(HQ)") is None once cleaned
+    title_part = (_TITLE_ARTIST_SEPARATOR.split(metadata.title, maxsplit=1)[0]
+                  if metadata.title else metadata.title)
     if song is None and title_part != metadata.title and not (
             read_version(metadata.title) or metadata.project or metadata.is_cover):
         song = matcher.match(metadata.copy_with(title=title_part))
@@ -1197,9 +1220,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
         # Last, with the video data the steps above fetched
         case.possible = case.possible or named_artist_song(case, names, titles, fetch)
         if case.possible is not None:
-            case.possible_doubt = (f'the request names another artist, "{other}"'
-                                   if (other := another_artist_named(case, case.possible[0], names, fetch))
-                                   else case.possible_doubt)
+            case.possible_doubt = _possible_doubt(case, case.possible[0], names, fetch) or case.possible_doubt
         drop_implausible_readings(case)
     return list(cases.values())
 
@@ -1518,8 +1539,35 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
     song = matcher.match_similar(asked.copy_with(artist=None), title_guesses=True)
     if song is None:
         return None
-    return song, (f'the only song titled "{song.title}" - the request\'s artist "{report.artist}" is none the '
-                  "database knows (an uploader?)")
+    return song, f'the only song titled "{song.title}" - the request\'s artist "{report.artist}" {_UPLOADER_READING}'
+
+
+# The end of the reason _loosely_named_song() gives for another artist's song
+# of the title an unknown artist asked for (_possible_doubt() looks for it)
+_UPLOADER_READING = "is none the database knows (an uploader?)"
+
+
+def _performer_named(case: SongRequestCase, fetch: bool) -> str | None:
+    """Why the request's artist, one music.db doesn't know, looks like a real
+    performer rather than an uploader - its video's channel is its "- Topic"
+    or "VEVO" one, the video's title starts "<artist> - ", MusicBrainz knows
+    an artist of that name -, else None. `fetch` = False reads only video
+    data fetched already. "Rick Astley - Never Gonna Give You Up" was offered The Black Keys'
+    cover first as "the only song titled so" (2026-12-18)."""
+    from utils.common.musicbrainz_artists import artist_on_musicbrainz
+
+    key = name_key(case.latest.artist or "")
+    for info in [video_info(case)] if fetch else [_video_infos.get(v) for v in case.youtube_video_ids]:
+        info = info or {}
+        channel = info.get("channel") or info.get("uploader") or ""
+        base = channel_base_name(channel) or re.sub(r"\s-\s*topic\s*$", "", channel, flags=re.IGNORECASE)
+        if base != channel and name_key(base) == key:
+            return f'its video is on the channel "{channel}"'
+        if name_key((info.get("title") or "").split(" - ", 1)[0]) == key and " - " in (info.get("title") or ""):
+            return "its video's title starts with the name"
+    if artist_on_musicbrainz(case.latest.artist):
+        return "MusicBrainz knows an artist of that name"
+    return None
 
 
 # ==================== a known artist and their song named anywhere ====================
@@ -1830,8 +1878,7 @@ def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIn
     if found is None:
         return False
     case.possible = found
-    other = another_artist_named(case, found[0], names, fetch=True)
-    case.possible_doubt = f'the request names another artist, "{other}"' if other else None
+    case.possible_doubt = _possible_doubt(case, found[0], names, fetch=True)
     drop_implausible_readings(case)
     return True
 

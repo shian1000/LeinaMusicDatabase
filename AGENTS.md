@@ -254,7 +254,10 @@ non-trivial work in that area.
   Farrell ''Rusty'' Draper", "Paulina by No Doubt", "Renegade Styx with lyrics", a soundtrack / radio artist's
   unique title; the video's title and an artist's "- Topic" / own-name channel only right before the case is
   shown, `offer_named_song()`, as a real title needs no video data. A song the video names another
-  performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt`, and readings with a
+  performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt` (`_possible_doubt()`:
+  also the studio song of a request naming a live version, and an uploader reading's song when the unknown
+  artist looks real - its Topic / VEVO channel, a video title "<artist> - ", MusicBrainz, `_performer_named()`;
+  Rick Astley got The Black Keys' song, 2026-12-18), and readings with a
   number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
   100-song playlist: 39 → 82 settled or offered; a request saying "cover" also names the artist's one cover
   of another artist named there. Also `_resembling_artist_song()`: the one song of the title whose artist
@@ -477,7 +480,8 @@ non-trivial work in that area.
   its own, titled without the marker, shown "Title (Marker)" (`version_names.title_with_version()`, also
   inside `title_with_cover()`, so in files too); `version_of` is the original when music.db has it, never
   another version. A marker is read by `utils/common/version_names.py` (`read_version()`; "Radio Edit",
-  "Remastered", "Bonus track" name a release, not a version; "slowed + reverb", "sped up",
+  "Remastered", "Bonus track" name a release, not a version - a dash-set one, "-2021 Remastered-", leaves
+  every title, sanitize's `remaster_suffix` step, shared with `track_key()`; "slowed + reverb", "sped up",
   "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
   "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
   stored ones through Manage database → "Find versions" (`utils/ui/version_review.py`, `version_checked`
@@ -671,7 +675,8 @@ non-trivial work in that area.
   the `get_album_tracks()` discovery kind `TRACKLISTS` (MusicBrainz's first plain official
   edition of the release group - of that first day's, the one in the script the songs are stored
   in, `album_ids()`'s "script": KAZKA's "KARMA" came out in Latin and Cyrillic -, video discs left out; iTunes; MusicBrainz's answer carries each
-  recording's genres too, saved on the album's songs without one, `save_track_genres()`), checked by
+  recording's genres too, saved on the album's songs without one, `save_track_genres()`; MusicBrainz's
+  "[data track]" / "[silence]" / "[untitled]" / "[unknown]" are no tracks, `TRACKLIST_SPECIAL_TITLES`), checked by
   `discoveries_manager.discover_album_tracks()`; `plan_album()` puts each track against the
   artist's songs by `track_key()` (on the album / without a real album → put on it / on another
   real album → left / missing → added through `run_import_batch()`; a stored cover also by its
@@ -1106,7 +1111,7 @@ non-trivial work in that area.
 - `src/utils/youtube/` — YouTube playlist/download helpers, `score_result()` match ranking
   (DB → YouTube), and `import_from_playlist.py` (YouTube → DB, "Import data from YouTube
   playlist"). `docs/agent-notes/youtube-search-matching.md`. Whether a video plays:
-  `video_playability()` (yt-dlp: True / False / None = YouTube blocked the check — rate limiting,
+  `video_playability()` (yt-dlp: True / False - also "only available to Music Premium members" / None = YouTube blocked the check — rate limiting,
   "not a bot" wall — never treat None as dead) and `videos_exist_via_api()` (Data API, batched,
   no bot wall; a region block in `YOUTUBE_REGION` counts as gone; only its False is final). `ytdlp_update.py` — once a day after the backup `main.py`
   offers a newer yt-dlp from PyPI (`utils/ui/ytdlp_update_prompt.py`) and re-pins

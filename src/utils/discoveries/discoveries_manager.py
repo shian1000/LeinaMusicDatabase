@@ -20,6 +20,7 @@ from config.constants import (
     ALBUM_EXTERNAL_ID_COLUMNS,
     DISCOVERY_ALBUM_TYPES,
     TRACKLIST_ALBUM_TYPES,
+    TRACKLIST_SPECIAL_TITLES,
     GENRE_LEVEL_ARTIST,
     GENRE_MAX_PER_SONG,
     GENRE_MAX_QUERIES,
@@ -329,12 +330,10 @@ def _positive_int(value) -> int | None:
 
 
 # A remaster annotation doesn't make another song of a track: "Dust Of
-# Harmonies (REMASTERED)" on the album is the stored "Dust of Harmonies"
-_REMASTER_RE = re.compile(
-    r"\s*(?:[(\[][^)\]]*\bremaster(?:ed)?\b[^)\]]*[)\]]"
-    r"|-\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?\s*$)",
-    re.IGNORECASE,
-)
+# Harmonies (REMASTERED)" on the album is the stored "Dust of Harmonies"; a
+# dash-set one ("Beautiful World -2021 Remastered-") is sanitize's
+# strip_remaster_suffix()
+_REMASTER_BRACKET_RE = re.compile(r"\s*[(\[][^)\]]*\bremaster(?:ed)?\b[^)\]]*[)\]]", re.IGNORECASE)
 
 
 def track_key(title: str) -> str:
@@ -343,7 +342,8 @@ def track_key(title: str) -> str:
     kept) without remaster annotations. Equal keys only - a similar title
     may be another song of the album."""
     from utils.database.song_duplicates import duplicate_key
-    return duplicate_key(_REMASTER_RE.sub("", title or ""))
+    from utils.common.sanitize.text import strip_remaster_suffix
+    return duplicate_key(_REMASTER_BRACKET_RE.sub("", strip_remaster_suffix(title or "")))
 
 
 class AlbumTrackCache:
@@ -1202,7 +1202,8 @@ def _tracklist_match(result, artist: str, album: str, module_id: str, module_nam
     tracks = [AlbumTrack(track.title.strip(), _positive_int(track.track_number), _positive_int(track.disc_number),
                          track.artist if isinstance(track.artist, str) else None, _genre_names(track.genres))
               for track in result.tracks or []
-              if isinstance(track, AlbumTrack) and isinstance(track.title, str) and track.title.strip()]
+              if isinstance(track, AlbumTrack) and isinstance(track.title, str) and track.title.strip()
+              and track.title.strip().casefold() not in TRACKLIST_SPECIAL_TITLES]
     if not tracks:
         flog(f"[{module_name}] returned an empty tracklist for '{artist} - {album}'")
         return None

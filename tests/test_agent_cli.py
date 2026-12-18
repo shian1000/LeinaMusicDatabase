@@ -377,6 +377,37 @@ def test_song_set_stores_a_field_and_clears_the_album(env):
     assert code == 1 and result["code"] == "bad_arguments"
 
 
+def test_stdout_holds_only_the_json_in_a_real_process(tmp_path):
+    # 2026-12-18: `song set ... title` showed edit_db_entry()'s "Updated title
+    # for ..." before the JSON - in a tool merging stdout and stderr; in a
+    # process of its own (pytest's capture would hide it) stdout is the JSON alone
+    import subprocess
+    import sys
+    script = tmp_path / "child.py"
+    script.write_text(f"""
+import sys
+sys.path.insert(0, {str(Path(__file__).resolve().parents[1] / "src")!r})
+from pathlib import Path
+from utils.common import debug  # its logs in the temp folder, as conftest does
+debug.DEBUG_LOG_FILE, debug.DEBUG_FILE = Path({str(tmp_path)!r}) / "debug.log", Path({str(tmp_path)!r}) / ".debug"
+debug.VERBOSITY_LEVEL, debug.DEBUG_ENABLED = 0, False
+import menu.main_menu
+import agent_cli.main as m
+from utils.database.database_management import edit_db_entry
+from utils.database.datatables import Artist, Song
+
+def dispatch(args):
+    edit_db_entry(Song(title="Chromatic", artist=Artist(name="Elise Trouw")), "title", "Chromatic X")
+    import os; os.system("echo a subprocess too")
+    return {{"changes": {{"title": "Chromatic X"}}}}
+m._dispatch = dispatch
+sys.exit(m.main(["song", "set", "1", "title", "Chromatic X"]))
+""", encoding="utf-8")
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=120)
+    assert json.loads(done.stdout)["changes"] == {"title": "Chromatic X"}, done.stderr
+    assert "Updated title for 'Chromatic' by 'Elise Trouw'" in done.stderr and "a subprocess too" in done.stderr
+
+
 def test_song_artist_with_several_of_that_name_fails_and_lists_them(env):
     s = env["factory"]()
     s.add_all([Artist(id=20, name="Rondo"), Artist(id=21, name="Rondo", origin="Serbia")])

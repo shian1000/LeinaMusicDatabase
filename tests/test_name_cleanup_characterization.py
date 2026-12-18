@@ -183,6 +183,48 @@ STORED_JUNK_CASES = [
 ]
 
 
+# Changed 2026-12-18: a remaster marker after a dash names a release, not a
+# version - it goes for every source (Utada's "One Last Kiss" tracklist added
+# "Beautiful World -2021 Remastered-" next to the stored "Beautiful World")
+REMASTER_SUFFIX_CASES = [
+    ("Beautiful World -2021 Remastered-", "Beautiful World"),
+    ("桜流し -2021 Remastered-", "桜流し"),
+    ("Fly Me To The Moon (In Other Words) -2021 Remastered", "Fly Me To The Moon (In Other Words)"),
+    ("Song - 2014 Remastered", "Song"),
+    ("Song - Remastered 2011", "Song"),
+    ("Song -Remastered-", "Song"),
+    ("Cave Story Remastered", "Cave Story Remastered"),  # no dash: may be the title
+    ("- Remastered", "- Remastered"),  # nothing would be left
+]
+
+
+# Changed 2026-12-18: a bracket naming a mix is a version (read_version()'s
+# remix), never a year's junk; "(Original Mix)" still goes
+MIX_BRACKET_CASES = [
+    ("Kiss & Cry (2007 MIX)", "Kiss & Cry (2007 MIX)"),
+    ("Fly Me To The Moon (In Other Words) (2007 MIX)", "Fly Me To The Moon (In Other Words) (2007 MIX)"),
+    ("Song (2007 Mix)", "Song (2007 Mix)"),
+    ("Song (2009 Stereo Mix)", "Song (2009 Stereo Mix)"),
+    ("Kiss & Cry (2007 MIX) -2021 Remastered-", "Kiss & Cry (2007 MIX)"),
+    ("Song (Original Mix)", "Song"),
+    ("Song (1991)", "Song"),
+]
+
+
+@pytest.mark.parametrize("title, expected", MIX_BRACKET_CASES)
+@pytest.mark.parametrize("source", ["mp3", "youtube", "request", "tracklist", "stored"])
+def test_a_mix_bracket_stays(title, expected, source):
+    from utils.common.sanitize import sanitize_field
+    assert sanitize_field(title, "title", source) == expected
+
+
+@pytest.mark.parametrize("title, expected", REMASTER_SUFFIX_CASES)
+@pytest.mark.parametrize("source", ["mp3", "youtube", "request", "tracklist", "stored"])
+def test_a_dash_set_remaster_marker_goes(title, expected, source):
+    from utils.common.sanitize import sanitize_field
+    assert sanitize_field(title, "title", source) == expected
+
+
 @pytest.mark.parametrize("title, expected", STORED_JUNK_CASES)
 def test_clean_names_junk_cleanup(title, expected):
     assert junk_title_fix(title) == (expected if expected and expected != title else None)

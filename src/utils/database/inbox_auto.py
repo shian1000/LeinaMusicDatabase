@@ -551,7 +551,8 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
     taken = []
     for case in cases:
         artist, title = case.suggested or (case.latest.artist, case.latest.title)
-        if not (artist and title):
+        # A title of junk only ("(HQ)") is no title once cleaned
+        if not (artist and title and case.metadata(artist, title).title):
             case.auto_note = "it has no artist or no title to be added as"
             continue
         if case.possible is not None:
