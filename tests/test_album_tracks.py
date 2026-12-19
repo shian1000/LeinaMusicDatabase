@@ -341,12 +341,34 @@ def test_a_live_version_isnt_taken_for_the_studio_track(session):
 def test_the_album_row_gets_the_total_and_what_it_lacked(session):
     artist, songs = _fleetwood(session, Dreams="Rumours")
     album = songs["Dreams"].album_entry
-    album.year = 1976
+    album.type = "ep"
 
     at.update_album_row(album, _match())
 
     assert (album.total_tracks, album.year, album.type, album.musicbrainz_release_group_id) == (
-        4, 1976, "album", "rg-1")
+        4, 1977, "ep", "rg-1")
+
+
+def test_the_release_groups_first_year_wins_over_a_year_from_a_song(session):
+    # Deep Purple's "The Battle Rages On" kept 1969 from a reissue-dated song
+    artist, songs = _fleetwood(session, Dreams="Rumours")
+    album = songs["Dreams"].album_entry
+    album.year = 2004
+
+    at.update_album_row(album, _match())
+
+    assert album.year == 1977
+
+
+def test_another_groups_or_a_groupless_year_only_fills_an_empty_one(session):
+    artist, songs = _fleetwood(session, Dreams="Rumours")
+    album = songs["Dreams"].album_entry
+    album.year, album.musicbrainz_release_group_id = 2004, "rg-0"
+
+    at.update_album_row(album, _match())
+    at.update_album_row(album, dm.TracklistMatch("Rumours", _match().tracks, 1977, "album", {}, "other"))
+
+    assert (album.year, album.musicbrainz_release_group_id) == (2004, "rg-0")
 
 
 def test_incomplete_albums_most_filled_first_leaving_out_checked_and_complete(session):

@@ -195,6 +195,99 @@ def test_new_artist_and_song_in_one_flush(session):
     assert s1.album_entry.artist_id == artist.id
 
 
+# ---- the album's year following its songs' ------------------------------------
+
+def _album_of(session, title, years, artist="Deep Purple", album="The Battle Rages On", **kwargs):
+    (a,) = _artists(session, artist)
+    songs = [_song(session, f"{title} {i}", a, album, year) for i, year in enumerate(years)]
+    for song in songs:
+        for key, value in kwargs.items():
+            setattr(song, key, value)
+    session.commit()
+    return songs, songs[0].album_entry
+
+
+def test_a_corrected_song_year_corrects_the_year_the_album_took_from_it(session):
+    # The real case: "Anya" 1969 (a reissue's) gave the album 1969, then got 1993
+    (anya, *rest), album = _album_of(session, "Song", [1969, 1993, 1993])
+    assert album.year == 1969
+    session.expire_all()  # set after a commit, as the menus do: no old value in the history
+
+    anya.year = 1993
+    session.commit()
+
+    assert album.year == 1993
+
+
+def test_the_album_takes_its_songs_most_common_year_the_earlier_on_a_tie(session):
+    (first, *rest), album = _album_of(session, "Song", [1969, 1992, 1993, 1993])
+
+    first.year = 1995  # a single out the year before doesn't pull it back
+    session.commit()
+    assert album.year == 1993
+
+    (first, *rest), album = _album_of(session, "Other", [1969, 1994, 1993], album="Purpendicular")
+    first.year = 1995
+    session.commit()
+    assert album.year == 1993
+
+
+def test_a_year_another_song_keeps_or_one_no_song_had_stays(session):
+    (s1, s2, s3), album = _album_of(session, "Song", [1969, 1969, 1993])
+    s1.year = 1993
+    session.commit()
+    assert album.year == 1969  # s2 still has it: one fix at a time, the last one moves it
+
+    album.year = 1990  # a tracklist's year, none of the songs'
+    session.commit()
+    s2.year = 1993
+    s3.year = 1994
+    session.commit()
+    assert album.year == 1990
+
+
+def test_every_song_corrected_in_one_flush_moves_the_album(session):
+    songs, album = _album_of(session, "Song", [1969, 1969])
+    for song in songs:
+        song.year = 1993
+    session.commit()
+
+    assert album.year == 1993
+
+
+@pytest.mark.parametrize("album_title, album_type, version_kind", [
+    ("The Battle Rages On", ALBUM_TYPE_COMPILATION, None),
+    ("The Battle Rages On", "soundtrack", None),
+    ("Greatest Hits", None, None),
+    ("Live in Japan", None, None),
+    ("Made in Japan", None, "live"),
+])
+def test_songs_older_than_the_album_never_pull_its_year_back(session, album_title, album_type, version_kind):
+    (s1, s2), album = _album_of(session, "Song", [1972, 1968], album=album_title, version_kind=version_kind)
+    album.type = album_type
+    session.commit()
+    assert album.year == 1972
+
+    s1.year = 1970
+    session.commit()
+
+    assert album.year == 1972
+
+
+def test_a_song_year_never_touches_another_album_or_a_single(session):
+    (a,) = _artists(session, "Hey")
+    single = _song(session, "Teksański", a, SINGLES_ALBUM, 1994)
+    song = _song(session, "Moja i Twoja Nadzieja", a, None, 1995)
+    session.commit()
+
+    song.year = 1996
+    single.year = 1993
+    session.commit()
+
+    assert single.album_entry.year == 1993
+    assert song.album_entry is None
+
+
 # ---- backfill ---------------------------------------------------------------
 
 def _raw_song(session, title, artist, album, year=None):

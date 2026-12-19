@@ -24,6 +24,12 @@ Rules (also in docs/data-model.md):
   them; unresolved = album_id NULL, so it's resumable.
 - An album no song points at any more is kept, not deleted (its cover and id
   survive a typo fix and back).
+- An album's year follows its songs' (_follow_song_years()): set from the
+  first song linked, and when a song's year is corrected and the album's year
+  was that song's old year with no other song keeping it, the album takes the
+  most common year of its songs (the earlier on a tie - a single out a year
+  before the album mustn't pull it back). Not on a compilation, soundtrack or live album
+  (by type, name or a live version on it): their songs are older by nature.
 Raw-SQL artist merges bypass the listener and must call
 reassign_artist_albums() instead.
 """
@@ -38,6 +44,9 @@ from pathlib import Path
 from sqlalchemy import event, inspect, or_, select
 
 from config.constants import (
+    ALBUM_TYPE_COMPILATION,
+    ALBUM_TYPE_SOUNDTRACK,
+    VERSION_LIVE,
     ALBUM_COVERS_DIRNAME,
     ALBUM_COVER_SOURCE_FILE,
     ALBUM_COVER_STATUS_FOUND,
@@ -48,6 +57,7 @@ from config.constants import (
 from settings import Settings
 from utils.common.debug import mlog
 from utils.common.normalizer import normalize
+from utils.common.text_utils import is_blacklisted_album
 from utils.database.datatables import Album, AlbumCover, Artist, NameTransliteration, Song
 from utils.database.transliterations import keep_transliterations_on_merge
 from utils.common.artist_credits import split_synonyms
@@ -281,6 +291,51 @@ def _changed(song: Song, attrs) -> bool:
     return any(state.attrs[a].history.has_changes() for a in attrs)
 
 
+def _songs_may_be_older(album: Album) -> bool:
+    """A compilation, soundtrack or live album (by its type, a compilation
+    word or "live at..." in its name, a live version on it): its songs came
+    out before it, so its year never follows theirs."""
+    return (album.type in (ALBUM_TYPE_COMPILATION, ALBUM_TYPE_SOUNDTRACK) or _artist_key(album) is None
+            or is_blacklisted_album(album.title)
+            or any(s.version_kind == VERSION_LIVE for s in album.songs))
+
+
+def _old_year(session, song: Song):
+    """The year the song had before this flush. A song set after a commit
+    expired it keeps no old value in its history: the database still has it."""
+    old = inspect(song).attrs.year.history.deleted
+    if old:
+        return old[0]
+    if song.id is None:
+        return None
+    return session.execute(select(Song.year).where(Song.id == song.id)).scalar()
+
+
+def _follow_song_years(session, songs: list[Song]) -> None:
+    """An album whose year was a song's - set from the first song linked
+    (_attach(), fill_missing_albums) - follows that song's corrected year: a
+    reissue's year fixed to the original's left the album with the wrong one
+    (Deep Purple's "The Battle Rages On" stayed 1969 after "Anya" got 1993,
+    54 rows fixed by hand 2026-12-19). Only when the album's year was the
+    song's old one and no other song of it keeps that year - one that does,
+    or a year none of its songs had (a tracklist's), isn't the song's. Then
+    the most common year of its songs, the earlier on a tie (as a new album
+    gets it - the earliest would let a single out a year before pull the
+    album back, owner's choice); an empty one is filled the same way."""
+    for song in songs:
+        album = song.album_entry
+        if album is None or album.type == ALBUM_TYPE_SINGLE:
+            continue  # a single's row follows its song in _link_single()
+        with session.no_autoflush:
+            if album.year is not None and _old_year(session, song) != album.year:
+                continue
+            years = [s.year for s in album.songs if s.year]
+            if album.year in years or not years or _songs_may_be_older(album):
+                continue
+            counts = Counter(years)
+            album.year = min(counts, key=lambda y: (-counts[y], y))
+
+
 def _before_flush(session, flush_context, instances) -> None:
     new_songs = [o for o in session.new if isinstance(o, Song)]
     dirty_songs = [o for o in session.dirty if isinstance(o, Song) and o not in session.deleted]
@@ -288,13 +343,13 @@ def _before_flush(session, flush_context, instances) -> None:
     for song in dirty_songs:
         if song not in changed and is_singles(song.album) and _changed(song, _SINGLE_ATTRS):
             changed.append(song)
-    if not changed:
-        return
+    if changed:
+        index = _AlbumIndex(session)
+        to_link = [s for s in changed if not _keeps_current_album(s, index)]
+        if to_link:
+            _link_songs(session, to_link, index)
 
-    index = _AlbumIndex(session)
-    to_link = [s for s in changed if not _keeps_current_album(s, index)]
-    if to_link:
-        _link_songs(session, to_link, index)
+    _follow_song_years(session, [s for s in dirty_songs if _changed(s, ("year",))])
 
 
 # Not event.contains(): see song_references._registered_factories

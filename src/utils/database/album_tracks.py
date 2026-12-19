@@ -185,17 +185,21 @@ def update_album_row(album: Album | None, match) -> None:
     """What the tracklist says about the album, into the row: its total
     (always - the latest lookup's), and the year, type and other sites' ids
     only where still empty - but a compilation always, over an "album" an
-    earlier lookup gave it (is_compilation())."""
+    earlier lookup gave it (is_compilation()), and the year of the row's own
+    MusicBrainz release group always: its first-release-date, over a year
+    the row got from a song (albums._attach() - a reissue's, 54 rows fixed
+    by hand 2026-12-19)."""
     if album is None:
         return
     album.total_tracks = match.total_tracks
-    if album.year is None and match.year:
-        album.year = match.year
     if match.album_type and (album.type is None or match.album_type == ALBUM_TYPE_COMPILATION):
         album.type = match.album_type
     for column, value in match.album_ids.items():
         if column in ALBUM_EXTERNAL_ID_COLUMNS and getattr(album, column) is None:
             setattr(album, column, value)
+    group = match.album_ids.get("musicbrainz_release_group_id")
+    if match.year and (album.year is None or group and group == album.musicbrainz_release_group_id):
+        album.year = match.year
 
 
 def album_ids(album: Album | None, artist=None) -> dict:

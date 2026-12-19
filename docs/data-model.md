@@ -281,6 +281,14 @@ aliases       other spellings, comma-separated
     by Madonna are one row.
   - A title only one main artist uses becomes that artist's album automatically, `year` = the
     songs' most frequent year, `type` NULL (unknown).
+  - The year then follows its songs (`_follow_song_years()`): when a song's year changes (any
+    writer - Years, the editor, mdcli, a correction) and the album's year was that song's old
+    one with no other song keeping it, the album takes its songs' most common year, the earlier on a tie (an empty one is
+    filled so too). Never on a compilation, soundtrack or various-artists album, one named like a
+    compilation or "Live at..." (`is_blacklisted_album()`), or one holding a live version: their
+    songs are older by nature. A tracklist lookup's MusicBrainz first-release-date of the row's own
+    release group overrides the row's year (`album_tracks.update_album_row()`); other years
+    only fill an empty one. (A reissue-dated song once left 54 albums wrong, fixed 2026-12-19.)
   - `SINGLES_ALBUM` ("Singles") is a sentinel, not an album. Each such song gets its own one-song
     album, `type = 'single'`, titled like the song (a single has its own cover) and kept in step
     with the song's title, year and artist. The song's text stays "Singles".

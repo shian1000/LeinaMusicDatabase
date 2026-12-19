@@ -736,7 +736,9 @@ carries no such link - bFeBa0ly4EA, "Video unavailable", became a song's link th
   table and its source (`ALBUM_REQUEST_SOURCES`).
   `albums.py` owns `albums` / `album_covers` and keeps `songs.album_id` in step with the
   `songs.album` text through a `before_flush` listener on the music session factory. Change the
-  text and the row follows; never set `album_id` by hand. Raw-SQL artist merges bypass the listener,
+  text and the row follows; never set `album_id` by hand. The same listener moves an album's year
+  when the song it came from gets another year (not on compilations / soundtracks / live albums),
+  and a MusicBrainz tracklist's first-release-date overrides it - `docs/data-model.md`. Raw-SQL artist merges bypass the listener,
   so every artist merge must also call `reassign_artist_albums()`. `merge_albums()` renames /
   deletes cover files only once its session commits (`after_commit`), so a rollback leaves them. The listener only relinks the
   songs being flushed: when a song leaves a title it shared with another artist, the songs left
