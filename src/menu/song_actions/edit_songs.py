@@ -42,6 +42,7 @@ from utils.ui.artist_change import change_songs_artist, pick_or_create_artist, r
 # Typed for the album: the song has none (its track / disc number go too)
 CLEAR_VALUE = "-"
 CLEAR_ALBUM_HINT = f" ('{CLEAR_VALUE}' = no album)"
+CLEAR_YEAR_HINT = f" ('{CLEAR_VALUE}' = no year)"
 
 HAS_SONGS_HINT = ("Credit its songs to another artist first (Song actions -> Change artist), "
                   "or merge it into another artist (Manage database -> Merge artists).")
@@ -222,12 +223,20 @@ def edit_entry_menu(mode: str = None, db_object = None):
         return
     label = db_object.name if mode == "Artist" else f"{db_object.artist.name} - {db_object.title}"
     clears_album = mode == "Song" and category == song_categories[2]
-    new_data = input(f"Type {category} for {label}{CLEAR_ALBUM_HINT if clears_album else ''}: ")
+    clears_year = mode == "Song" and category == "year"
+    hint = CLEAR_ALBUM_HINT if clears_album else CLEAR_YEAR_HINT if clears_year else ""
+    new_data = input(f"Type {category} for {label}{hint}: ")
     if not new_data:
         print("Aborted")
         return
     if clears_album and new_data.strip() == CLEAR_VALUE:
         _clear_album(db_object)
+        return
+    if clears_year and new_data.strip() == CLEAR_VALUE:
+        # A cover's original's year, a live version's studio album's (2026-12-18)
+        old, db_object.year = db_object.year, None
+        submit_global_database_session()
+        print(f"Cleared the year of {db_object.artist.name} - {db_object.title} (was {old or '---'}).")
         return
     if category == artist_categories[0] and rename_artist(db_object, new_data.strip()):
         return

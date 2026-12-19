@@ -290,7 +290,8 @@ class SongRequestCase:
             "year": self._first("year"),
             "language": LANGUAGE_UNKNOWN,
             "origin": None,
-            "youtube_video_id": self.youtube_video_ids[0] if self.youtube_video_ids else None,
+            # Never one that doesn't play (unplayable_videos())
+            "youtube_video_id": next((v for v in self.youtube_video_ids if v not in self.videos_unplayable), None),
             "spotify_url": spotify_track_url(self.spotify_track_ids[0]) if self.spotify_track_ids else None,
             "duration_s": self.duration_s,
         }, source=SOURCE_REQUEST, raw_text=latest.title, originals={
@@ -1066,10 +1067,22 @@ def _names_another_version(case: SongRequestCase, song: Song):
     "Best Version Ever" may be a title), so "While My Guitar Gently Weeps
     [Love Version]" found the 1968 song and got its video (2026-12-03) - such
     a request goes to the owner instead."""
+    from utils.database.song_kinds import sure_version
+
     if getattr(song, "version_kind", None) or read_version(song.title):
         return None
-    return next((reading for title in (case.latest.title, *(s[1] for s in case.suggestions))
-                 if (reading := read_version(title))), None)
+    stored = normalize(song.title or "")
+    for title in (case.latest.title, *(s[1] for s in case.suggestions)):
+        if reading := read_version(title):
+            return reading
+        # A marker run on after the song's title ("... Like Mine 1976 Extended
+        # Meow Mix", 2026-12-18), which read_version() can't cut
+        asked = normalize(title or "")
+        if stored and asked.startswith(stored + " ") \
+                and (reading := read_version(f"{song.title} ({asked[len(stored):].strip()})")) \
+                and sure_version(reading):
+            return reading
+    return None
 
 
 def _possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetch: bool) -> str | None:
@@ -1591,7 +1604,11 @@ _QUOTED_RE = re.compile(r"[\"“”„«»]+[^\"“”„«»]*[\"“”„«»]
 
 class ArtistNames:
     """Every artist by its normalize()d names (name, Latin form, synonyms;
-    "&" also as "and"), read at the first lookup - for one run's requests."""
+    "&" also as "and"; in Latin letters, script_utils.matching_key(): "Н.Р.М."
+    is "N.R.M."; a long enough name without its leading "The" -
+    "KLEZMATICS" is The Klezmatics -; a joined name's parts in any order
+    under _parts_key() - "MARO & NASAYA" is "NASAYA & MARO"), read at the
+    first lookup - for one run's requests."""
 
     def __init__(self, session):
         self.session = session
@@ -1599,12 +1616,17 @@ class ArtistNames:
 
     def by_name(self) -> dict:
         if self._by_name is None:
+            from utils.common.script_utils import matching_key
             from utils.database.datatables import Artist
             self._by_name = {}
             for artist in self.session.query(Artist).all():
                 names = (artist.name, getattr(artist, "name_latin", None), *artist_synonyms(artist))
                 for name in filter(None, names):
-                    for key in {normalize(name), normalize(name.replace("&", " and "))} - {""}:
+                    keys = {normalize(name), normalize(name.replace("&", " and "))} - {""}
+                    keys |= {k[4:] for k in keys if k.startswith("the ") and len(k) - 4 >= _BARE_THE_NAME_MIN_CHARS}
+                    keys |= set(filter(None, map(_parts_key, keys)))
+                    keys |= {matching_key(k) for k in keys if not k.startswith("\x01")}
+                    for key in keys:
                         if len(key) >= 3 and not key.isdigit() and key not in GENERIC_TOPIC_CHANNELS:
                             self._by_name.setdefault(key, []).append(artist)
         return self._by_name
@@ -1617,9 +1639,24 @@ class ArtistNames:
             for end in range(start + 1, min(len(words), start + _NAMED_ARTIST_MAX_WORDS) + 1):
                 if words[end - 1] == _SEGMENT_BREAK:
                     break
-                for artist in by_name.get(" ".join(words[start:end]), ()):
+                key = " ".join(words[start:end])
+                for artist in {a.id: a for k in (key, _parts_key(key)) if k for a in by_name.get(k, ())}.values():
                     found.append((start, end, artist))
-        return found
+        # Only the longest of one artist's names: "Andrews Sisters" inside "The Andrews Sisters"
+        return [(s, e, a) for s, e, a in found
+                if not any(o.id == a.id and s2 <= s and e <= e2 and (s2, e2) != (s, e) for s2, e2, o in found)]
+
+
+# A name left after its leading "The" counts alone only this long: "The
+# Klezmatics" is "KLEZMATICS", "The Band" isn't every "band"
+_BARE_THE_NAME_MIN_CHARS = 6
+
+
+def _parts_key(key: str) -> str | None:
+    """A normalize()d joined name ("maro and nasaya") as its parts sorted,
+    marked apart from plain names; None for a name of one part."""
+    parts = key.split(" and ")
+    return "\x01" + " and ".join(sorted(parts)) if len(parts) > 1 and all(parts) else None
 
 
 def _segment_words(texts) -> list[str]:
@@ -1693,7 +1730,10 @@ def _request_texts(case: SongRequestCase, fetch: bool, names: "ArtistNames | Non
     """What a request says, each its own segment: its artist, its title, its
     video's title and the channel when it names the artist - an artist's own
     "- Topic" channel ("Dusk" on "Gidge - Topic"), or one named exactly as a
-    known artist ("Cuphead - Die House [...]" on "The Musical Ghost")."""
+    known artist ("Cuphead - Die House [...]" on "The Musical Ghost") - and
+    the artists and track YouTube Music credits the video with (yt-dlp's
+    "artists" / "track"): "Группа крови" on the band's own channel "Группа
+    КИНО" is credited to "Кино" (2026-12-18, offered nothing)."""
     report = case.latest
     texts = [report.artist, report.title]
     # Only a video an earlier step fetched: a real title needs no video data
@@ -1701,6 +1741,7 @@ def _request_texts(case: SongRequestCase, fetch: bool, names: "ArtistNames | Non
     info = next((_video_infos[v] for v in case.youtube_video_ids if _video_infos.get(v)), None) if fetch else None
     if info is not None:
         texts.append(info.get("title"))
+        texts += [*(info.get("artists") or [info.get("artist")]), info.get("track")]
         channel = info.get("channel") or info.get("uploader") or ""
         if re.search(r"\s-\s*topic\s*$", channel, re.IGNORECASE) and not is_generic_channel_artist(channel):
             texts.append(re.sub(r"\s*-\s*topic\s*$", "", channel, flags=re.IGNORECASE))
@@ -1769,6 +1810,7 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
     covered = {name_key(r.covered) for r in covers if r.covered}
     spans = names.spans(words)
     chunks = _title_chunk_keys(texts, names)
+    latin_chunks = {}
     found = {}
     first = words.index(_SEGMENT_BREAK) if case.latest.artist and _SEGMENT_BREAK in words else 0
     for start, end, artist in spans:
@@ -1789,17 +1831,13 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
                 # Guitars & Dragons' channel is its "Acoustic Guitar Medley"
                 found[song.id] = (song, (0, False, end - start))
             for title in song_titles(song):
-                phrase = normalize(remove_brackets(title) or title).split()
-                if not phrase or len(" ".join(phrase)) < 3 or " ".join(phrase).isdigit() \
-                        or " ".join(phrase) not in chunks:
-                    continue
-                exact = " ".join(phrase) == normalize(title)
-                for at in _find_phrase(words, phrase, (start, end)):
-                    if any(a <= at and at + len(phrase) <= b for a, b in named):
-                        continue
-                    score = (len(phrase), exact, end - start)
-                    if score > found.get(song.id, (None, ()))[1]:
-                        found[song.id] = (song, score)
+                for phrase, exact in _title_phrases(title, chunks, latin_chunks):
+                    for at in _find_phrase(words, phrase, (start, end)):
+                        if any(a <= at and at + len(phrase) <= b for a, b in named):
+                            continue
+                        score = (len(phrase), exact, end - start)
+                        if score > found.get(song.id, (None, ()))[1]:
+                            found[song.id] = (song, score)
     if not found:
         return _soundtrack_title_song(case, names, titles, wanted)
     ranked = sorted(found.values(), key=lambda pair: pair[1], reverse=True)
@@ -1808,6 +1846,34 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
     song = ranked[0][0]
     return song, (f'{_song_artist_name(song)}\'s "{song.title}" - both are named in the request or its video\'s '
                   "title")
+
+
+def _title_phrases(title: str, chunks: set, latin_chunks: dict) -> list[tuple[list, bool]]:
+    """(words, exact) a stored `title` may stand in a request's texts as -
+    one of `chunks` (_title_chunk_keys()): without its brackets, or with
+    them when nothing else is left ("? (Fragezeichen)"), each part of a
+    "<title> - <other title>" ("Barikadn - Barricades" is "Barikadn"), and
+    in the other alphabet (script_utils.matching_key(): "Мінск-Менск" is
+    "Minsk-Mensk"). `latin_chunks`: the chunks by their matching key, filled
+    at the first call of a request. `exact`: the whole title as stored."""
+    from utils.common.script_utils import matching_key
+
+    whole = normalize(title)
+    keys = [normalize(remove_brackets(title) or "") or whole]
+    parts = _split_outside_brackets(_TITLE_ARTIST_SEPARATOR, title)
+    keys += [normalize(remove_brackets(p) or p) for p in parts] if len(parts) > 1 else []
+    phrases = []
+    for key in dict.fromkeys(keys):
+        if len(key) < 3 or key.isdigit():
+            continue
+        if key not in chunks:
+            if not latin_chunks:
+                latin_chunks.update({matching_key(c): c for c in chunks})
+                latin_chunks.setdefault("", "")
+            key = latin_chunks.get(matching_key(key)) or ""
+        if key and key in chunks:
+            phrases.append((key.split(), key == whole))
+    return phrases
 
 
 # A producer's or a guest's credit in brackets: "(prod.Robin Thicke)"
@@ -2498,26 +2564,35 @@ def video_plays(video_id: str) -> bool | None:
 
 
 def _playable_links(session, case: SongRequestCase, links: list, video_check) -> list:
-    """The planned links whose video `video_check` doesn't find unplayable;
-    those it does are remembered in bad_youtube_videos (as the dead-link
-    checks do, inbox_requests.check_link_cases()) so neither a later request
-    nor the phone uses them, and listed in case.videos_unplayable. The
-    request stays settled: the song is in the database, only its video is
-    no good. Unknown (YouTube blocked the check) saves it, as before."""
+    """The planned links whose video `video_check` doesn't find unplayable
+    (unplayable_videos()). The request stays settled: the song is in the
+    database, only its video is no good."""
+    bad = unplayable_videos(session, case, [link.video_id for link in links], video_check)
+    return [link for link in links if link.video_id not in bad]
+
+
+def unplayable_videos(session, case: SongRequestCase, video_ids: list | None = None, video_check=None) -> list:
+    """Those of `video_ids` (the case's videos by default) `video_check`
+    (VideoCheck(); None asks nothing) finds unplayable: remembered in
+    bad_youtube_videos (as the dead-link checks do,
+    inbox_requests.check_link_cases()) so neither a later request nor the
+    phone uses them, and listed in case.videos_unplayable, which
+    metadata() then leaves out - an import never saves one either
+    (2026-12-18: bFeBa0ly4EA, "Video unavailable", became a song's link
+    through the review). Unknown (YouTube blocked the check) keeps it, as
+    before."""
     if video_check is None:
-        return links
+        return []
     from config.constants import BAD_VIDEO_UNPLAYABLE
     from utils.database.inbox_requests import mark_bad_videos
-    kept, bad = [], []
-    for link in links:
-        (bad if video_check(link.video_id) is False else kept).append(link)
+    ids = case.youtube_video_ids if video_ids is None else video_ids
+    bad = [v for v in dict.fromkeys(ids) if v not in case.videos_unplayable and video_check(v) is False]
     if bad:
-        mark_bad_videos(session, [link.video_id for link in bad], BAD_VIDEO_UNPLAYABLE)
-        case.videos_unplayable = list(dict.fromkeys([*case.videos_unplayable, *(l.video_id for l in bad)]))
+        mark_bad_videos(session, bad, BAD_VIDEO_UNPLAYABLE)
+        case.videos_unplayable = [*case.videos_unplayable, *bad]
         flog(f"Inbox song request {case.latest.artist} - {case.latest.title}: not saving "
-             f"{', '.join(l.video_id for l in bad)} on #{case.existing.id if case.existing else '?'}, "
-             "it doesn't play")
-    return kept
+             f"{', '.join(bad)}{f' on #{case.existing.id}' if case.existing else ''}, it doesn't play")
+    return [v for v in ids if v in case.videos_unplayable]
 
 
 def _settle(session, case: SongRequestCase, known: tuple, matcher, video_check=None) -> bool:
@@ -2547,19 +2622,21 @@ def _settle(session, case: SongRequestCase, known: tuple, matcher, video_check=N
     return False
 
 
-def settle_as_song(session, case: SongRequestCase, song: Song) -> None:
+def settle_as_song(session, case: SongRequestCase, song: Song, video_check=None) -> None:
     """The owner says the request is `song`, already in the database (the
     review's "It is #id ... already", offered for case.possible): settled as
     _settle() settles one found by itself - settled_song_requests, its
     videos and Spotify track saved on the song - and the answer recorded
     as added as that song (found_in_database), so deleting the song later
-    finds the request again (deleted_song_requests()). The caller commits."""
+    finds the request again (deleted_song_requests()). `video_check`: as
+    _settle()'s, a video that doesn't play isn't saved. The caller commits."""
     case.existing = song
     record_settled_request(session, case, song.id)
     if case.spotify_track_ids and not song.spotify_url:
         song.spotify_url = spotify_track_url(case.spotify_track_ids[0])
     plan = plan_video_links(session, [(song.id, v, False) for v in case.youtube_video_ids])
-    case.videos_saved = apply_video_links(session, plan.links, ADDITIONAL_VIDEO_IMPORT)
+    case.videos_saved = apply_video_links(session, _playable_links(session, case, plan.links, video_check),
+                                          ADDITIONAL_VIDEO_IMPORT)
     _decided(case, ADD, session=session, found_in_database=True,
              added_as={"artist": song.artist.name if song.artist else None, "title": song.title, "song_id": song.id})
 

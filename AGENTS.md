@@ -62,7 +62,7 @@ When this file disagrees with the code, trust the code and fix this file.
   which lists only what the app itself needs (every package pinned, the transitive ones too; a
   package nothing imports any more goes, with the pins only it needed - check in a throwaway venv)
 - Focused tests: `venv/bin/python -m pytest tests/test_<area>.py`
-- Full suite: `venv/bin/python -m pytest` — ~2,950 tests, 1-3 minutes, mocked apart from `tests/contract/` (see Testing & verification)
+- Full suite: `venv/bin/python -m pytest` — ~4,400 tests, about 4 minutes, mocked apart from `tests/contract/` (see Testing & verification)
 - Manual diagnostic/timing scripts: `python tests/manual/<script>.py` (excluded from pytest
   collection; they work on temporary copies of the databases - `tests/manual/_sandbox.py`)
 - Before any out-of-band DB write: `python tools/db_inspect.py` — its first line says whether the
@@ -266,7 +266,12 @@ non-trivial work in that area.
   artists ("Vanic x K.Flay" / Zella Day's with K.Flay) or is a typo apart ("Meja" / "Maja", the title too,
   `TitleIndex.resembling()`), none of them pre-selected; and, right before the case is shown, a request
   with no artist (" - Topic") is the one song of its title crediting every artist of its video's
-  "Provided to YouTube" line, by surname too, `described_song()` - 2026-12-16);
+  "Provided to YouTube" line, by surname too, `described_song()` - 2026-12-16; `named_artist_song()`
+  also reads yt-dlp's YouTube Music credit, `artists` / `track` - "Группа крови" on the band's own channel
+  "Группа КИНО" -, artist names in Latin letters (`matching_key()`, "N.R.M." / "Н.Р.М."), without a leading
+  "The" (6+ letters) and a joined name's parts in any order (`ArtistNames`), and a stored title by each part
+  of "<title> - <translation>", bracketed when nothing else is left ("? (Fragezeichen)") or in the other
+  alphabet ("Minsk-Mensk" / "Мінск-Менск"), `_title_phrases()` - 2026-12-18);
   a reading that cut a known artist out of a title MusicBrainz has as asked ("Mountain" / "Mississippi Queen")
   isn't pre-selected, `doubt_title_split()` → `case.reading_doubt`, and a record label's channel
   (`RECORD_LABEL_CHANNELS`, "... Records") is never read as the artist, `is_label_channel()`;
@@ -288,7 +293,10 @@ non-trivial work in that area.
   video on the song it already is only if yt-dlp doesn't find it unplayable (`collect_song_request_cases(...,
   video_check=VideoCheck())`, `_playable_links()`; one that doesn't play goes to `bad_youtube_videos`, the
   request still settled - PocketMonstersMusic's "UNPLAYABLE" uploads became six songs' links, 2026-12-11;
-  tests answer "unknown", conftest's `no_request_video_playability`), and "Resolve new
+  tests answer "unknown", conftest's `no_request_video_playability`; the review's "It is #id already"
+and every import of a request - review or pass - check it too, `unplayable_videos()`: `metadata()` then
+carries no such link - bFeBa0ly4EA, "Video unavailable", became a song's link through the review,
+2026-12-18), and "Resolve new
   requests" ends with the requests `decisions.json` has as added whose song is gone since
   (`deleted_song_requests()`, only reject / skip, never the automatic pass; runbook → "Deleting a
   requested song"). Videos found bad (gone, unplayable, or wrong for a song) are remembered in
@@ -513,7 +521,10 @@ non-trivial work in that area.
   the marker, and one naming only the release ("- Radio Version") stops the reading. `song_kinds.songs_for_entry()` keeps versions and
   originals apart for every matcher (a title still holding a marker counts as that version; an entry
   with the marker run on, no bracket or dash - "Dancing Shoes KAMP! REMIX" - which `read_version()`
-  can't cut, still names the version whose `title_with_version()` normalizes to it). The import's
+  can't cut, still names the version whose `title_with_version()` normalizes to it, a year between them
+  left out, and then never the plain song it starts with: "... Like Mine 1976 Extended Meow Mix" got the
+  plain song pre-selected, 2026-12-18; the request review doubts a plain song such a tail names a version
+  of, `_names_another_version()`). The import's
   `resolve_song()` then asks `import_existing_song` about an artist's only version(s) of a plain entry's
   very title, or takes it unasked when the entry's own text names that kind (`version_twin()`,
   `version_names.names_version_kind()`): a request answered with "The Musical Ghost" / "Die House" added a
@@ -1505,7 +1516,7 @@ non-trivial work in that area.
 
 ## Testing & verification
 
-- `python -m pytest` runs the full suite (config in `pyproject.toml`; pytest from `requirements-dev.txt`) — ~2,950 tests, 1-3 minutes, all
+- `python -m pytest` runs the full suite (config in `pyproject.toml`; pytest from `requirements-dev.txt`) — ~4,400 tests, about 4 minutes, all
   mocked, no real network calls, except `tests/contract/`, which starts real servers on 127.0.0.1 with throwaway data. `python -m pytest tests/<file>.py` for one file while iterating.
   See [`tests/README.md`](tests/README.md) for what each file covers.
 - `tests/conftest.py` cuts every test off the real databases and `.env` (`database_dir` → a missing

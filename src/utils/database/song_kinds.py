@@ -33,6 +33,7 @@ from utils.common.cover_names import read_cover
 from utils.common.normalizer import normalize
 from utils.common.version_names import ARRANGEMENT_WORDS, PLAIN_VERSION_WORDS, read_version, title_with_version
 from utils.common.project_names import is_project_of
+from utils.common.title_patterns import YEAR
 from utils.database.albums import is_singles
 from utils.database.datatables import Song
 from utils.database.genres import is_known_genre
@@ -98,7 +99,8 @@ def songs_for_entry(songs: list, title: str | None, duration_s: int | None = Non
     still (not looked at by "Find versions" yet) counts as that version. A
     title with the marker run on, no bracket or dash ("Dancing Shoes KAMP!
     REMIX"), can't be cut by read_version(); it names the version whose title
-    and marker together read so, after the songs that aren't versions. A
+    and marker together read so (a year between them left out), never the
+    plain song it starts with - only one titled so whole comes first. A
     cover - `cover` (its credit moved out of the title: SongEntry.covered_artist)
     or a title still saying so - only among covers: "Oktobar 1864 - Nadji me
     (Band Cover)" isn't Oktobar 1864's "Nadji me" (a song request was settled
@@ -129,9 +131,13 @@ def _songs_of_version(songs: list, title: str | None) -> list:
     wanted = read_version(title)
     if wanted is None:
         key = normalize(title or "")
-        return ([s for s in songs if not getattr(s, "version_kind", None)]
-                + [s for s in songs if getattr(s, "version_kind", None) and key
-                   and normalize(title_with_version(s)) == key])
+        plain = [s for s in songs if not getattr(s, "version_kind", None)]
+        named = [s for s in songs if getattr(s, "version_kind", None) and key
+                 and normalize(title_with_version(s)) in (key, _without_years(key))]
+        # A title naming a version with its marker run on is that version,
+        # never the plain song it starts with - a year between them too: "You'll
+        # Never Find Another Love Like Mine 1976 Extended Meow Mix" (2026-12-18)
+        return [s for s in plain if normalize(s.title or "") == key] + named if named else plain
 
     def version_of(song) -> tuple:
         if getattr(song, "version_kind", None):
@@ -148,6 +154,15 @@ def _songs_of_version(songs: list, title: str | None) -> list:
         # first, then every song that isn't one
         return same_marker + [s for s in songs if not getattr(s, "version_kind", None) and s not in same_marker]
     return same_marker + [song for song, own in same_kind if own != label]
+
+
+_YEAR_WORD_RE = re.compile(rf"\b{YEAR}\b")
+
+
+def _without_years(key: str) -> str:
+    """A normalize()d request title without its years, which may stand
+    between a title and its run-on version marker."""
+    return " ".join(_YEAR_WORD_RE.sub(" ", key).split())
 
 
 def sure_version(reading) -> bool:

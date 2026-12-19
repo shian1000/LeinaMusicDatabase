@@ -110,7 +110,7 @@ def artist_find(name: str, limit: int = 50) -> dict:
 _EDITOR_FIELDS = {"title": "title", "album": "album", "year": "year", "language": "language"}
 SONG_FIELDS = (*_EDITOR_FIELDS, "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify",
                "version", "covered_title", "translated")
-_CLEARABLE = {"album", "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify", "version",
+_CLEARABLE = {"album", "year", "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify", "version",
               "covered_title"}
 
 
@@ -139,7 +139,9 @@ def _set_value(session, song: Song, field: str, value, clear: bool, label: str |
     if not clear and value is None:
         raise CliError(f"give a value for {field}, or --clear", code="bad_arguments")
     if field in _EDITOR_FIELDS:
-        if clear:  # album only
+        if clear and field == "year":
+            song.year = None  # a cover's original's, a live version's studio album's (2026-12-18)
+        elif clear:  # album
             clear_song_albums([song])
         elif not edit_db_entry(song, _EDITOR_FIELDS[field], value):
             raise CliError(f"{field} {value!r} not stored (see the message above)", code="bad_value")

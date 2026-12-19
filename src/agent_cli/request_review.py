@@ -33,6 +33,7 @@ from utils.database.inbox_song_requests import (
     suggest_from_channel_spelling,
     ArtistNames,
     TitleIndex,
+    VideoCheck,
     offer_named_song,
     suggest_from_musicbrainz,
 )
@@ -728,7 +729,7 @@ def answer(path: str, fill_missing=None) -> dict:
                     submit_global_database_session()
                     return {"status": "rejected"}
                 if picked[0] == "same":
-                    settle_as_song(session, case, picked[1])
+                    settle_as_song(session, case, picked[1], VideoCheck())
                     submit_global_database_session()
                     return {"status": "settled", "song_id": picked[1].id}
                 approved.append((case, *picked))

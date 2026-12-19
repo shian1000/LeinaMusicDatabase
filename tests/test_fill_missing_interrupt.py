@@ -205,7 +205,8 @@ def test_the_songs_added_from_requests_are_offered_their_data(monkeypatch):
     monkeypatch.setattr(import_engine, "run_import_batch", lambda entries: ("result", len(entries)))
     monkeypatch.setattr(review, "submit_global_database_session", lambda: None)
     monkeypatch.setattr(review, "mark_song_added", lambda *args: None)
-    case = SimpleNamespace(metadata=lambda artist, title: SongEntry({"artist_name": artist, "title": title}))
+    case = SimpleNamespace(metadata=lambda artist, title: SongEntry({"artist_name": artist, "title": title}),
+                           youtube_video_ids=[])
     got = []
     review._add_requested_songs(None, [(case, "A", "T", False)], got.append)
     assert got == [("result", 1)]

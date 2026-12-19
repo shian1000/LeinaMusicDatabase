@@ -103,6 +103,7 @@ from utils.database.inbox_song_requests import (
     collect_song_request_cases,
     VideoCheck,
     mark_song_added,
+    unplayable_videos,
     same_title_other_artist,
     song_request_facts,
     title_as_musicbrainz_spells,
@@ -605,6 +606,9 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
     taken = [item[:4] for i, item in enumerate(taken) if i not in twins and not item[4]]
     if not taken:
         return
+    check = VideoCheck()
+    for case, *_ in taken:
+        unplayable_videos(session, case, video_check=check)  # never the new song's link
     # The import works in the menu's sessions: this one must hold no
     # transaction, or SQLite keeps its commits waiting
     session.commit()

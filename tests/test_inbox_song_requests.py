@@ -2977,3 +2977,114 @@ def test_a_trailing_mv_is_upload_junk(env):
 def test_only_a_standalone_upper_case_mv_is_cut(title, cut):
     from utils.common.sanitize.text import strip_trailing_junk_suffix
     assert strip_trailing_junk_suffix(title) == cut
+
+
+# ==================== Leina Radio's playlist of 2026-12-18 ====================
+# Every request was a song music.db had already (from mp3 files, no link)
+
+
+def _first_choice_is(case, song) -> bool:
+    from utils.ui import inbox_request_review as review
+    return review._song_request_choices(case)[0].value == (review._SAME_SONG, song)
+
+
+@pytest.mark.parametrize("artist, title, video, stored", [
+    # The band's own channel, yt-dlp's YouTube Music credit naming "Кино"
+    # (#7133; the request's "Группа КИНО" is "Кино" with a first word more)
+    ("Группа КИНО", "Группа крови",
+     {"title": "Группа крови", "channel": "Группа КИНО", "artists": ["Кино"], "track": "Группа крови"},
+     ("Кино", "Группа крови", {"name_latin": "Kino", "synonyms": "Виктор Цой"})),
+    # The same on its Topic channel, by the Latin form
+    ("Группа КИНО", "Группа крови", {"title": "Группа крови", "channel": "Kino - Topic"},
+     ("Кино", "Группа крови", {"name_latin": "Kino", "synonyms": "Виктор Цой"})),
+    # An uploader's channel, the title in another case
+    ("lyapisvideo", "Ружовыя Акуляры",
+     {"title": "Ружовыя Акуляры", "channel": "lyapisvideo", "artists": ["Ляпис Трубецкой"],
+      "track": "Ружовыя Акуляры"},
+     ("Ляпис Трубецкой", "Ружовыя акуляры", {"name_latin": "Lapis Trubieckoj"})),
+    # A title of "?" and a bracket, a year and "Musikvideo" in the request
+    ("Nena", "? Fragezeichen [1984] [Musikvideo]",
+     {"title": "NENA | ? Fragezeichen [1984] [Musikvideo]", "channel": "NENA"}, ("Nena", "? (Fragezeichen)", {})),
+    # "The" left out, the stored title "<title> - <its translation>"
+    ("KLEZMATICS", "Barikadn",
+     {"title": 'KLEZMATICS "Barikadn" (Barricades) - Live @ Town Hall NYC', "channel": "The Klezmatics"},
+     ("The Klezmatics", "Barikadn - Barricades", {})),
+    ("KLEZMATICS", "Barikadn", None, ("The Klezmatics", "Barikadn - Barricades", {})),
+    # A joined name's parts in another order
+    ("MARO & NASAYA", "I SEE IT COMING", None, ("NASAYA & MARO", "I SEE IT COMING", {})),
+    # Both names in the other alphabet, junk before the artist
+    ("new video by N.R.M.", "Minsk-Mensk",
+     {"title": '"Minsk-Mensk" - new video by N.R.M.', "channel": "Thomas Nordanstad"},
+     ("Н.Р.М.", "Мінск-Менск", {})),
+])
+def test_a_song_the_database_has_is_offered_first(env, artist, title, video, stored):
+    name, stored_title, kw = stored
+    song = _add(env["session"], name, stored_title, "Another Song", **kw)
+    _add(env["session"], "Somebody Else", "Another Song")
+    row = {"title": title, "artist": artist}
+    if video is not None:
+        env["videos"]["v1"] = video
+        row["youtube_video_id"] = "v1"
+
+    [case] = _reviewed_cases(env, [row])
+
+    assert case.pending and case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is(case, song)
+
+
+@pytest.mark.parametrize("remix_stored", [True, False])
+def test_a_remix_named_after_a_year_is_offered_never_the_plain_song_first(env, remix_stored):
+    # 2026-12-18: "You'll Never Find Another Love Like Mine 1976 Extended Meow
+    # Mix" was offered the plain #19447 pre-selected, the remix #1658 stored
+    session = env["session"]
+    plain = _add(session, "Lou Rawls", "You'll Never Find Another Love Like Mine")
+    if remix_stored:
+        remix = Song(title="You'll Never Find Another Love Like Mine", artist=plain.artist, version_kind="remix",
+                     version_label="Extended Meow Mix")
+        session.add(remix)
+        session.commit()
+
+    [case] = _reviewed_cases(env, [{"title": "You'll Never Find Another Love Like Mine 1976 Extended Meow Mix",
+                                    "artist": "Lou Rawls"}])
+
+    assert case.pending
+    if remix_stored:
+        assert case.possible[0].id == remix.id and _first_choice_is(case, remix)
+    else:
+        assert case.possible is None or (case.possible[0].id == plain.id and case.possible_doubt)
+        assert not _first_choice_is(case, plain)
+
+
+def test_the_review_never_saves_a_video_that_doesnt_play(env, monkeypatch):
+    # 2026-12-18: the request's bFeBa0ly4EA ("Video unavailable") became the
+    # song's link through "correct" in the review; the automatic pass checks it
+    from types import SimpleNamespace
+    from utils.database.datatables import BadYoutubeVideo
+    from utils.discoveries import import_engine
+    from utils.ui import inbox_request_review as review
+
+    session = env["session"]
+    song = _add(session, "Kino Fan", "Song")
+    monkeypatch.setattr(sr, "video_plays", lambda video_id: video_id != "bFeBa0ly4EA")
+    cases = _real_cases(env, [{"title": "Added", "artist": "Kino Fan", "youtube_video_id": "bFeBa0ly4EA"},
+                              {"title": "Same", "artist": "Kino Fan", "youtube_video_id": "bFeBa0ly4EA"},
+                              {"title": "Plays", "artist": "Kino Fan", "youtube_video_id": "fine1234567"}])
+    added, same, plays = cases
+
+    # "It is #id already"
+    sr.settle_as_song(session, same, song, sr.VideoCheck())
+    session.commit()
+    assert song.youtube_video_id is None and same.videos_unplayable == ["bFeBa0ly4EA"]
+    assert session.query(BadYoutubeVideo).filter_by(video_id="bFeBa0ly4EA").count() == 1
+
+    # Added (or corrected) through the import: its entry carries no such link
+    imported = []
+    monkeypatch.setattr(import_engine, "run_import_batch", lambda entries: imported.extend(entries) or [])
+    monkeypatch.setattr(review, "submit_global_database_session", lambda: None)
+    review._add_requested_songs(session, [(added, "Kino Fan", "Added", False), (plays, "Kino Fan", "Plays", False)])
+    assert [e["youtube_video_id"] for e in imported] == [None, "fine1234567"]
+
+    # Unknown (YouTube blocked the check): saved, as before
+    monkeypatch.setattr(sr, "video_plays", lambda video_id: None)
+    fresh = SimpleNamespace(**{"youtube_video_ids": ["x1"], "videos_unplayable": [], "existing": None})
+    assert sr.unplayable_videos(session, fresh, video_check=sr.VideoCheck()) == []

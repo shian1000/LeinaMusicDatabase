@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     setter.add_argument("id", type=int)
     setter.add_argument("field", choices=SONG_FIELDS)
     setter.add_argument("value", nargs="?")
-    setter.add_argument("--clear", action="store_true", help="empty the field (album: also album row, track, disc)")
+    setter.add_argument("--clear", action="store_true", help="empty the field (album: also album row, track, disc; year too)")
     setter.add_argument("--label", help="version: the marker shown (default: the kind's)")
     setter.add_argument("--of", dest="original", help="version: the original song's id, or none")
     artist = sub.add_parser("artist", help="credit the song to another artist (never renames the artist row)")

@@ -60,6 +60,7 @@ from utils.database.inbox_song_requests import (
     ArtistNames,
     MusicBrainzLookups,
     TitleIndex,
+    VideoCheck,
     offer_named_song,
     collect_song_request_cases,
     deleted_song_requests,
@@ -73,6 +74,7 @@ from utils.database.inbox_song_requests import (
     settle_as_song,
     suggest_from_channel_spelling,
     suggest_from_musicbrainz,
+    unplayable_videos,
     videos_saved_text,
 )
 from utils.database.inbox_field_corrections import OPEN as FIELD_OPEN
@@ -809,6 +811,10 @@ def _add_requested_songs(session, approved: list, after_import=None) -> None:
     from utils.discoveries.import_engine import run_import_batch
 
     show(f"\nAdding {len(approved)} song(s) Leina Radio asked for...")
+    # A video that doesn't play is neither the new song's link nor the found one's
+    check = VideoCheck()
+    for case, *_ in approved:
+        unplayable_videos(session, case, video_check=check)
     entries = [case.metadata(artist, title, full_album=True) if full_album else case.metadata(artist, title)
                for case, artist, title, full_album in approved]
     result = run_import_batch(entries)
@@ -867,7 +873,7 @@ def _review_song_requests(session, requests, after_import=None) -> tuple[list, b
             submit_global_database_session()
             continue
         if answer[0] == _SAME_SONG:
-            settle_as_song(session, case, answer[1])
+            settle_as_song(session, case, answer[1], VideoCheck())
             submit_global_database_session()
             continue
         _, artist, title, full_album = answer

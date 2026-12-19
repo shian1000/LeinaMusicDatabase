@@ -166,7 +166,10 @@ def test_a_marker_run_on_without_a_bracket_names_that_version(session):
     remix = _song(session, "Brodka", "Dancing Shoes", version_kind="remix", version_label="Kamp! remix",
                   version_of=original.id)
     songs = [original, remix]
-    assert songs_for_entry(songs, "Dancing Shoes KAMP! REMIX") == [original, remix]
+    # Never the plain song it starts with, a year between them too (2026-12-18:
+    # "... Like Mine 1976 Extended Meow Mix" was offered the plain song)
+    assert songs_for_entry(songs, "Dancing Shoes KAMP! REMIX") == [remix]
+    assert songs_for_entry(songs, "Dancing Shoes 2011 KAMP! REMIX") == [remix]
     assert find_existing_song("Dancing Shoes KAMP! REMIX", songs) is remix
     assert find_existing_song("Dancing Shoes Remix", songs) is None
     assert songs_for_entry(songs, "Dancing Shoes") == [original]

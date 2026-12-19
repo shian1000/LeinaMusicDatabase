@@ -388,7 +388,11 @@ def test_song_set_stores_a_field_and_clears_the_album(env):
     song = env["factory"]().get(Song, 4601)
     assert (song.album, song.album_id, song.track_number, song.disc_number) == (None, None, None, None)
 
+    # A cover's original's year, a live version's studio album's (2026-12-18)
     code, result = _run("song", "set", 4601, "year", "--clear")
+    assert code == 0 and result["changes"]["year"] == {"before": 2021, "after": None}
+    assert env["factory"]().get(Song, 4601).year is None
+    code, result = _run("song", "set", 4601, "language", "--clear")
     assert code == 1 and result["code"] == "bad_arguments"
 
 
@@ -544,6 +548,25 @@ def test_the_editor_clears_the_album_with_a_dash(env, monkeypatch, capsys):
     assert (fresh.album, fresh.album_id, fresh.track_number) == (None, None, None)
     assert "Cleared the album" in capsys.readouterr().out
     assert env["factory"]().query(Album).count() == 1  # the row stays, like any album nobody is on
+
+
+def test_the_editor_clears_the_year_with_a_dash(env, monkeypatch, capsys):
+    from menu.song_actions import edit_songs
+
+    s = env["factory"]()
+    monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", (s, _NoTagSession()))
+    song = s.get(Song, 4601)
+    assert song.year is not None
+    monkeypatch.setattr(edit_songs.questionary, "select", lambda message, choices: SimpleNamespace(
+        ask=lambda: next(c for c in choices if c.startswith("year"))))
+    prompts_seen = []
+    monkeypatch.setattr("builtins.input", lambda prompt="": prompts_seen.append(prompt) or "-")
+
+    edit_songs.edit_entry_menu(db_object=song)
+
+    assert "'-' = no year" in prompts_seen[0]
+    assert env["factory"]().get(Song, 4601).year is None
+    assert "Cleared the year" in capsys.readouterr().out
 
 
 def test_song_kind_cover_and_additional_video(env):

@@ -214,7 +214,7 @@ show`'s fields) or the artist.
 | --- | --- |
 | `song show <id>` | Every field: artists with roles, album / album_id / track, year, language, genre, kind, Latin title, other titles, links, additional videos, cover, version, project. |
 | `song find <words...>` | The editor's search ("name": every word in the artist or the title; `song find "Vulfpeck" "Dean Town"`), `--limit`. |
-| `song set <id> <field> <value>` | `title`, `album`, `year`, `language` (`edit_db_entry()`), `genre` (`set_song_genre()`, one spelling per genre), `other_titles` (";"-separated), `title_latin`, `youtube` (link / id, or `N/A`), `music_video`, `spotify`, `version` (a kind - `live`, `remix`, ... - with `--label` and `--of <original id>` / `--of none`; the title loses its marker as in the editor), `covered_title`, `translated` (`yes` / `no`, covers only). `--clear` empties album (with album_id, track and disc number), genre, other titles, Latin title, links, version, covered title. |
+| `song set <id> <field> <value>` | `title`, `album`, `year`, `language` (`edit_db_entry()`), `genre` (`set_song_genre()`, one spelling per genre), `other_titles` (";"-separated), `title_latin`, `youtube` (link / id, or `N/A`), `music_video`, `spotify`, `version` (a kind - `live`, `remix`, ... - with `--label` and `--of <original id>` / `--of none`; the title loses its marker as in the editor), `covered_title`, `translated` (`yes` / `no`, covers only). `--clear` empties album (with album_id, track and disc number), year, genre, other titles, Latin title, links, version, covered title. |
 | `song artist <id> "<name>"` | Credit the song to another artist, never renaming the shared row (`set_primary_artist()`): the one artist going by that name (its name or Latin form), `--id <artist id>`, or `--new`. Several of that name, or none: refused with the `candidates` / `similar` ones. `--old-artist-role main\|feat\|none` is needed when that artist is already on the song; `--emptied keep\|merge\|delete` for the old artist left without songs (default keep). |
 | `song kind <id> song\|full_album` | `set_song_kind()` (a full album without an album gets its title as one). |
 | `song cover <id> --artist "<name>\|<id>"` | `set_covered_artist()` (a name: that artist, a new one when none); `--none` = no cover of an artist; `--title "<original>"` (`-` = none); `--translated yes\|no`. |
@@ -238,3 +238,7 @@ show`'s fields) or the artist.
 go (`albums.clear_song_albums()`; the album row stays, like any album nobody is on). Fill missing
 data → Albums may look the song up again later; a remix or live version takes only a fitting
 release ([discovery-modules note](../agent-notes/discovery-modules.md)).
+
+**Clearing a year:** `song set <id> year --clear`, or `-` typed for the year in the song editor - for
+a year that belongs to another recording (a cover kept its original's, a live version its studio
+album's, 2026-12-18). Years doesn't look a song it is done with up again (checks.db).
