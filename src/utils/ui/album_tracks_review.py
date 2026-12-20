@@ -53,7 +53,7 @@ def _change_label(change) -> str:
     plan, item = change
     head = f"{plan.artist_name} - {plan.album_title}, track {_place(item.track)}: "
     if item.state == TO_ADD:
-        return head + f"add \"{item.track.title}\""
+        return head + f"add \"{item.track.title}\"" + (f" as a cover of {item.covered}" if item.covered else "")
     if item.state == TO_ALBUM:
         return head + f"put #{item.song.id} \"{item.song.title}\" on the album (now: {item.song.album or 'no album'})"
     old = f"{item.song.disc_number}-{item.song.track_number}" if item.song.disc_number else item.song.track_number
@@ -112,7 +112,7 @@ def review_and_apply(plans: list, later=None) -> list:
     entries = []
     for plan, item in picked:
         if item.state == TO_ADD:
-            entries.append((plan, item, new_song_entry(plan, item.track)))
+            entries.append((plan, item, new_song_entry(plan, item.track, item.covered)))
         else:
             put_on_album(item.song, plan.album_title, item.track)
     session, _ = require_global_database_sessions()

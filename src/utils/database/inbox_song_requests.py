@@ -117,6 +117,7 @@ from config.constants import (
     SONG_REQUEST_MUSICBRAINZ_MAX_LOOKUPS,
     SONG_REQUEST_MUSICBRAINZ_MIN_SIMILARITY,
     SONG_REQUEST_TITLE_ARTIST_MAX_WORDS,
+    SUBTITLE_LANGUAGE_WORDS,
     SUBTITLE_UPLOAD_MARKER_WORDS,
     SUBTITLE_UPLOAD_WORDS,
     TITLE_JUNK_SUFFIXES,
@@ -1048,7 +1049,34 @@ def title_without_request_junk(title: str | None, artist: str | None) -> str | N
     cut = _ORIGINAL_SONG_BRACKET_RE.sub("", cut)
     cut = strip_producer_credit(_UNBRACKETED_PRODUCER_CREDIT_RE.sub("", cut))
     cut = strip_trailing_junk_suffix(_TRAILING_UPLOAD_WORDS_RE.sub("", cut))
+    cut = _without_subtitle_tail(cut)
     return cut.strip() or title
+
+
+_TAIL_WORD_RE = re.compile(r"[^\s()\[\]\-–—|]+")
+_UNCLOSED_BRACKET_TAIL_RE = re.compile(r"[(\[][^()\[\]]*$")
+
+
+def _without_subtitle_tail(title: str) -> str:
+    """`title` without a subtitled upload's trailing words
+    (SUBTITLE_UPLOAD_WORDS, brackets or not) when they hold a marker word
+    ("PL (polskie napisy)", "napisy PL") or are language words ending in a
+    bracket Leina Radio cut ("PL (polskie"): "The Hammer Has Fallen PL
+    (polskie" is Sabaton's "The Hammer Has Fallen" (2026-12-19). Unchanged
+    when nothing would be left."""
+    words = list(_TAIL_WORD_RE.finditer(title))
+    start = len(words)
+    while start > 0 and normalize(words[start - 1][0]) in SUBTITLE_UPLOAD_WORDS:
+        start -= 1
+    tail = [normalize(w[0]) for w in words[start:]]
+    if not tail or start == 0:
+        return title
+    unclosed = _UNCLOSED_BRACKET_TAIL_RE.search(title)
+    if not any(w in SUBTITLE_UPLOAD_MARKER_WORDS for w in tail) and not (
+            unclosed and unclosed.start() >= words[start - 1].end()
+            and all(w in SUBTITLE_LANGUAGE_WORDS for w in tail)):
+        return title
+    return title[:words[start].start()].rstrip(" -–—|([")
 
 
 def _song_in_database(session, case: SongRequestCase, matcher) -> Song | None:
@@ -1385,7 +1413,36 @@ def possible_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple |
         if len(songs) == 1 and any(similarity(normalize(title), n) >= SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY
                                    for n in names):
             return songs[0], f'{known.name}\'s song titled as the artist itself - "{title}" may be its real title'
-    return (_loosely_named_song(case, matcher) or _resembling_artist_song(case, titles)) if title else None
+    return (_loosely_named_song(case, matcher) or _performers_cover_inside(case, matcher)
+            or _resembling_artist_song(case, titles)) if title else None
+
+
+def _performers_cover_inside(case: SongRequestCase, matcher) -> tuple | None:
+    """(song, why) for a request saying it is a cover, by a known artist: that
+    artist's one cover whose title stands in the request's title as whole
+    words and names a song by itself (is_distinctive_title()) - "GTA 4 Theme
+    Song Piano Cover (Liberty City Nocturne)" is GTASeriesVideos' "GTA 4
+    Theme Song", "If Pumped Up Kicks was an 80s song... (Synthwave Cover)"
+    Philipp's "Pumped Up Kicks" (2026-12-19, both offered nothing). None
+    otherwise; never a song that isn't a cover."""
+    from utils.common.cover_names import read_cover
+    from utils.database.song_kinds import is_cover
+    from utils.discoveries.import_engine import _title_core, is_distinctive_title
+
+    report = case.latest
+    if not report.artist or not report.title or read_cover(None, report.title) is None:
+        return None
+    known = matcher.artist(report.artist)
+    if known is None or normalize(known.name) != normalize(report.artist):
+        return None
+    asked = f" {_title_core(report.title)} "
+    found = [song for song in getattr(known, "songs", None) or []
+             if is_cover(song) and not getattr(song, "version_kind", None) and is_distinctive_title(song.title or "")
+             and f" {_title_core(song.title)} " in asked]
+    if len(found) != 1:
+        return None
+    return found[0], (f'{_song_artist_name(found[0])}\'s cover "{found[0].title}" - its title stands in the '
+                      "request's")
 
 
 def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple | None:
@@ -1807,7 +1864,9 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
     # title is its cover, marked or not ("The Edge of Glory - Walk off the
     # Earth (Lady Gaga Cover) Ft. Roomie", 2026-12-17); "Nadji me (Band
     # Cover)" names none, Oktobar 1864's "Nadji me" being the original
-    covered = {name_key(r.covered) for r in covers if r.covered}
+    # ... each of a joined credit's artists: Daft Punk's own "Get Lucky" isn't
+    # "Get Lucky (Daft Punk & Pharrell Williams Cover)" (2026-12-19)
+    covered = {name_key(n) for r in covers if r.covered for n in (r.covered, *_joined_parts(r.covered))}
     spans = names.spans(words)
     chunks = _title_chunk_keys(texts, names)
     latin_chunks = {}
@@ -1842,10 +1901,37 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
         return _soundtrack_title_song(case, names, titles, wanted)
     ranked = sorted(found.values(), key=lambda pair: pair[1], reverse=True)
     if len(ranked) > 1 and ranked[0][1][:2] == ranked[1][1][:2]:
-        return None
-    song = ranked[0][0]
+        tied = [song for song, score in ranked if score[:2] == ranked[0][1][:2]]
+        if (song := _requested_performers_cover(case, tied, names)) is None:
+            return None
+    else:
+        song = ranked[0][0]
     return song, (f'{_song_artist_name(song)}\'s "{song.title}" - both are named in the request or its video\'s '
                   "title")
+
+
+def _joined_parts(name: str) -> list[str]:
+    """The artists a joined credit ("Daft Punk & Pharrell Williams") names, [] for one."""
+    from utils.common.artist_credits import propose_artist_split
+    split = propose_artist_split(name)
+    return [*split.main, *split.feat] if split else []
+
+
+def _requested_performers_cover(case: SongRequestCase, tied: list, names: ArtistNames) -> Song | None:
+    """Of songs named in a request equally well, the one by the artist the
+    request asks for (its artist field, a known artist) when it is a cover of
+    every other one's artist - the original's artist named beside the title
+    ("Daft Punk | Something About Us | Pomplamoose" asked as Pomplamoose's
+    "Daft Punk" is its cover #1807, not Daft Punk's song, 2026-12-19). None
+    otherwise."""
+    from utils.database.song_artists import song_all_artists
+
+    asked = {a.id for a in names.by_name().get(normalize(case.latest.artist or ""), ())}
+    mine = [s for s in tied if asked & {a.id for a in song_all_artists(s)}]
+    if len(mine) != 1 or not getattr(mine[0], "covered_artist_id", None):
+        return None
+    others = [s for s in tied if s is not mine[0]]
+    return mine[0] if all(mine[0].covered_artist_id in {a.id for a in song_all_artists(s)} for s in others) else None
 
 
 def _title_phrases(title: str, chunks: set, latin_chunks: dict) -> list[tuple[list, bool]]:
@@ -1914,12 +2000,14 @@ def another_artist_named(case: SongRequestCase, song: Song, names: ArtistNames, 
         phrase = normalize(remove_brackets(title) or title).split()
         for at in _find_phrase(words, phrase, (0, 0)):
             title_words.update(range(at, at + len(phrase)))
+    other_titles = _slash_title_pieces(texts, song)
+    descriptor = _artist_descriptor(case, song, spans, words)
     for start, end, artist in spans:
         key = " ".join(words[start:end])
         if artist.id in own or len(key) < 4 or (end - start == 1 and key in _NAMED_ARTIST_STOP_WORDS) \
                 or _COMPILATION_ARTIST_RE.search(key):
             continue  # a soundtrack's / a radio's name is no performer
-        if title_words & set(range(start, end)):
+        if title_words & set(range(start, end)) or key in other_titles or set(range(start, end)) <= descriptor:
             continue
         if any(start <= o_start and o_end <= end or o_start <= start and end <= o_end for o_start, o_end in own_spans):
             continue  # a longer / shorter name of the song's own artist
@@ -1928,6 +2016,50 @@ def another_artist_named(case: SongRequestCase, song: Song, names: ArtistNames, 
             continue
         return artist.name
     return None
+
+
+def _slash_title_pieces(texts: list[str], song: Song) -> set[str]:
+    """The normalize()d pieces of a " / "-separated text one piece of which
+    is `song`'s title: the title in other languages, never a performer -
+    "Štefan / Stephen / Штефан" is Hrdza's "Štefan", "Stephen" an artist of
+    the database too (2026-12-19)."""
+    from utils.database.latin_names import song_titles
+
+    stored = {normalize(remove_brackets(t) or t) for t in song_titles(song)} - {""}
+    pieces = set()
+    for text in texts:
+        parts = [normalize(p.replace("&", " and ")) for p in re.split(r"\s+/\s+", text)]
+        if len(parts) > 1 and stored & set(parts):
+            pieces.update(p for p in parts if p)
+    return pieces
+
+
+def _artist_descriptor(case: SongRequestCase, song: Song, spans: list, words: list) -> set[int]:
+    """Positions in `words` of what the request's artist field adds after
+    `song`'s own artist when that is a known artist's name followed by words
+    naming nobody - a series, not a performer: "Held Gothic Hip Hop" (a
+    hip-hop parody of the game Gothic; "Gothic" is the game's soundtrack in
+    the database, 2026-12-19). "Held Gothic" (the name alone) adds a
+    performer; empty when nothing qualifies."""
+    from utils.database.song_artists import song_all_artists
+
+    asked = normalize((case.latest.artist or "").replace("&", " and ")).split()
+    own_names = {normalize(n) for a in song_all_artists(song)
+                 for n in (a.name, getattr(a, "name_latin", None), *artist_synonyms(a)) if n}
+    head = next((n for n in range(len(asked), 0, -1) if " ".join(asked[:n]) in own_names), 0)
+    rest = asked[head:] if head else []
+    if len(rest) < 2:
+        return set()
+    # The descriptor starts with a known artist's name and runs on past it
+    # with words of no name: "Gothic" + "Hip Hop"
+    starts = [end - start for start, end, _ in spans if words[start:end] == rest[:end - start]]
+    if not starts or max(starts) >= len(rest) \
+            or any(rest[max(starts):][:end - start] == words[start:end] for start, end, _ in spans):
+        return set()
+    found = set()
+    for at in _find_phrase(words, rest, (0, 0)):
+        found.update(range(at, at + len(rest)))
+    return found
 
 
 def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIndex") -> bool:

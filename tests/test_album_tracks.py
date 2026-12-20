@@ -503,6 +503,40 @@ def test_a_tracklist_titles_cover_credit_goes_onto_the_entry():
     assert (entry["title"], entry["covered_artist"], entry.is_cover) == ("Bóg", "T.Love", True)
 
 
+def test_tracks_added_to_an_album_of_covers_are_offered_as_covers_of_the_one_artist_with_the_title(session):
+    # 2026-12-19: Frank Watkinson's "More you tube covers" ("Snuff", a cover of
+    # Slipknot) got "Fade into you." and "On melancholy hill." as his own songs
+    frank, slipknot = Artist(name="Frank Watkinson"), Artist(name="Slipknot")
+    mazzy, gorillaz, other = Artist(name="Mazzy Star"), Artist(name="Gorillaz"), Artist(name="Other Band")
+    session.add_all([frank, slipknot, mazzy, gorillaz, other])
+    session.flush()
+    session.add_all([
+        Song(title="Snuff", artist=frank, album="More you tube covers", covered_artist_id=slipknot.id),
+        Song(title="Fade Into You", artist=mazzy),
+        Song(title="On Melancholy Hill", artist=gorillaz),
+        Song(title="On Melancholy Hill", artist=other),  # two artists: no guess
+        Song(title="Snuff", artist=slipknot)])
+    session.commit()
+    match = _match(titles=["Snuff", "Fade into you.", "On melancholy hill.", "Unknown Song."],
+                   album="More you tube covers", artist="Frank Watkinson")
+
+    plan = at.plan_album(session, frank, "More you tube covers", match)
+
+    assert [(p.track.title, p.state, p.covered) for p in plan.tracks] == [
+        ("Snuff", at.ON_ALBUM, None), ("Fade into you.", at.TO_ADD, "Mazzy Star"),
+        ("On melancholy hill.", at.TO_ADD, None), ("Unknown Song.", at.TO_ADD, None)]
+    entry = at.new_song_entry(plan, plan.tracks[1].track, plan.tracks[1].covered)
+    assert entry.is_cover and entry["covered_artist"] == "Mazzy Star"
+    assert "as a cover of Mazzy Star" in review._change_label((plan, plan.tracks[1]))
+
+    # An album whose stored songs aren't all covers guesses nothing
+    session.add(Song(title="Own Song", artist=frank, album="More you tube covers"))
+    session.commit()
+    match = _match(titles=["Snuff", "Own Song", "Fade into you."], album="More you tube covers",
+                   artist="Frank Watkinson")
+    assert all(p.covered is None for p in at.plan_album(session, frank, "More you tube covers", match).tracks)
+
+
 def test_an_album_of_an_unknown_artist_is_added_whole_and_gets_its_total(session, importing, monkeypatch):
     _tick_all(monkeypatch)
 

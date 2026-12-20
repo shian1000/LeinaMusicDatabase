@@ -53,6 +53,9 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     # An arrangement: another recording, of no kind of its own
     ("Jeigu Aš Būčiau Vyras (T. Stirnos aranžuotė)", ("Jeigu Aš Būčiau Vyras", "other", "T. Stirnos aranžuotė")),
     ("Besaid (Harp Arrangement)", ("Besaid", "other", "Harp Arrangement")),
+    # Another mix of the recording: Akira Yamaoka's 281 s "I Want Love (Studio
+    # Mix)" next to the 166 s soundtrack track (2026-12-20)
+    ("I Want Love (Studio Mix)", ("I Want Love", "remix", "Studio Mix")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)
@@ -70,6 +73,9 @@ def test_read_version(title, expected):
     "Hip Hop remix", "HELIKOPTER Remix", "Remix by Someone", "Nice Day (Russian)",
     # A marker's word as the whole title: Emkej in muzičari's "Akustično", Бумбокс's "Концерти"
     "Akustično", "Концерти",
+    # The release's own recording: a studio version, a clean / censored one, the album's / radio's mix
+    "Song (Studio Version)", "Song (Studio)", "Song (Squeaky Clean Version)", "Song (Censored)",
+    "Song (Album Mix)", "Song (Radio Mix)", "Song (Original Mix)", "Song (Single Mix)",
 ])
 def test_not_a_version(title):
     assert read_version(title) is None

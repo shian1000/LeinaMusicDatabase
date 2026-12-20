@@ -1603,9 +1603,14 @@ SUBTITLE_UPLOAD_MARKER_WORDS = frozenset({
     "sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "singable", "romaji", "romanized",
     "romanised", "translation", "translated", "napisy", "napisami",
 })
-SUBTITLE_UPLOAD_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | frozenset({
-    "eng", "english", "polish", "pl", "esp", "spanish", "jp", "jpn", "japanese", "kanji", "cc", "full",
-    "lyrics", "lyric", "video", "official", "with", "and", "in", "plus", "z", "polskimi", "pol",
+# ... the language words among them, which may also stand alone before such an
+# annotation ("The Hammer Has Fallen PL (polskie napisy)") or in a bracket
+# Leina Radio cut ("The Hammer Has Fallen PL (polskie", 2026-12-19)
+SUBTITLE_LANGUAGE_WORDS = frozenset({
+    "eng", "english", "polish", "pl", "esp", "spanish", "jp", "jpn", "japanese", "polskimi", "polskie", "pol",
+})
+SUBTITLE_UPLOAD_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | SUBTITLE_LANGUAGE_WORDS | frozenset({
+    "kanji", "cc", "full", "lyrics", "lyric", "video", "official", "with", "and", "in", "plus", "z",
 })
 
 

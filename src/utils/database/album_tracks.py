@@ -42,6 +42,9 @@ class TrackPlan:
     track: object  # AlbumTrack
     state: str
     song: Song | None = None
+    # A track to add of an album of covers: the one other artist music.db has
+    # a song of its title by (covered_artist_guess())
+    covered: str | None = None
 
     @property
     def number_changes(self) -> bool:
@@ -132,7 +135,33 @@ def plan_album(session, artist, album_title: str, match, album: Album | None = N
         else:
             state = ELSEWHERE
         plan.tracks.append(TrackPlan(track, state, song))
+    stored = [item.song for item in plan.tracks if item.state == ON_ALBUM]
+    if stored and all(song.covered_artist_id is not None or song.covered_title for song in stored):
+        for item in plan.of_state(TO_ADD):
+            item.covered = covered_artist_guess(session, item.track.title, artist)
     return plan
+
+
+def covered_artist_guess(session, title: str, artist) -> str | None:
+    """The artist whose song titled `title` (track_key(), a trailing "." left
+    out) a track to add of an album of covers is likely a cover of - when
+    exactly one other artist has such a song that isn't a cover itself:
+    Frank Watkinson's "More you tube covers" ("Snuff", a cover of Slipknot)
+    had "Fade into you." added as a song of his own (2026-12-19). None
+    otherwise."""
+    from sqlalchemy import func
+    from utils.discoveries.discoveries_manager import track_key
+
+    key = track_key(title)
+    plain = (title or "").strip()
+    wanted = {plain.lower(), plain.rstrip(". ").lower()} - {""}
+    if not key or not wanted:
+        return None
+    found = {song.artist_id: song.artist.name
+             for song in session.query(Song).filter(func.lower(Song.title).in_(wanted))
+             if song.artist_id != getattr(artist, "id", None) and song.covered_artist_id is None
+             and not song.covered_title and track_key(song.title) in (key, track_key(plain.rstrip(". ")))}
+    return next(iter(found.values())) if len(found) == 1 else None
 
 
 def save_track_genres(session, plan: AlbumPlan, pairs) -> int:
@@ -220,13 +249,14 @@ def album_ids(album: Album | None, artist=None) -> dict:
     return ids
 
 
-def new_song_entry(plan: AlbumPlan, track) -> SongEntry:
+def new_song_entry(plan: AlbumPlan, track, covered: str | None = None) -> SongEntry:
     """An import_engine metadata entry (run_import_batch()) for a track music.db
     lacks: its own credit when it names more than the album's artist (the
     import splits "A feat. B" off the title), the album and its year. Its
     title is cleaned like any other source's: "Bóg (T.Love cover)" is "Bóg", a
-    cover of T.Love, which the import then finds stored as such."""
-    return sanitize_metadata(SongEntry({
+    cover of T.Love, which the import then finds stored as such. `covered`:
+    the artist it is a cover of otherwise (TrackPlan.covered)."""
+    entry = sanitize_metadata(SongEntry({
         "artist_name": plan.artist_name,
         "title": track.title,
         "feat_artists": [],
@@ -236,6 +266,9 @@ def new_song_entry(plan: AlbumPlan, track) -> SongEntry:
         "origin": None,
         "_label": f"{plan.artist_name} - {track.title} ({plan.album_title}, track {track.track_number or '?'})",
     }, source=SOURCE_TRACKLIST), SOURCE_TRACKLIST)
+    if covered and not entry.covered_artist:
+        entry["covered_artist"] = covered
+    return entry
 
 
 def place_added_song(song: Song, plan: AlbumPlan, track) -> None:

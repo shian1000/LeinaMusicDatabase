@@ -3088,3 +3088,153 @@ def test_the_review_never_saves_a_video_that_doesnt_play(env, monkeypatch):
     monkeypatch.setattr(sr, "video_plays", lambda video_id: None)
     fresh = SimpleNamespace(**{"youtube_video_ids": ["x1"], "videos_unplayable": [], "existing": None})
     assert sr.unplayable_videos(session, fresh, video_check=sr.VideoCheck()) == []
+
+
+# ==================== the "Pidvallia" playlist, 2026-12-19 ====================
+
+def _cover(session, song, original_artist):
+    covered = session.query(Artist).filter_by(name=original_artist).one_or_none() or Artist(name=original_artist)
+    session.add(covered)
+    session.flush()
+    song.covered_artist_id = covered.id
+    session.commit()
+    return song
+
+
+def test_a_squeaky_clean_version_is_the_song_pre_selected(env):
+    # "Last Resort (Squeaky Clean Version)" was offered #1902 behind "add",
+    # as "a version (other)": a clean / censored edit names a release
+    song = _add(env["session"], "Papa Roach", "Last Resort")
+    env["videos"]["v1"] = {"title": "Papa Roach - Last Resort (Squeaky Clean Version) (Official Music Video)",
+                           "channel": "PapaRoachVEVO"}
+    [case] = _reviewed_cases(env, [{"title": "Last Resort (Squeaky Clean Version)", "artist": "Papa Roach",
+                                    "youtube_video_id": "v1"}])
+    # Settled as the song, as "(Radio Edit)" is
+    assert not case.pending and case.existing.id == song.id
+    from utils.common.version_names import read_version
+    for marker in ("Squeaky Clean Version", "Clean", "Censored Version", "Explicit Version", "Uncensored"):
+        assert read_version(f"Last Resort ({marker})") is None
+
+
+def test_a_known_artists_name_as_a_slash_piece_of_the_title_is_no_performer(env):
+    # "Štefan / Stephen / Штефан" by Hrdza: "Stephen" (an artist of the
+    # database) is the title in English
+    song = _add(env["session"], "Hrdza", "Štefan")
+    _add(env["session"], "Stephen", "Crossfire")
+    env["videos"]["v1"] = {"title": "Štefan / Stephen / Штефан", "channel": "Hrdza"}
+    [case] = _reviewed_cases(env, [{"title": "Štefan / Stephen / Штефан", "artist": "Hrdza",
+                                    "youtube_video_id": "v1"}])
+    assert case.pending and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is(case, song)
+
+
+def test_a_slash_piece_naming_another_artist_beside_no_title_still_doubts(env):
+    # Only a piece beside the song's own title is a translation of it
+    song = _add(env["session"], "Hrdza", "Štefan")
+    _add(env["session"], "Stephen", "Crossfire")
+    env["videos"]["v1"] = {"title": "Hrdza - Štefan (Stephen cover)", "channel": "someone"}
+    [case] = _reviewed_cases(env, [{"title": "Štefan (Stephen cover)", "artist": "Hrdza", "youtube_video_id": "v1"}])
+    assert case.possible is None or case.possible_doubt
+
+
+@pytest.mark.parametrize("stored", ["Nur weißt du nichts davon", "Nur weisst du nichts davon"])
+def test_a_series_name_after_the_artist_is_no_performer(env, stored):
+    # "Held Gothic Hip Hop" / "NUR weißt DU nichts DAVON": "Gothic Hip Hop" is
+    # the series (a hip-hop parody of the game Gothic), "Gothic" its soundtrack
+    song = _add(env["session"], "Held", stored)
+    _add(env["session"], "Gothic", "Main Theme")
+    env["videos"]["v1"] = {"title": '"NUR weißt DU nichts DAVON" - Held 🎵 Gothic Hip Hop 🎶', "channel": "Jorgenson"}
+    [case] = _reviewed_cases(env, [{"title": "NUR weißt DU nichts DAVON", "artist": "Held Gothic Hip Hop",
+                                    "youtube_video_id": "v1"}])
+    assert case.pending and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is(case, song)
+
+
+def test_a_known_artist_named_with_the_performer_in_the_artist_field_still_doubts(env):
+    # "Held Gothic" names Gothic whole after the performer: no descriptor words left
+    song = _add(env["session"], "Held", "Nur weißt du nichts davon")
+    _add(env["session"], "Gothic", "Main Theme")
+    env["videos"]["v1"] = {"title": "Held & Gothic - Nur weißt du nichts davon", "channel": "Jorgenson"}
+    [case] = _reviewed_cases(env, [{"title": "Nur weißt du nichts davon", "artist": "Held Gothic",
+                                    "youtube_video_id": "v1"}])
+    assert case.possible is None or case.possible_doubt
+
+
+def test_a_subtitled_upload_with_a_cut_bracket_is_the_song(env):
+    # "The Hammer Has Fallen PL (polskie" (Leina Radio cut the bracket),
+    # "Sabaton - The Hammer Has Fallen PL (polskie napisy)": nothing offered
+    song = _add(env["session"], "Sabaton", "The Hammer Has Fallen")
+    env["videos"]["v1"] = {"title": "Sabaton - The Hammer Has Fallen PL (polskie napisy)", "channel": "GhostDog780430"}
+    [case] = _reviewed_cases(env, [{"title": "The Hammer Has Fallen PL (polskie", "artist": "Sabaton",
+                                    "youtube_video_id": "v1"}])
+    assert not case.pending and case.existing.id == song.id
+    for title, cut in [("Song (napisy PL)", "Song"), ("Song PL napisy", "Song"), ("Song (English", "Song"),
+                       ("Fall In", "Fall In"), ("English", "English"), ("Hold Me With", "Hold Me With")]:
+        assert sr.title_without_request_junk(title, "Sabaton") == cut
+
+
+def test_a_cover_named_after_its_original_artist_is_the_performers_song(env):
+    # "Daft Punk | Something About Us | Pomplamoose", asked as Pomplamoose /
+    # "Daft Punk": #1807, a cover of Daft Punk
+    session = env["session"]
+    _add(session, "Daft Punk", "Something About Us", "Get Lucky")
+    song = _cover(session, _add(session, "Pomplamoose", "Something About Us", "Another Song"), "Daft Punk")
+    env["videos"]["v1"] = {"title": "Daft Punk | Something About Us | Pomplamoose", "channel": "PomplamooseMusic"}
+    [case] = _reviewed_cases(env, [{"title": "Daft Punk", "artist": "Pomplamoose", "youtube_video_id": "v1"}])
+    assert case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is(case, song)
+
+
+@pytest.mark.parametrize("artist, title, video, stored, original", [
+    ("GTASeriesVideos", "GTA 4 Theme Song Piano Cover (Liberty City Nocturne)",
+     "GTA 4 Theme Song Piano Cover (Liberty City Nocturne)", ("GTASeriesVideos", "GTA 4 Theme Song"),
+     "Michael Hunter"),
+    ("Philipp", "If Pumped Up Kicks was an 80s song... (Synthwave Cover)",
+     "If Pumped Up Kicks was an 80s song... (Synthwave Cover)", ("Philipp", "Pumped Up Kicks"), "Foster the People"),
+])
+def test_the_performers_one_cover_named_inside_a_cover_request_is_offered(env, artist, title, video, stored,
+                                                                           original):
+    session = env["session"]
+    song = _cover(session, _add(session, stored[0], stored[1], "Something Else"), original)
+    env["videos"]["v1"] = {"title": video, "channel": artist}
+    [case] = _reviewed_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v1"}])
+    assert case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is(case, song)
+
+
+@pytest.mark.parametrize("stored, cover", [
+    ("Pumped Up Kicks", False),   # not a cover: the performer's own song
+    ("Pumped Up", True),          # too short to name a song by itself
+])
+def test_a_cover_request_isnt_offered_a_plain_song_or_a_short_title_inside_it(env, stored, cover):
+    session = env["session"]
+    song = _add(session, "Philipp", stored, "Something Else")
+    if cover:
+        _cover(session, song, "Foster the People")
+    [case] = _reviewed_cases(env, [{"title": "If Pumped Up Kicks was an 80s song... (Synthwave Cover)",
+                                    "artist": "Philipp"}])
+    assert case.possible is None
+
+
+def test_a_live_cover_with_its_series_in_the_artist_field_is_the_song(env):
+    # "Martin Miller & Kirk Fletcher - Live in Studio" / "Get Lucky (Daft Punk
+    # & Pharrell Williams Cover)": #1846, live "Live in Studio", a cover
+    session = env["session"]
+    _add(session, "Daft Punk", "Get Lucky", "Something About Us")
+    _add(session, "Pharrell Williams", "Happy")
+    miller = _add(session, "Martin Miller", "Other Song").artist
+    fletcher = _add(session, "Kirk Fletcher", "His Song").artist
+    song = Song(title="Get Lucky", artist=miller, version_kind="live", version_label="Live in Studio")
+    session.add(song)
+    session.commit()
+    from utils.database.datatables import AdditionalSongArtist
+    session.add(AdditionalSongArtist(song_id=song.id, artist_id=fletcher.id, role="main"))
+    session.commit()
+    _cover(session, song, "Daft Punk")
+    env["videos"]["v1"] = {"title": "Get Lucky (Daft Punk & Pharrell Williams Cover) - Martin Miller & Kirk Fletcher "
+                                    "- Live in Studio", "channel": "Martin Miller"}
+    [case] = _reviewed_cases(env, [{"title": "Get Lucky (Daft Punk & Pharrell Williams Cover)",
+                                    "artist": "Martin Miller & Kirk Fletcher - Live in Studio",
+                                    "youtube_video_id": "v1"}])
+    assert case.possible is not None and case.possible[0].id == song.id
+    assert not case.possible_doubt and _first_choice_is(case, song)

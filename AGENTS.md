@@ -258,7 +258,16 @@ non-trivial work in that area.
   performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt` (`_possible_doubt()`:
   also the studio song of a request naming a live version, and an uploader reading's song when the unknown
   artist looks real - its Topic / VEVO channel, a video title "<artist> - ", MusicBrainz, `_performer_named()`;
-  Rick Astley got The Black Keys' song, 2026-12-18), and readings with a
+  Rick Astley got The Black Keys' song, 2026-12-18; never a known artist's name that is a whole " / " piece
+  of a title another piece of which is the song's - "Štefan / Stephen / Штефан", `_slash_title_pieces()` -,
+  nor one opening what the request's artist field adds after the song's artist with words naming nobody -
+  "Held Gothic Hip Hop", a series, `_artist_descriptor()`; 2026-12-19); of songs it names equally well, the
+  requested artist's cover of every other one's artist wins ("Daft Punk | Something About Us | Pomplamoose",
+  `_requested_performers_cover()`), a cover credit's joined artists ("Daft Punk & Pharrell Williams Cover") each
+  count as the original's; a cover request by a known artist is also offered that artist's one cover whose
+  distinctive title stands in it ("If Pumped Up Kicks was an 80s song... (Synthwave Cover)",
+  `_performers_cover_inside()`); `title_without_request_junk()` also cuts a subtitled upload's tail ("PL
+  (polskie napisy)", a bracket Leina Radio cut: "PL (polskie", `_without_subtitle_tail()`)), and readings with a
   number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
   100-song playlist: 39 → 82 settled or offered; a request saying "cover" also names the artist's one cover
   of another artist named there. Also `_resembling_artist_song()`: the one song of the title whose artist
@@ -506,7 +515,7 @@ carries no such link - bFeBa0ly4EA, "Video unavailable", became a song's link th
   its own, titled without the marker, shown "Title (Marker)" (`version_names.title_with_version()`, also
   inside `title_with_cover()`, so in files too); `version_of` is the original when music.db has it, never
   another version. A marker is read by `utils/common/version_names.py` (`read_version()`; "Radio Edit",
-  "Remastered", "Bonus track", "Studio Version" name a release, not a version - a dash-set one, "-2021 Remastered-", leaves
+  "Remastered", "Bonus track", "Studio Version", "(Squeaky) Clean" / "Censored" / "Explicit Version", "Album / Radio / Original Mix" name a release, not a version - "Studio Mix" is a remix (another mix, 2026-12-20) - a dash-set one, "-2021 Remastered-", leaves
   every title, sanitize's `remaster_suffix` step, shared with `track_key()`; "slowed + reverb", "sped up",
   "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
   "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
@@ -712,7 +721,10 @@ carries no such link - bFeBa0ly4EA, "Video unavailable", became a song's link th
   real album → left / missing → added through `run_import_batch()`; a stored cover also by its
   "Title (Artist cover)", and a track to add is cleaned as sanitize's `tracklist` source, so its
   cover / feat. credit leaves the title; songs added from MusicBrainz's tracklist
-  (`SPELL_CHECKED_TRACKLIST_MODULE`) are marked done for spell check). Manage database → "Fetch
+  (`SPELL_CHECKED_TRACKLIST_MODULE`) are marked done for spell check; on an album whose stored songs are
+  all covers a track to add is offered as a cover of the one other artist with a song of its title,
+  `covered_artist_guess()` → `TrackPlan.covered`, shown in the list - Frank Watkinson's "More you tube
+  covers", 2026-12-19). Manage database → "Fetch
   albums" and "Fill incomplete albums" (`utils/ui/album_tracks_review.py`; a Run all step after
   "Resolve albums with several artists", in `LOOKUP_STEPS` but off for the timer by default
   (`AUTOMATION_STEPS_OFF_BY_DEFAULT`) - it adds songs - and its one checkbox list's rule
