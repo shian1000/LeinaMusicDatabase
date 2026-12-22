@@ -54,7 +54,11 @@ requested artist's cover of every other one's artist wins ("Daft Punk | Somethin
 `_requested_performers_cover()`), a cover credit's joined artists ("Daft Punk & Pharrell Williams Cover") each
 count as the original's; a cover request by a known artist is also offered that artist's one cover whose
 distinctive title stands in it ("If Pumped Up Kicks was an 80s song... (Synthwave Cover)",
-`_performers_cover_inside()`); `title_without_request_junk()` also cuts a subtitled upload's tail ("PL
+`_performers_cover_inside()`; also with the video's channel as the performer, before the original is
+offered: ABBA's "… Cover in Attic Greek" on "the_miracle_aligner"); a title saying only what the upload is
+("videoklip", "Polish song about the war…") offers the one song titled as the artist part
+(`_song_titled_as_artist()`), and a game's or compilation's upload `… | Artist - "Title"` suggests what it
+credits after the pipe (`pipe_title_suggestion()`; 2026-12-22); `title_without_request_junk()` also cuts a subtitled upload's tail ("PL
 (polskie napisy)", a bracket Leina Radio cut: "PL (polskie", `_without_subtitle_tail()`)), and readings with a
 number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
 100-song playlist: 39 → 82 settled or offered; a request saying "cover" also names the artist's one cover

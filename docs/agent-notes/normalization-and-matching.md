@@ -475,7 +475,9 @@ pair of one artist's titles in the catalog differed by it, itself a likely
 duplicate ("The Salmon Dance" / "Salmon Dance"). `find_song_loosely()` tries the
 core with "The" first, so "The Man (Official Video)" stays "The Man" when "Man"
 is beside it. The spelling check in `find_similar_song()` keeps it
-(`drop_the=False`): the import's own check must not get looser.
+(`drop_the=False`): the import's own check must not get looser. A leading "A" / "An" goes the same way
+("The Cruel Angel's Thesis" / "A Cruel Angel's Thesis", 2026-12-22; one pair of one artist's titles
+in the catalog differs by it, "(A) Night Like This").
 
 ## Spaces and censored words - the matcher's last step
 
@@ -486,6 +488,9 @@ cela Jugoslavija"; at least `FILE_TITLE_SPACELESS_MIN_CHARS` letters, so "Rokenr
 meets "Rok en rol"), else - the entry's title having stars inside a word - the one song a
 regex of it matches, each run of stars as `\w+` ("Bułgarskie centrum hu***y" / "...
 Hujozy"; at least `FILE_TITLE_CENSORED_MIN_LETTERS` other letters). Two fitting songs = none.
+Before both, and however short: the one song censored at the same letters, "_" counting as "*" - a
+file name often can't hold a "*" (Windows), so an mp3 import stored "F__K PUTIN!" and "J_BIĘ TO WSZYSTKO" (beside
+"Jebię to wszystko", which had made two fit; 2026-12-22).
 Never across artists: two artists' titles differing in spaces are two songs as likely as one.
 
 The artist side has the opposite guard: `extends_by_words()` - one name the other with whole

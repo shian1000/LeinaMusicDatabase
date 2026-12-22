@@ -66,10 +66,11 @@ _KIND_RES = [(kind, re.compile(rf"(?:^| )(?:{words})(?: |$)")) for kind, words i
 # Which release, not which recording; "Studio Version" is the original recording, and so is a
 # clean / censored / explicit one ("Last Resort (Squeaky Clean Version)", 2026-12-19). A "Studio
 # Mix" is another mix, a remix ("I Want Love (Studio Mix)", 281 s, of the 166 s soundtrack track,
-# 2026-12-20); "Album / Radio / Single / Original Mix" stay the release's own
+# 2026-12-20); "Album / Radio / Single / Original Mix" stay the release's own. "Director's Edit
+# Version" is the TV cut the soundtrack has ("The Cruel Angel's Thesis", 2026-12-22)
 _SAME_RECORDING_RE = re.compile(
     r"^(?:\d{4} )?(?:radio|album|single|original|(?:squeaky )?clean|explicit|explicit album|censored|uncensored"
-    r"|mono|stereo|lp|ep|studio(?! mix))"
+    r"|mono|stereo|lp|ep|directors edit|studio(?! mix))"
     r"(?: (?:edit|version|mix|cut))?$|remaster")
 # Brackets other readings own: a cover credit, a featured artist
 _OTHER_CREDIT_RE = re.compile(r"(?:^| )(?:cover|covered|feat|ft|featuring|with)(?: |$)")

@@ -738,11 +738,15 @@ _TITLE_BY_ARTIST = re.compile(r"^(.+)\s+by\s+(.+?)$", re.IGNORECASE)
 _TRAILING_YEAR = re.compile(r"\s+" + YEAR + r"(?:\s*r\.?)?\s*$")
 
 
+_LEADING_ARTICLE_RE = re.compile(r"^(?:the|an?) ")
+
+
 def _title_core(title: str, drop_feat: bool = True, drop_the: bool = True) -> str:
     """A title without brackets, trailing junk ("Official Video", "HD"), a
     trailing "feat. X" (unless not `drop_feat`), a trailing year ("... 2006",
-    "... 1997r"; "1979" alone stays), a leading track number ("T03: ") or a leading "The"
-    (unless not `drop_the`; "The" alone stays), normalized:
+    "... 1997r"; "1979" alone stays), a leading track number ("T03: ") or a leading "The" /
+    "A" / "An" (unless not `drop_the`; one alone stays: "The Cruel Angel's Thesis" is "A
+    Cruel Angel's Thesis", 2026-12-22), normalized:
     "Pay Your Respect (Official Lyric Video)" -> "pay your respect". Words
     standing for "&" are dropped too, since normalize() drops the "&" itself.
     Both sides lose the year, so "Party Like It's 1999" still meets itself."""
@@ -753,7 +757,7 @@ def _title_core(title: str, drop_feat: bool = True, drop_the: bool = True) -> st
     title = _TRAILING_YEAR.sub("", title) or title
     core = normalize(strip_track_number_prefix(title))
     core = " ".join(w for w in core.split() if w not in TITLE_AMPERSAND_WORDS) or core
-    return core.removeprefix("the ") if drop_the else core
+    return _LEADING_ARTICLE_RE.sub("", core) if drop_the else core
 
 
 def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = None,
@@ -840,6 +844,8 @@ def _slash_as_bracket(title: str, artist_songs: list) -> Song | None:
 # A censored word: stars inside or at the end of a word ("hu***y", "k***a", "f**")
 _CENSORED_RE = re.compile(r"(?<=\w)\*+|\*+(?=\w)")
 _STARS = "qqcensoredqq"  # stands for a run of stars while the title is normalized
+# ... or as a file's name keeps it, "*" not being allowed there ("J_BIĘ", "F__K")
+_MASKED_RE = re.compile(r"(?<=[^\W_])[*_]+|[*_]+(?=[^\W_])")
 
 
 def _spaceless_or_censored(title: str, artist_songs: list) -> Song | None:
@@ -849,7 +855,10 @@ def _spaceless_or_censored(title: str, artist_songs: list) -> Song | None:
     Jugoslavija" / "Igra rok en rol ...", a CJK title's "〜" for a "/"), or
     that `title` censored with "*" inside a word stands for, each run of
     stars as one or more letters (FILE_TITLE_CENSORED_MIN_LETTERS letters
-    besides: "Bułgarskie centrum hu***y" / "Bułgarskie Centrum Hujozy").
+    besides: "Bułgarskie centrum hu***y" / "Bułgarskie Centrum Hujozy") -
+    first the one censored at the same letters, however short, "_" being a
+    file name's "*": "F**K PUTIN!" is "F__K PUTIN!", "J*BIĘ TO WSZYSTKO"
+    "J_BIĘ ..." even with a "Jebię ..." beside it (2026-12-22).
     None for none or several - never across artists."""
     key = _title_core(title, drop_feat=False, drop_the=False).replace(" ", "")
     if len(key) >= FILE_TITLE_SPACELESS_MIN_CHARS:
@@ -859,6 +868,10 @@ def _spaceless_or_censored(title: str, artist_songs: list) -> Song | None:
             return found[0]
     if not _CENSORED_RE.search(title or ""):
         return None
+    masked = normalize(_MASKED_RE.sub(_STARS, title))
+    found = [s for s in artist_songs if any(normalize(_MASKED_RE.sub(_STARS, t)) == masked for t in song_titles(s))]
+    if len(found) == 1:
+        return found[0]
     patterns = []
     for form in (normalize, lambda t: _title_core(t, drop_feat=False, drop_the=False)):
         text = form(_CENSORED_RE.sub(_STARS, title))

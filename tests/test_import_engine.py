@@ -769,6 +769,10 @@ def test_extends_by_words(a, b, extends):
     ("Rokenrol", ["Rok en rol"], None),                        # too short
     ("Bułgarskie centrum hu***y", ["Bułgarskie Centrum Hujozy", "Bułgarskie Centrum Huligany"], None),  # two fit
     ("Bułgarskie centrum hu***y", ["Bułgarskie Centrum"], None),
+    # A file name's "_" for the "*", the same letters censored: first, and however short
+    ("J*BIĘ TO WSZYSTKO", ["Jebię to wszystko", "J_BIĘ TO WSZYSTKO"], 1),
+    ("F**K PUTIN!", ["F__K PUTIN!"], 0),
+    ("F**K PUTIN!", ["Folk Putin"], None),
 ])
 def test_find_song_loosely_spaces_and_stars(env, title, songs, found):
     artist = _artist(env["session"], "Someone", *songs)

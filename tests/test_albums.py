@@ -15,7 +15,7 @@ repo_root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
-from config.constants import ALBUM_TYPE_COMPILATION, ALBUM_TYPE_SINGLE, SINGLES_ALBUM
+from config.constants import ALBUM_TYPE_COMPILATION, ALBUM_TYPE_SINGLE, ALBUM_TYPE_SOUNDTRACK, SINGLES_ALBUM
 from utils.database import albums as al
 from utils.database.datatables import Album, AlbumCover, Artist, Base, Song
 
@@ -173,6 +173,16 @@ def test_artist_change_of_one_song_leaves_shared_album(session):
     assert s1.album_id == album_id
     assert session.get(Album, album_id).artist_id == a.id
     assert s2.album_id is None  # "Debut" now has two artists
+
+
+def test_a_soundtracks_song_credited_to_its_performer_stays_on_the_album(session):
+    game, band = _artists(session, "GTA 2 OST", "Bula Matari")
+    s1 = _song(session, "Credits track", game, "GTA 2 OST")
+    s2 = _song(session, "King 130.7", game, "GTA 2 OST")
+    s2.artist_id = band.id
+    session.flush()
+    assert s1.album_id == s2.album_id is not None
+    assert s1.album_entry.artist_id is None and s1.album_entry.type == ALBUM_TYPE_SOUNDTRACK
 
 
 def test_singles_follow_artist_change(session):

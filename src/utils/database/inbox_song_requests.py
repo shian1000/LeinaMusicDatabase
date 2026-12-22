@@ -165,7 +165,7 @@ SUGGESTED_FROM_CLEANED = "the title without what an upload adds"
 SUGGESTED_FROM_CO_ARTIST = "the title starts with another known artist"
 SUGGESTED_FROM_TAGGED = "the request's artist is the start of the video's title, the channel its artist"
 SUGGESTED_FROM_DESCRIBED = "the title only describes the song, the artist part is its title, the channel its artist"
-SUGGESTED_FROM_PIPE = "the video's title is \"<known artist> | <title>\""
+SUGGESTED_FROM_PIPE = "the video's title names them at its \"|\""
 SUGGESTED_FROM_CHANNEL_SPELLING = "the request's artist is the video's channel name spelt otherwise"
 
 # Answers
@@ -1259,7 +1259,8 @@ def collect_song_request_cases(session, requests: list[RequestFile], matcher=Non
         if not case.pending:
             continue
         # Last, with the video data the steps above fetched
-        case.possible = case.possible or named_artist_song(case, names, titles, fetch)
+        case.possible = ((_performers_cover_inside(case, matcher, by_channel=True) if fetch else None)
+                         or case.possible or named_artist_song(case, names, titles, fetch))
         if case.possible is not None:
             case.possible_doubt = _possible_doubt(case, case.possible[0], names, fetch) or case.possible_doubt
         drop_implausible_readings(case)
@@ -1414,30 +1415,60 @@ def possible_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple |
                                    for n in names):
             return songs[0], f'{known.name}\'s song titled as the artist itself - "{title}" may be its real title'
     return (_loosely_named_song(case, matcher) or _performers_cover_inside(case, matcher)
-            or _resembling_artist_song(case, titles)) if title else None
+            or _resembling_artist_song(case, titles) or _song_titled_as_artist(case, matcher, titles)) if title else None
 
 
-def _performers_cover_inside(case: SongRequestCase, matcher) -> tuple | None:
+def _song_titled_as_artist(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple | None:
+    """(song, why) for a request whose title says only what the upload is
+    (describes_song()'s "song", or _CLIP_WORDS): the one song titled as its
+    artist part, one the database knows no artist by - "Ki czort" /
+    "videoklip" is Ørganek's, "\"Czeczenia\" (Chechnya)" / "Polish song about
+    the war in Chechnya" Leszek Czajkowski's (2026-12-22, both offered
+    nothing). None for none or several."""
+    artist, title = case.latest.artist, case.latest.title
+    if not artist or matcher.artist(artist) is not None \
+            or (normalize(title) not in _CLIP_WORDS and describes_song(title) != "song"):
+        return None
+    songs = _kind_fits(case, titles.songs(_described_name(artist)))
+    if len(songs) != 1:
+        return None
+    return songs[0], (f'the only song titled "{songs[0].title}" ({_song_artist_name(songs[0])}) - the request\'s title '
+                      f'"{title}" only says what the upload is')
+
+
+def _performers_cover_inside(case: SongRequestCase, matcher, by_channel: bool = False) -> tuple | None:
     """(song, why) for a request saying it is a cover, by a known artist: that
     artist's one cover whose title stands in the request's title as whole
     words and names a song by itself (is_distinctive_title()) - "GTA 4 Theme
     Song Piano Cover (Liberty City Nocturne)" is GTASeriesVideos' "GTA 4
     Theme Song", "If Pumped Up Kicks was an 80s song... (Synthwave Cover)"
     Philipp's "Pumped Up Kicks" (2026-12-19, both offered nothing). None
-    otherwise; never a song that isn't a cover."""
+    otherwise; never a song that isn't a cover. `by_channel`: the performer
+    is the video's channel (asked of yt-dlp for a title saying "cover"), the
+    request's artist the one covered - ABBA's "Gimme Gimme Gimme Cover in
+    Attic Greek (BRONZECORE)" on "the_miracle_aligner" was offered ABBA's own
+    song (2026-12-22)."""
     from utils.common.cover_names import read_cover
     from utils.database.song_kinds import is_cover
     from utils.discoveries.import_engine import _title_core, is_distinctive_title
 
     report = case.latest
-    if not report.artist or not report.title or read_cover(None, report.title) is None:
+    if not report.artist or not report.title:
         return None
-    known = matcher.artist(report.artist)
-    if known is None or normalize(known.name) != normalize(report.artist):
+    performer, covered = report.artist, None
+    if by_channel:
+        if not re.search(r"\bcover\b", report.title, re.IGNORECASE) or (covered := matcher.artist(performer)) is None:
+            return None
+        performer = (_video_channel(case) or "").replace("_", " ")
+    elif read_cover(None, report.title) is None:
+        return None
+    known = matcher.artist(performer) if performer else None
+    if known is None or normalize(known.name) != normalize(performer):
         return None
     asked = f" {_title_core(report.title)} "
     found = [song for song in getattr(known, "songs", None) or []
              if is_cover(song) and not getattr(song, "version_kind", None) and is_distinctive_title(song.title or "")
+             and (covered is None or song.covered_artist_id == covered.id)
              and f" {_title_core(song.title)} " in asked]
     if len(found) != 1:
         return None
@@ -1799,7 +1830,7 @@ def _request_texts(case: SongRequestCase, fetch: bool, names: "ArtistNames | Non
     if info is not None:
         texts.append(info.get("title"))
         texts += [*(info.get("artists") or [info.get("artist")]), info.get("track")]
-        channel = info.get("channel") or info.get("uploader") or ""
+        channel = (info.get("channel") or info.get("uploader") or "").replace("_", " ")
         if re.search(r"\s-\s*topic\s*$", channel, re.IGNORECASE) and not is_generic_channel_artist(channel):
             texts.append(re.sub(r"\s*-\s*topic\s*$", "", channel, flags=re.IGNORECASE))
         elif names is not None and channel and names.by_name().get(normalize(channel)):
@@ -2316,6 +2347,11 @@ def _without_upload_notes(title: str) -> str:
     return title
 
 
+# A soundtrack channel's credit after the game's own name for the track:
+# 'GTA 2 (GTA II) - KREZ | E=MC Good Times - "Jacking In Hilltown"'
+_PIPE_CREDIT_RE = re.compile(r"\|\s*(?P<artist>[^|\"“”]+?)\s+[-–—]\s+[\"“](?P<title>[^|\"“”]+)[\"”]\s*$")
+
+
 def pipe_title_suggestion(case: SongRequestCase, matcher) -> tuple | None:
     """(artist, title) of a request's YouTube title "<known artist> | <rest>"
     (exactly two parts, no " - ": sanitize's split_artist_pipe()), the rest
@@ -2325,9 +2361,17 @@ def pipe_title_suggestion(case: SongRequestCase, matcher) -> tuple | None:
     / "𝒫𝑒𝓇𝒻𝓊𝓂𝑒 𝑀𝒶𝒹𝑜𝓃𝓃𝒶", pre-selected (2026-12-09). The request's own
     title when it has a "|", else the video's (yt-dlp), fetched only when the
     request's title is a known artist's name (Leina Radio cut the rest at
-    the "|"). The artist as the database spells it; None otherwise."""
+    the "|"). The artist as the database spells it; None otherwise. For a
+    soundtrack's or a game's name as the artist, the performer and quoted
+    title its video credits after the "|" (_PIPE_CREDIT_RE), known or not:
+    "GTA 2 (GTA II)" / "KREZ" is E=MC Good Times' "Jacking In Hilltown"
+    (2026-12-22)."""
     from utils.common.sanitize.text import split_artist_pipe
     own = case.latest.title or ""
+    if _COMPILATION_ARTIST_RE.search(normalize(case.latest.artist or "")):
+        info = video_info(case)
+        if (credit := _PIPE_CREDIT_RE.search((info or {}).get("title") or "")) is not None:
+            return _database_spelling(credit["artist"], matcher), credit["title"].strip()
     parts = split_artist_pipe(own)
     if parts is None:
         if not case.youtube_video_ids or _known_exactly(_BRACKETED.sub("", own).strip(), matcher) is None:
@@ -2400,19 +2444,25 @@ _DESCRIBING_WORDS = {"patriotic", "folk", "traditional", "national", "old", "war
                        for end in ("a", "i", "o"))}
 
 
+# What a request's "title" is when it's only the word for a video clip
+_CLIP_WORDS = {"videoklip", "videoclip", "video klip", "video clip", "teledysk", "music video", "official video", "clip",
+               "klip", "клип", "видеоклип", "кліп", "відеокліп", "spot"}
+
+
 def describes_song(title: str | None) -> str | None:
     """"version" when `title` (a bracket of its own or not) only says which
     language's / nation's version it is ("Srpska verzija", "Polish
     version"), "song" when it only says what kind of song ("(Lithuanian
     Song)", "Bosnian Patriotic Song", "Patriotic Song") - else None ("Love
     Song" is a title: the word before the noun must be a language or nation,
-    or a kind like "patriotic", "folk")."""
+    or a kind like "patriotic", "folk"). What it is about may follow
+    ("Polish song about the war in Chechnya")."""
     from utils.common.language_names import language_code
 
     text = (title or "").strip()
     if text[:1] in "([" and text[-1:] in ")]":
         text = text[1:-1]
-    words = normalize(text).split()
+    words = normalize(text).split(" about ")[0].split()
     if not 2 <= len(words) <= 4:
         return None
     noun = "version" if words[-1] in _VERSION_NOUNS else "song" if words[-1] in _DESCRIBING_NOUNS else None
@@ -2426,7 +2476,13 @@ def describes_song(title: str | None) -> str | None:
     return noun
 
 
-_QUOTED_RE = re.compile(r"[\"“”„«»]([^\"“”„«»]+)[\"“”„«»]")
+_QUOTED_TITLE_RE = re.compile(r"[\"“”„«»]([^\"“”„«»]+)[\"“”„«»]")
+
+
+def _described_name(artist: str) -> str:
+    """The song's title in a request's artist part: what is quoted, else all without brackets."""
+    quoted = _QUOTED_TITLE_RE.search(artist)
+    return quoted[1].strip() if quoted else _BRACKETED.sub("", artist).strip()
 
 
 def described_channel_suggestion(case: SongRequestCase, matcher) -> tuple | None:
@@ -2442,8 +2498,7 @@ def described_channel_suggestion(case: SongRequestCase, matcher) -> tuple | None
     kind = describes_song(title)
     if not artist or kind is None:
         return None
-    quoted = _QUOTED_RE.search(artist)
-    name = quoted[1].strip() if quoted else _BRACKETED.sub("", artist).strip()
+    name = _described_name(artist)
     if not name:
         return None
     channel = _video_channel(case)

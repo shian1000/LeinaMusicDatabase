@@ -1962,6 +1962,7 @@ def test_a_title_only_describing_the_song_suggests_it_swapped_under_the_channel(
 @pytest.mark.parametrize("title, kind", [
     ("Srpska verzija", "version"), ("(Lithuanian Song)", "song"), ("Bosnian Patriotic Song", "song"),
     ("Patriotic Song", "song"), ("Polish version", "version"),
+    ("Polish song about the war in Chechnya", "song"), ("Thinking about you", None),
     ("Love Song", None), ("The Song", None), ("Song", None), ("Barbie Girl", None),
 ])
 def test_describes_song(title, kind):
@@ -3238,3 +3239,55 @@ def test_a_live_cover_with_its_series_in_the_artist_field_is_the_song(env):
                                     "youtube_video_id": "v1"}])
     assert case.possible is not None and case.possible[0].id == song.id
     assert not case.possible_doubt and _first_choice_is(case, song)
+
+
+# ---- the playlist "Czornobajiwka" (2026-12-22): 11 of its 12 songs were in the database ----
+
+@pytest.mark.parametrize("artist, title, performer, stored", [
+    ("Ki czort", "videoklip", "Ørganek", "Ki czort"),
+    ('"Czeczenia" (Chechnya)', "Polish song about the war in Chechnya", "Leszek Czajkowski", "Czeczenia"),
+])
+def test_a_title_saying_what_the_upload_is_offers_the_song_its_artist_part_names(env, artist, title, performer, stored):
+    session = env["session"]
+    song = _add(session, performer, stored, "Another")
+    env["videos"]["v1"] = {"title": f"{artist} - {title}", "channel": "ada19z"}
+    [case] = _reviewed_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v1"}])
+    assert case.pending and case.possible[0].id == song.id  # offered, never settled
+    _add(session, "Somebody Else", stored)
+    env["videos"]["v2"] = env["videos"]["v1"]
+    case = _reviewed_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v2"}])[-1]
+    assert case.possible is None  # two songs of the title
+
+
+@pytest.mark.parametrize("channel, covers, offered", [
+    ("the_miracle_aligner", "ABBA", True), ("the_miracle_aligner", "Somebody Else", False), ("a_fan", "ABBA", False),
+])
+def test_a_cover_on_its_performers_channel_isnt_the_original(env, channel, covers, offered):
+    session = env["session"]
+    _add(session, "ABBA", "Gimme! Gimme! Gimme!")
+    song = _add(session, "The miracle aligner", "Gimme Gimme Gimme", "House Of The Rising Sun")
+    if covers == "ABBA":
+        song.covered_artist_id = session.query(Artist).filter_by(name="ABBA").one().id
+        session.commit()
+    else:
+        _cover(session, song, covers)
+    env["videos"]["v1"] = {"title": "Abba - Gimme Gimme Gimme Cover in Attic Greek (BRONZECORE)", "channel": channel}
+    [case] = _reviewed_cases(env, [{"title": "Gimme Gimme Gimme Cover in Attic Greek (BRONZECORE)", "artist": "ABBA",
+                                    "youtube_video_id": "v1"}])
+    assert (case.possible is not None and case.possible[0].id == song.id) == offered
+
+
+def test_a_soundtrack_videos_credit_after_the_pipe_is_the_reading(env):
+    env["videos"]["v1"] = {"title": 'GTA 2 (GTA II) - KREZ | E=MC Good Times - "Jacking In Hilltown"',
+                           "channel": "GTA Soundtracks"}
+    row = {"title": "KREZ", "artist": "GTA 2 (GTA II)", "youtube_video_id": "v1"}
+    [case] = _reviewed_cases(env, [row])
+    assert case.pending and case.suggested == ("E=MC Good Times", "Jacking In Hilltown")
+
+
+def test_a_generic_channels_censored_title_is_the_credited_artists_song(env):
+    song = _add(env["session"], "ISKRY", "F__K PUTIN!")
+    env["videos"]["v1"] = {"title": "F**K PUTIN!", "channel": "Release - Topic"}
+    env["descriptions"]["v1"] = "Provided to YouTube by eMuzyka\n\nF**K PUTIN! · ISKRY\n\nF**K PUTIN!"
+    [case] = _reviewed_cases(env, [{"title": "F**K PUTIN!", "artist": "Release", "youtube_video_id": "v1"}])
+    assert not case.pending and case.existing.id == song.id

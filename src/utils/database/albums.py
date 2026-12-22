@@ -57,6 +57,7 @@ from config.constants import (
 from settings import Settings
 from utils.common.debug import mlog
 from utils.common.normalizer import normalize
+from utils.common.soundtrack_names import soundtrack_work
 from utils.common.text_utils import is_blacklisted_album
 from utils.database.datatables import Album, AlbumCover, Artist, NameTransliteration, Song
 from utils.database.transliterations import keep_transliterations_on_merge
@@ -264,7 +265,9 @@ def _keeps_current_album(song: Song, index: _AlbumIndex) -> bool:
     """True when the song's current album row still fits it. When only its
     artist changed (an artist split, a hand edit) and none of the album's
     other songs stays with the old artist, the album row moves to the new
-    artist with it - same id, same cover."""
+    artist with it - same id, same cover. A soundtrack others stay on becomes
+    a various artists one: crediting "GTA 2 OST" / "King 130.7" to Bula Matari
+    took it off the "GTA 2 OST" album (2026-12-22)."""
     current = song.album_entry
     text = (song.album or "").strip()
     if current is None or not text or is_singles(text) or current.type == ALBUM_TYPE_SINGLE:
@@ -277,7 +280,9 @@ def _keeps_current_album(song: Song, index: _AlbumIndex) -> bool:
     if index.album_of(album_key(text), new_artist) is not None:
         return False
     if any(s is not song and _artist_key(s) == old_artist for s in current.songs):
-        return False
+        if current.type != ALBUM_TYPE_SOUNDTRACK and soundtrack_work(current.title) is None:
+            return False
+        current.type, new_artist = ALBUM_TYPE_SOUNDTRACK, None
     _set_album_artist(inspect(song).session, current, new_artist)
     return True
 

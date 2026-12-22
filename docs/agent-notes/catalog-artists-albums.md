@@ -122,7 +122,9 @@ behind keep `album_id` NULL until someone calls `link_songs()` on them (`artist_
 `_link_album_title()` does). Titles several main artists
 share stay NULL for Manage database → "Resolve albums with several artists"
 (`utils/ui/album_resolution_review.py`), which first offers to merge one artist spelt twice and
-to fix swapped artist/title songs (`artist_identity.py`), the usual reason a title looks shared. Rules, the "Singles" one-song albums, stable ids:
+to fix swapped artist/title songs (`artist_identity.py`), the usual reason a title looks shared. The exception: a soundtrack's song newly credited to its
+performer stays on the album, which becomes a various artists' one (`_keeps_current_album()`,
+"GTA 2 OST", 2026-12-22). Rules, the "Singles" one-song albums, stable ids:
 `docs/data-model.md`.
 
 ## `artist_splitting.py`
