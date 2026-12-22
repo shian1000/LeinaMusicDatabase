@@ -548,7 +548,7 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   (`utils/ui/song_delete_review.py`) therefore also offers, for a song used by Leina Radio
   requests, "Delete it and reject the request(s) - Leina Radio won't ask for it again": once the
   deletion is confirmed, each settled request becomes `rejected_song_requests` rows as a rejection
-  in the review writes them (`inbox_song_requests.reject_settled_requests()` →
+  in the review writes them (`song_request_rejections.reject_settled_requests()` →
   `reject_song_request()`), its settled rows removed, and the answer replaces the "added" one in
   `decisions.json` (`deleted_song_id`, `was_added_as`, the files kept). Leina Radio then shows the
   track as rejected by the database.
@@ -826,7 +826,7 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
     unticked by Find versions) with the originals, so "The Beatles" / "While My Guitar Gently Weeps
     [Love Version]" was settled as the 1968 song and its video saved there. A request whose title (as
     asked or read) names any version the song found by its names isn't one of is no longer settled
-    (`inbox_song_requests._names_another_version()`; a video already the song's link still settles
+    (`song_request_songs._names_another_version()`; a video already the song's link still settles
     it): it goes to the owner. `sure_version()` itself is unchanged.
   - *Found although spelt otherwise* (`find_song_loosely()`, one artist only, the one song fitting):
     a dropped g on either side ("Since I've Been Lovin' You" = "... Loving You", `_dropped_g_twin()`),

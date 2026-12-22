@@ -19,29 +19,20 @@ from config.constants import INBOX_CHECK_MAX_AGE_HOURS
 from utils.common.decision_log import plain
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as ir
-from utils.database.inbox_album_requests import collect_album_request_cases, reject_album_request
+from utils.database.inbox_album_requests import reject_album_request
 from utils.database.inbox_found_links import REJECTED as WRONG_VIDEO
-from utils.database.inbox_found_links import apply_found_link_decision, collect_found_link_cases
-from utils.database.inbox_song_requests import (
-    MusicBrainzLookups,
-    collect_song_request_cases,
+from utils.database.inbox_found_links import apply_found_link_decision
+from utils.database.inbox_song_requests import RequestLookups, VideoCheck, settle_as_song
+from utils.database.song_request_case import full_album_offer
+from utils.database.song_request_rejections import (
     deleted_song_requests,
-    full_album_offer,
     reject_deleted_song_request,
     reject_song_request,
-    settle_as_song,
-    suggest_from_channel_spelling,
-    ArtistNames,
-    TitleIndex,
-    VideoCheck,
-    offer_named_song,
-    suggest_from_musicbrainz,
 )
 from utils.ui import inbox_request_review as review
 from utils.youtube.manage_youtube_playlists import extract_video_id
 
 SKIP = "skip"
-LINK_KINDS = {"dead_link": "dead", "found_link": "found"}
 
 
 def _plain(markup: str) -> str:
@@ -559,18 +550,17 @@ def _check_links(cases: list, what: str, lookups: bool) -> None:
 
 
 def _check_corrections(cases: list, lookups: bool) -> None:
-    ir.load_case_checks(cases, INBOX_CHECK_MAX_AGE_HOURS)
-    unchecked = [c for c in cases if c.video_id and not c.checked_at]
-    if unchecked and lookups:
-        review.check_correction_videos(unchecked)
-        ir.save_case_checks(unchecked, merge=True)
+    if lookups:
+        if checked := review.check_corrections(cases):
+            ir.save_case_checks(checked, merge=True)
+    else:
+        ir.load_case_checks(cases, INBOX_CHECK_MAX_AGE_HOURS)
 
 
 def list_cases(lookups: bool = True) -> dict:
     """Every case the review would ask about, nothing answered: the YouTube
     checks made for it are kept for `answer` (auto_checks.json), the rest
     rolled back."""
-    from utils.discoveries.import_engine import LocalSongMatcher
 
     _inbox()
     with database(write=True) as session:
@@ -581,51 +571,35 @@ def list_cases(lookups: bool = True) -> dict:
                   **_files_report(requests), "cases": [], "settled": []}
         if not lookups:
             result["note"] = "no YouTube / MusicBrainz lookups: the options may differ from what answer offers"
-        dead = collect_dead_link_cases_open(session, readable, result, "dead_link")
-        _check_links(dead, "dead link report(s)", lookups)
-        found = collect_dead_link_cases_open(session, readable, result, "found_link")
-        _check_links(found, "song(s) Leina Radio found a link for", lookups)
-        result["cases"] += [link_case_json(c, "dead_link") for c in dead]
-        result["cases"] += [link_case_json(c, "found_link") for c in found]
-
-        fields = fc.collect_field_correction_cases(session, readable)
-        result["settled"] += [{"case_id": c.key, "kind": "field_correction", "status": c.status}
-                              for c in fields if not c.pending]
-        result["unsupported_fields"] = sorted({f"{c.table_name}.{c.column_name}" for c in fields
+        song_lookups = RequestLookups(session)
+        cases = dict(review.request_cases(session, readable, song_lookups, fetch=lookups))
+        for kind in ("dead_link", "found_link", "field_correction", "song_request", "album_request"):
+            result["settled"] += [_settled_json(kind, c) for c in cases[kind] if not c.pending]
+        opened = {kind: [c for c in found if c.status == ir.OPEN] for kind, found in cases.items()}
+        _check_links(opened["dead_link"], "dead link report(s)", lookups)
+        _check_links(opened["found_link"], "song(s) Leina Radio found a link for", lookups)
+        _check_corrections(opened["field_correction"], lookups)
+        ir.load_case_checks(opened["song_request"], INBOX_CHECK_MAX_AGE_HOURS)
+        result["unsupported_fields"] = sorted({f"{c.table_name}.{c.column_name}" for c in cases["field_correction"]
                                                if c.status == fc.UNSUPPORTED})
-        open_fields = [c for c in fields if c.status == fc.OPEN]
-        _check_corrections(open_fields, lookups)
-        result["cases"] += [correction_case_json(session, c) for c in open_fields]
-
-        matcher = LocalSongMatcher(session)
-        songs = collect_song_request_cases(session, readable, matcher, fetch=lookups)
-        result["settled"] += [{"case_id": c.key, "kind": "song_request", "status": c.status,
-                               **({"song_id": c.existing.id} if c.existing is not None else {})}
-                              for c in songs if not c.pending]
-        open_songs = [c for c in songs if c.pending]
-        ir.load_case_checks(open_songs, INBOX_CHECK_MAX_AGE_HOURS)
-        mb = MusicBrainzLookups()
-        names, titles = ArtistNames(session), TitleIndex(session)
-        for case in open_songs:
+        for kind in ("dead_link", "found_link"):
+            result["cases"] += [link_case_json(c, kind) for c in opened[kind]]
+        result["cases"] += [correction_case_json(session, c) for c in opened["field_correction"]]
+        for case in opened["song_request"]:
             if lookups:
-                offer_named_song(case, names, titles)
-                suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, mb)
+                song_lookups.suggest(case)
             result["cases"].append(song_case_json(case))
-        albums = collect_album_request_cases(session, readable)
-        result["settled"] += [{"case_id": c.key, "kind": "album_request", "status": c.note}
-                              for c in albums if not c.pending]
-        result["cases"] += [album_case_json(c) for c in albums if c.pending]
+        result["cases"] += [album_case_json(c) for c in opened["album_request"]]
         result["cases"] += [deleted_case_json(item) for item in deleted_song_requests(session)]
         session.rollback()
         return result
 
 
-def collect_dead_link_cases_open(session, requests, result: dict, kind: str) -> list:
-    collect = ir.collect_dead_link_cases if kind == "dead_link" else collect_found_link_cases
-    cases = collect(session, requests)
-    result["settled"] += [{"case_id": case_id(kind, c), "kind": kind, "status": c.status}
-                          for c in cases if c.status != ir.OPEN]
-    return [c for c in cases if c.status == ir.OPEN]
+def _settled_json(kind: str, case) -> dict:
+    song = getattr(case, "existing", None)
+    return {"case_id": case_id(kind, case), "kind": kind,
+            "status": case.note if kind == "album_request" else case.status,
+            **({"song_id": song.id} if song is not None else {})}
 
 
 def read_answers(path: str) -> dict:
@@ -649,7 +623,6 @@ def answer(path: str, fill_missing=None) -> dict:
         fill_missing_for_import,
     )
     from utils.database.database_sessions import submit_global_database_session
-    from utils.discoveries.import_engine import LocalSongMatcher
 
     data = read_answers(path)
     wanted = _ByCaseId()
@@ -677,64 +650,49 @@ def answer(path: str, fill_missing=None) -> dict:
     # (a feat. / x credit, every part an artist already), as the owner would
     # by Enter - not the automatic pass's nothing (docs/runbooks/agent-cli.md)
     with database(write=True) as session, nobody_asked(data.get("followups"), ("split_artists",)) as script:
-        requests = ir.read_review_requests()
-        rejected_files = []
-        for request in [r for r in requests if r.error]:
-            target = ir.reject_request_file(request)
-            rejected_files.append({"file": request.name, "error": request.error, "moved_to": str(target.parent)})
-        requests = [r for r in requests if not r.error]
-
-        all_cases = []
-        for kind in ("dead_link", "found_link"):
-            collect = ir.collect_dead_link_cases if kind == "dead_link" else collect_found_link_cases
-            cases = collect(session, requests)
-            all_cases += cases
-            open_cases = [c for c in cases if c.status == ir.OPEN and case_id(kind, c) in wanted]
-            if open_cases:
-                review._check(open_cases, kind.replace("_", " ") + "(s)")
-            for case in open_cases:
-                answered(kind, case, lambda given, case=case, kind=kind: _apply_link(session, case, kind, given))
-
-        fields = fc.collect_field_correction_cases(session, requests)
-        all_cases += fields
-        open_fields = [c for c in fields if c.status == fc.OPEN and c.key in wanted]
-        _check_corrections(open_fields, True)
-        for case in open_fields:
-            answered("field_correction", case, lambda given, case=case: _apply_correction(session, case, given, script))
-
-        # Albums before songs, as in the review
-        albums = collect_album_request_cases(session, requests)
-        all_cases += albums
-        for case in [c for c in albums if c.pending and c.key in wanted]:
-            answered("album_request", case, lambda given, case=case: _apply_album(session, case, given))
-
-        matcher = LocalSongMatcher(session)
-        songs = collect_song_request_cases(session, requests, matcher)
-        all_cases += songs
-        submit_global_database_session()  # the videos of requested songs found in the database
+        requests, rejected = ir.set_aside_unreadable(ir.read_review_requests())
+        rejected_files = [{"file": request.name, "error": request.error, "moved_to": str(target.parent)}
+                          for request, target in rejected]
+        lookups = RequestLookups(session)
         approved = []
-        mb = MusicBrainzLookups()
-        names, titles = ArtistNames(session), TitleIndex(session)
-        for case in [c for c in songs if c.pending and c.key in wanted]:
-            ir.load_case_checks([case], INBOX_CHECK_MAX_AGE_HOURS)
-            offer_named_song(case, names, titles)
-            suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, mb)
 
-            def apply_song(given, case=case):
-                picked = _song_answer(case, given)
-                if picked == SKIP:
-                    return {"status": "skipped"}
-                if picked == "reject":
-                    reject_song_request(session, case)
-                    submit_global_database_session()
-                    return {"status": "rejected"}
-                if picked[0] == "same":
-                    settle_as_song(session, case, picked[1], VideoCheck())
-                    submit_global_database_session()
-                    return {"status": "settled", "song_id": picked[1].id}
-                approved.append((case, *picked))
-                return {"status": "approved", "artist": picked[0], "title": picked[1], "full_album": picked[2]}
-            answered("song_request", case, apply_song)
+        def apply_song(case, given):
+            picked = _song_answer(case, given)
+            if picked == SKIP:
+                return {"status": "skipped"}
+            if picked == "reject":
+                reject_song_request(session, case)
+                submit_global_database_session()
+                return {"status": "rejected"}
+            if picked[0] == "same":
+                settle_as_song(session, case, picked[1], VideoCheck())
+                submit_global_database_session()
+                return {"status": "settled", "song_id": picked[1].id}
+            approved.append((case, *picked))
+            return {"status": "approved", "artist": picked[0], "title": picked[1], "full_album": picked[2]}
+
+        apply = {
+            "dead_link": lambda case, given: _apply_link(session, case, "dead_link", given),
+            "found_link": lambda case, given: _apply_link(session, case, "found_link", given),
+            "field_correction": lambda case, given: _apply_correction(session, case, given, script),
+            "album_request": lambda case, given: _apply_album(session, case, given),
+            "song_request": apply_song,
+        }
+        all_cases = []
+        for kind, cases in review.request_cases(session, requests, lookups):
+            all_cases += cases
+            asked = [c for c in cases if c.status == ir.OPEN and case_id(kind, c) in wanted]
+            if kind == "song_request":
+                submit_global_database_session()  # the videos of requested songs found in the database
+            elif kind == "field_correction":
+                _check_corrections(asked, True)
+            elif kind != "album_request" and asked:
+                review._check(asked, kind.replace("_", " ") + "(s)")
+            for case in asked:
+                if kind == "song_request":
+                    ir.load_case_checks([case], INBOX_CHECK_MAX_AGE_HOURS)
+                    lookups.suggest(case)
+                answered(kind, case, lambda given, case=case: apply[kind](case, given))
 
         imported = {}
 

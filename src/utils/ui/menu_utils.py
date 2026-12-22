@@ -234,39 +234,6 @@ def pick_from_db_objects(
     return entries_objects[sel_obj_index]
 
 
-def get_list_of_properties_from_db_object(db_object: Union[Song, Artist]) -> Optional[list[Any]]:
-    """
-    Extract properties from a database object as a list.
-    
-    Converts a Song or Artist object into a list of its properties
-    in a standard order.
-    
-    Args:
-        db_object: Song or Artist database object
-    
-    Returns:
-        Optional[list]: List of properties, or None if invalid object type
-    """
-    properties_list: list[Any] = []
-    if isinstance(db_object, Artist):
-        properties_list.append(db_object.name)
-        properties_list.append(db_object.origin)
-    elif isinstance(db_object, Song):
-        properties_list.append(db_object.title)
-        properties_list.append(db_object.artist.name)
-        properties_list.append(db_object.album)
-        properties_list.append(db_object.year)
-        properties_list.append(db_object.language)
-        properties_list.append(db_object.artist.origin)
-        properties_list.append("")
-        properties_list.append("")
-    else:
-        slog("Error: Invalid database object type")
-        return None
-    
-    return properties_list
-
-
 def search_and_pick_db_object(
     mode: str,
     pick_question: str = DEFAULT_MENU_PICK_QUESTION,

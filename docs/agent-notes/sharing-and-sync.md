@@ -127,18 +127,27 @@ Details: `docs/runbooks/database.md` → "Saved songs and links on the phone".
 A new synced collection reuses the shared pieces instead of copying a handler: its counter is a
 `playlist_sync.RevisionCounter(counter_table, data_table)` (which also answers `changes_since()` /
 `row_by_uid()`), and an item-by-item one (GET since / PUT / DELETE by uid) is one row of
-`musicdatabase_core/sync_collections.COLLECTIONS`, which both servers serve through one handler
-(`sharing_server._collection()`, MDW's `collection_handler()`) - a function a test patches is
-wrapped in a lambda there, looked up per call. Any other endpoint is a row of
-`sharing_server.USER_ROUTES` (the one method check: another method → 405 with `Allow`), its body
-read by `_read_body()` / `_read_json_body()` (411 / 413 / a short body closes without an answer)
-and the user.db opened by `_open_user_db()` (503 when not migrated or unreadable).
+`musicdatabase_core/sync_collections.COLLECTIONS`, a function a test patches wrapped in a lambda there, looked up per call.
+
+What a request about a user's own data does is written once, in
+`musicdatabase_core/user_data.UserData`: an `Endpoint` (its methods, body limit, whether it takes
+a key) per path segment after `/users/<name>/`, answered as an `Answer` (status, body, content
+type). The user.db is opened there too (503 when not migrated or unreadable). Both servers only
+check the login, read the body and send the `Answer`: `sharing_server.ShareHandler._user_data()`
+and MDW's `addons/sync.py` `data_handler()`. So a new endpoint of this kind is one `Endpoint` in
+`UserData`, and a rule changed there changes in both. What only this program has (the profile,
+global mood songs, the automation log) is a row of `sharing_server.USER_ROUTES`. Either way
+`_route_users()` is the one method check (another method → 405 with `Allow`), and `_read_body()`
+reads the body (411 / 413 / a short body closes without an answer).
+
+`ShareHandler` is a class of its own; `make_handler()` only sets its class attributes for one
+server (folders, limits, `timeout`).
 
 ## `src/musicdatabase_core/`
 
 `src/musicdatabase_core/` — what this program shares with MusicDatabaseWired
 ([ADR-0006](../decisions/0006-lite-sharing-server.md)): `account_auth`, `user_covers`, the `*_sync`
-modules and `global_mood_log`, plus `accounts.py` (making an account), `user_schema.py` (applying
+modules and `global_mood_log`, plus `user_data.py` (what each request about a user's data does, above), `accounts.py` (making an account), `user_schema.py` (applying
 `migrations/user/`), `song_id_replay.py` (replaying `song_id_changes` on a plain connection, the
 rules behind `song_references.py`), `request_format.py`, `certificates.py`, `server_rules.py` (limits, the bearer token,
 the Host check, the login and upload limiters), `sync_collections.py` (the synced collections both

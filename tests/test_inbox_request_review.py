@@ -26,7 +26,8 @@ sys.path.insert(0, str(repo_root / "src"))
 from utils.database import database_sessions
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as pr
-from utils.database import inbox_song_requests as sr
+from utils.database import song_request_readings as rd
+from utils.database import song_request_case as rc
 from utils.database.additional_videos import additional_video_ids
 from utils.database.datatables import AdditionalYoutubeVideo, Artist, Base, RejectedSongRequest, Song
 from utils.discoveries import import_engine as ie
@@ -628,7 +629,7 @@ def test_approved_songs_go_through_one_import_even_after_a_stop(env):
     [entry] = env["imported"]
     asked_first = env["answers"].selects[1][1][0]
     assert f"{entry['artist_name']} - {entry['title']}" in asked_first
-    decisions = [d for d in _decisions(env).values() if d.get("decision") == sr.ADD]
+    decisions = [d for d in _decisions(env).values() if d.get("decision") == rc.ADD]
     assert [d["added_as"] for d in decisions] == \
         [{"artist": entry["artist_name"], "title": entry["title"], "song_id": 900}]
     assert _folder(env, pr.REVIEW) == ["2026-10-14_09-00-00_001.db"]
@@ -638,7 +639,7 @@ def test_a_song_request_shows_why_the_automatic_pass_left_it(env, capsys):
     # Saved in auto_checks.json, it was shown for links and corrections only
     _request(env["inbox"], "2026-10-14_09-00-00_001.db", songs=[("Vulfpeck", "Dean Town")])
     (env["inbox"] / pr.CHECKS_FILE).write_text(json.dumps(
-        {f"song:{sr.song_key('Vulfpeck', 'Dean Town')}": {"note": "no rule of yours takes it"}}))
+        {f"song:{rc.song_key('Vulfpeck', 'Dean Town')}": {"note": "no rule of yours takes it"}}))
     env["answers"].add(REVIEW_LABEL, review._SKIP)
 
     review.resolve_new_requests()
@@ -702,7 +703,7 @@ def test_a_video_as_long_as_a_mix_is_flagged_with_its_length(env, capsys):
 
 
 def test_a_generic_channel_offers_each_credited_artist_and_never_itself(env, monkeypatch, capsys):
-    monkeypatch.setattr(sr, "_description_credits", lambda case: ["Natalia Przybysz", "Fisz Emade Tworzywo"])
+    monkeypatch.setattr(rd, "description_credits", lambda case: ["Natalia Przybysz", "Fisz Emade Tworzywo"])
     _request(env["inbox"], "2026-10-26_16-26-30_031.db", songs=[("Release", "Śniadanie")])
     env["answers"].add(REVIEW_LABEL, "Add it as Fisz Emade Tworzywo")
 
@@ -741,8 +742,8 @@ def test_requests_of_songs_deleted_since_are_listed_and_can_be_rejected(env, cap
                          "VALUES (?, ?, ?, 'youtube', ?)", (title, artist, video, WHEN))
     conn.close()
     (env["inbox"] / pr.DECISIONS_FILE).write_text(json.dumps({
-        f"song:{sr.song_key(artist, title)}": {
-            "decision": sr.ADD, "artist": artist, "title": title, "files": [real_file],
+        f"song:{rc.song_key(artist, title)}": {
+            "decision": rc.ADD, "artist": artist, "title": title, "files": [real_file],
             "added_as": {"artist": artist, "title": added_title, "song_id": song_id}}
         for artist, title, _, song_id, added_title in requests}, ensure_ascii=False))
     env["session"].add_all([SongIdChange(old_song_id=6969, new_song_id=None),
@@ -768,7 +769,7 @@ def test_requests_of_songs_deleted_since_are_listed_and_can_be_rejected(env, cap
     assert "1 song(s) Leina Radio asked for were deleted since:" in capsys.readouterr().out
     rows = [(r.artist, r.title, r.youtube_video_id) for r in env["session"].query(RejectedSongRequest)]
     assert rows == [r[:3] for r in requests]
-    assert {d["decision"] for d in _decisions(env).values()} == {sr.REJECT}
+    assert {d["decision"] for d in _decisions(env).values()} == {rc.REJECT}
     assert _folder(env, pr.PROCESSED) == [real_file]
 
     # Nothing left to review; the rejections can only be reopened
@@ -799,7 +800,7 @@ def test_a_skipped_song_keeps_its_file_in_review_while_the_others_are_added(env,
     assert [(e["artist_name"], e["title"]) for e in env["imported"]] == [("Sassja", "Clash"), ("Metronomy", "The Bay")]
     assert _folder(env, pr.REVIEW) == ["shianman_2026-11-25_13-00-00_014.db"]
     assert _folder(env, pr.PROCESSED) == []
-    assert "song:" + sr.song_key("Mandalay", "Opposites") not in _decisions(env)
+    assert "song:" + rc.song_key("Mandalay", "Opposites") not in _decisions(env)
 
 
 # ==================== 2026-11-26 review round ====================

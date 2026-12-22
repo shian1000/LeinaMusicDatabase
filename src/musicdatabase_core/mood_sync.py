@@ -287,7 +287,6 @@ def mark_promoted(conn, user_folder, tag_id: int, global_id: int, global_name: s
 # --------------------
 
 _COVER_REVISIONS = playlist_sync.RevisionCounter("global_mood_cover_revision", "global_mood_covers")
-current_cover_revision = _COVER_REVISIONS.current
 _next_cover_revision = _COVER_REVISIONS.next
 
 

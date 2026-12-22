@@ -582,13 +582,6 @@ def clear_song_albums(songs: list[Song]) -> list[tuple]:
     return cleared
 
 
-def unlink_songs(session, songs: list[Song]) -> None:
-    """Take songs back off their album row (album text kept) - the resolver's
-    starting point for splitting a title by hand."""
-    for song in songs:
-        song.album_entry = None
-
-
 # --------------------
 # Merging albums, artist merges
 # --------------------

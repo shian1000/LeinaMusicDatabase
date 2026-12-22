@@ -56,6 +56,11 @@ via `getattr` on the real module). Keep it a literal.
 
 ## Title/artist truncation before querying, and the untruncated fallback
 
+The names to try, in order, are one list: `discoveries_manager._search_queries()`, used by
+`discover_album()` and `discover_release_year_result()` - a new spelling to try is a line there.
+A pair of names already in the list isn't asked twice. Languages and genres share one loop too,
+`_search_song()`.
+
 Before calling any module, `discover_album_name()` runs the artist and title through
 `truncate_at_word()` (`text_utils.py`), which cuts the string off at the first occurrence of a
 stop word (`feat`, `&`, `ft.`, `, `, etc.) — meant to strip trailing collaborator credits like
@@ -529,7 +534,7 @@ def get_lyrics(artist: str, title: str, duration_s: float | None = None, songs=N
 Unlike albums and years, a lyrics module hands back **every** candidate it found (a list; one result
 or None also work) and `discoveries_manager.discover_lyrics()` picks: LRCLIB's search order isn't by
 fit. A module that **can't be asked** (no network, rate limited) must **raise**: `discover_lyrics()`
-returns a `LyricsSearch` with `match`, `missed` (modules that answered without a fitting text -
+returns a `SongSearch` with `match`, `missed` (modules that answered without a fitting text -
 remembered per song and module in lyrics.db) and `failed` (raised - remembered nowhere, asked again
 next run). On 2026-11-12 LRCLIB answered 429 to searches every 0.3 s and the module returned [],
 so ~25 songs it knows were stored as "not found"; it now waits out a 429 (`Retry-After`) and

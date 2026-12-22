@@ -70,7 +70,7 @@ def test_an_mp3_keeps_its_tags_as_they_were(monkeypatch, tmp_path):
 
 def test_a_song_request_keeps_what_leina_radio_sent():
     from utils.database.inbox_requests import SongRequestReport
-    from utils.database.inbox_song_requests import SongRequestCase
+    from utils.database.song_request_case import SongRequestCase
     report = SongRequestReport(file_name="a.db", title="Billionaire ft. Bruno Mars", artist="Travie McCoy",
                                album=None, year=None, duration_s=211, youtube_video_id="v", spotify_track_id=None,
                                source="youtube", requested_at="2026-11-01T10:00:00")

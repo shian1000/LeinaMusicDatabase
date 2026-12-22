@@ -124,7 +124,6 @@ def _changes(before: dict, after: dict) -> dict:
 
 def _set_value(session, song: Song, field: str, value, clear: bool, label: str | None, original) -> None:
     from utils.common.version_names import read_version
-    from utils.database.albums import clear_song_albums
     from utils.database.covers import is_marked_cover, set_cover_translated, set_covered_title
     from utils.database.database_management import edit_db_entry
     from utils.database.genres import known_genre_spellings, set_song_genre
@@ -139,11 +138,7 @@ def _set_value(session, song: Song, field: str, value, clear: bool, label: str |
     if not clear and value is None:
         raise CliError(f"give a value for {field}, or --clear", code="bad_arguments")
     if field in _EDITOR_FIELDS:
-        if clear and field == "year":
-            song.year = None  # a cover's original's, a live version's studio album's (2026-12-18)
-        elif clear:  # album
-            clear_song_albums([song])
-        elif not edit_db_entry(song, _EDITOR_FIELDS[field], value):
+        if not edit_db_entry(song, _EDITOR_FIELDS[field], None if clear else value):
             raise CliError(f"{field} {value!r} not stored (see the message above)", code="bad_value")
     elif field == "genre":
         set_song_genre(session, song, "" if clear else value, known_genre_spellings(session, exclude=song))

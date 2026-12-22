@@ -59,35 +59,10 @@ def _no_album(song) -> bool:
     return not song.album or song.album == SINGLES_ALBUM
 
 
-def _fill_empty_years(songs, entries) -> tuple[list, int]:
-    """Step 1. Returns the songs that got a year and how many songs were
-    looked up on the internet."""
-    if songs is None:
-        songs_objects = get_songs_missing_year()
-    else:
-        songs_objects = [song for song in songs if song.year is None]
-    slog(songs_objects)
-
-    if not songs_objects:
-        print("No songs with a missing year found")
-        return [], 0
-
-    # Free, offline first step: an album whose year is already on another of
-    # its songs gets that year, before the per-fetch cap so it never uses
-    # up a slot meant for a network lookup.
-    touched_songs = _fill_years_known_in_database(songs_objects)
-    # Not the songs looked up already, whatever was found, nor those with a
-    # question waiting for the owner (checks.db)
-    missed = done_ids("years")
-    songs_objects = [song for song in songs_objects if song.year is None and song.id not in missed]
-    if not songs_objects:
-        return touched_songs, 0
-
-    max_songs = load_max_songs_per_fetch()
-    if len(songs_objects) > max_songs:
-        print(f"Found {len(songs_objects)} songs with missing years, processing the first {max_songs} (see Settings to change this).")
-        songs_objects = songs_objects[:max_songs]
-
+def _year_lookups(songs_objects) -> tuple[list[tuple], list]:
+    """What to look up for these songs' years - (label, artist, album /
+    single's title / project, is it a single, its songs, what else the lookup
+    takes, is it a project's) - and the versions whose name gives their year."""
     # Group songs sharing a real album so the year is looked up once per
     # album and then written to every song in that group. A song with no
     # album is looked up as a single - but a project's recording (Albums
@@ -123,6 +98,55 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
     dated_versions = [song for song in singles if _version_year(song)]
     singles = [song for song in singles if song not in dated_versions]
 
+    # A live version's year is held against nothing (`held`): a live
+    # release is later than the studio song by nature, and a year of
+    # one that isn't live is reviewed anyway (_collect())
+    lookups = [(f"{artist_name} - {album_name}", artist_name, album_name, False, songs,
+                {"album_songs": songs, "alt_script_query": cyrillic_search_variant(
+                    album_name, [artist_name, *(s.title for s in songs)]),
+                 "held": not version_needing_own_release(songs[0])}, False)
+               for (artist_name, album_name), songs in groups.items()]
+    lookups += [(f"{artist_name} - {project} ({', '.join(s.title for s in songs)})", artist_name, project,
+                 False, songs, {"album_songs": songs, "held": False}, True)
+                for (artist_name, project), songs in projects.items()]
+    lookups += [(f"{song.artist.name} - {song.title}", song.artist.name, song.title, True, [song],
+                 {"song": song, "alt_script_query": cyrillic_search_variant(
+                     song.title, [song.artist.name, song.album]),
+                 "held": not version_needing_own_release(song)}, False)
+                for song in singles]
+    return lookups, dated_versions
+
+
+def _fill_empty_years(songs, entries) -> tuple[list, int]:
+    """Step 1. Returns the songs that got a year and how many songs were
+    looked up on the internet."""
+    if songs is None:
+        songs_objects = get_songs_missing_year()
+    else:
+        songs_objects = [song for song in songs if song.year is None]
+    slog(songs_objects)
+
+    if not songs_objects:
+        print("No songs with a missing year found")
+        return [], 0
+
+    # Free, offline first step: an album whose year is already on another of
+    # its songs gets that year, before the per-fetch cap so it never uses
+    # up a slot meant for a network lookup.
+    touched_songs = _fill_years_known_in_database(songs_objects)
+    # Not the songs looked up already, whatever was found, nor those with a
+    # question waiting for the owner (checks.db)
+    missed = done_ids("years")
+    songs_objects = [song for song in songs_objects if song.year is None and song.id not in missed]
+    if not songs_objects:
+        return touched_songs, 0
+
+    max_songs = load_max_songs_per_fetch()
+    if len(songs_objects) > max_songs:
+        print(f"Found {len(songs_objects)} songs with missing years, processing the first {max_songs} (see Settings to change this).")
+        songs_objects = songs_objects[:max_songs]
+
+    lookups, dated_versions = _year_lookups(songs_objects)
     print("Preparing fetch modules . . . ")
 
     # (label, year_or_None, [songs]) collected here, paired by index with
@@ -146,45 +170,25 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
         if not modules:
             print("No discovery modules support looking up a release year yet (see Settings -> Discovery modules).")
             return touched_songs, 0
-
-        # (label, artist, album / single's title / project, is it a single, its songs, what else the
-        # lookup takes, is it a project's)
-        # A live version's year is held against nothing (`held`): a live
-        # release is later than the studio song by nature, and a year of
-        # one that isn't live is reviewed anyway (_collect())
-        lookups = [(f"{artist_name} - {album_name}", artist_name, album_name, False, songs,
-                    {"album_songs": songs, "alt_script_query": cyrillic_search_variant(
-                        album_name, [artist_name, *(s.title for s in songs)]),
-                     "held": not version_needing_own_release(songs[0])}, False)
-                   for (artist_name, album_name), songs in groups.items()]
-        lookups += [(f"{artist_name} - {project} ({', '.join(s.title for s in songs)})", artist_name, project,
-                     False, songs, {"album_songs": songs, "held": False}, True)
-                    for (artist_name, project), songs in projects.items()]
-        lookups += [(f"{song.artist.name} - {song.title}", song.artist.name, song.title, True, [song],
-                     {"song": song, "alt_script_query": cyrillic_search_variant(
-                         song.title, [song.artist.name, song.album]),
-                     "held": not version_needing_own_release(song)}, False)
-                    for song in singles]
-        try:
-            for label, artist_name, name, single, songs, extra, project in lookups:
-                if stop_requested():  # the automation: its time is up, or the app waits
-                    print("\nStopped - the years found so far are saved.")
-                    break
-                print()
-                print(f"Checking release year for {'single ' if single else ''}{YELLOW}{label}{RESET}")
-                stored = release_year_from_stored_link(songs)
-                result = stored or discover_release_year_result(artist_name, name, single, modules,
-                                                                artist_match_synonyms(songs[0].artist), **extra)
-                if project and result is not None and not result.needs_review:
-                    result = replace(result, needs_review=True, source_url=(
-                        f'the release "{result.matched_title}"' if result.matched_title else f"a release of {name}"))
-                # A Spotify page the owner stored, a project's release: the
-                # recording's own, not one found by its title
-                _collect(label, result, songs, results, review_results, own_release=bool(stored) or project)
-                looked_at += songs  # after the lookup: one Ctrl+C stopped isn't done
-        except KeyboardInterrupt:
-            # The lookups are slow (a browser per module): keep what was found
-            print("\nStopped - the years found so far are saved.")
+        for label, artist_name, name, single, songs, extra, project in lookups:
+            if stop_requested():  # the automation: its time is up, or the app waits
+                print("\nStopped - the years found so far are saved.")
+                break
+            print()
+            print(f"Checking release year for {'single ' if single else ''}{YELLOW}{label}{RESET}")
+            stored = release_year_from_stored_link(songs)
+            result = stored or discover_release_year_result(artist_name, name, single, modules,
+                                                            artist_match_synonyms(songs[0].artist), **extra)
+            if project and result is not None and not result.needs_review:
+                result = replace(result, needs_review=True, source_url=(
+                    f'the release "{result.matched_title}"' if result.matched_title else f"a release of {name}"))
+            # A Spotify page the owner stored, a project's release: the
+            # recording's own, not one found by its title
+            _collect(label, result, songs, results, review_results, own_release=bool(stored) or project)
+            looked_at += songs  # after the lookup: one Ctrl+C stopped isn't done
+    except KeyboardInterrupt:
+        # The lookups are slow (a browser per module): keep what was found
+        print("\nStopped - the years found so far are saved.")
     finally:
         close_global_driver()
 
@@ -201,21 +205,7 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
     touched_songs += _review_unsure_years(review_results)
 
     if no_year_entries:
-        total_missing_songs = sum(len(songs) for _, songs in no_year_entries)
-        # Not typed in: left for the owner's pending questions
-        questions = [_year_question(label + _sample_titles(label, songs), songs, "No source found its year - "
-                                    "what is it?") for label, songs in no_year_entries]
-        confirmation = ask_yes_no(f"Unable to find {total_missing_songs} release year(s) across {len(no_year_entries)} album/single group(s). "
-            f"Would you like to fill them up manually?", later=questions)
-        if confirmation:
-            for (label, songs), question in zip(no_year_entries, questions):
-                year = _ask_year(label, "New year (put nothing to cancel): ", question.label)
-                if year is None:
-                    leave_for_later([question])
-                    continue
-                for song in songs:
-                    edit_db_entry(song, "year", str(year))
-                    touched_songs.append(song)
+        touched_songs += _ask_missing_years(no_year_entries)
 
     # Done, found or not - but an unsure year nobody answered waits for the
     # owner (in the pending questions)
@@ -223,6 +213,28 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
                if song.year is None} if unattended_now() else set()
     mark_done("years", [song.id for song in looked_at if song.id not in waiting])
     return touched_songs, len(looked_at)
+
+
+def _ask_missing_years(no_year_entries: list[tuple]) -> list:
+    """Years no source found, (label, songs) each, typed in or left for the
+    owner's pending questions. Returns the songs that got one."""
+    touched_songs = []
+    total_missing_songs = sum(len(songs) for _, songs in no_year_entries)
+    # Not typed in: left for the owner's pending questions
+    questions = [_year_question(label + _sample_titles(label, songs), songs, "No source found its year - "
+                                "what is it?") for label, songs in no_year_entries]
+    confirmation = ask_yes_no(f"Unable to find {total_missing_songs} release year(s) across {len(no_year_entries)} album/single group(s). "
+        f"Would you like to fill them up manually?", later=questions)
+    if confirmation:
+        for (label, songs), question in zip(no_year_entries, questions):
+            year = _ask_year(label, "New year (put nothing to cancel): ", question.label)
+            if year is None:
+                leave_for_later([question])
+                continue
+            for song in songs:
+                edit_db_entry(song, "year", str(year))
+                touched_songs.append(song)
+    return touched_songs
 
 
 def _year_question(label: str, songs, question: str, proposed: int | None = None, step: str = "years",

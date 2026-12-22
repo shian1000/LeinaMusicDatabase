@@ -14,6 +14,32 @@ to every link in the review, and read by `link_facts()` for our search's video t
 Radio sent nothing about; a search yt-dlp didn't answer is the case's `search_failed`, never
 "found nothing", and isn't saved, so the next pass searches again);
 
+## Where the code is
+
+One flow for the menu, mdcli and the automatic pass, whatever the kind of request:
+
+- Reading: each `inbox_*.py` describes its table(s) as `_RequestTable`s and `inbox_requests._read_tables()`
+  reads them. Kinds asked about by names share `NamedRequestCase` (`pending`, `latest`, `sources`, `decide()`).
+- Asking: `inbox_request_review.request_cases()` yields every case in the one order (dead links, found
+  links, field corrections, albums, songs); the menu and `agent_cli/request_review.py` both walk it.
+- Song requests: `RequestLookups(session, matcher)` holds the catalog's indexes (matcher, titles,
+  artist names, MusicBrainz), built once per run and handed on - building them is the slow part.
+
+Song requests are split by what the code decides:
+
+| Module (`src/utils/database/`) | Decides |
+| --- | --- |
+| `inbox_song_requests.py` | collecting, settling, `RequestLookups`, `VideoCheck`, marking as added |
+| `song_request_case.py` | `SongRequestCase` and the small text rules every other one needs |
+| `song_request_readings.py` | which artist and title a request means; `video_readings()` lists the steps |
+| `song_request_songs.py` | which song of music.db it may be |
+| `song_request_musicbrainz.py` | what MusicBrainz suggests |
+| `song_request_facts.py` | the facts the owner's automatic rules look at |
+| `song_request_rejections.py` | rejecting and reopening |
+
+The later ones import the earlier ones, never the other way. A test that replaces a function patches
+it in the module that *calls* it.
+
 ## `inbox_field_corrections.py`, `inbox_found_links.py`, `inbox_song_requests.py`
 
 `inbox_field_corrections.py` does the same for the phone's field corrections (title, year, an
@@ -43,7 +69,7 @@ each title a whole piece between separators, `_title_chunk_keys()` - "Mafia 2: H
 Farrell ''Rusty'' Draper", "Paulina by No Doubt", "Renegade Styx with lyrics", a soundtrack / radio artist's
 unique title; the video's title and an artist's "- Topic" / own-name channel only right before the case is
 shown, `offer_named_song()`, as a real title needs no video data. A song the video names another
-performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt` (`_possible_doubt()`:
+performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt` (`possible_doubt()`:
 also the studio song of a request naming a live version, and an uploader reading's song when the unknown
 artist looks real - its Topic / VEVO channel, a video title "<artist> - ", MusicBrainz, `_performer_named()`;
 Rick Astley got The Black Keys' song, 2026-12-18; never a known artist's name that is a whole " / " piece
@@ -54,7 +80,7 @@ requested artist's cover of every other one's artist wins ("Daft Punk | Somethin
 `_requested_performers_cover()`), a cover credit's joined artists ("Daft Punk & Pharrell Williams Cover") each
 count as the original's; a cover request by a known artist is also offered that artist's one cover whose
 distinctive title stands in it ("If Pumped Up Kicks was an 80s song... (Synthwave Cover)",
-`_performers_cover_inside()`; also with the video's channel as the performer, before the original is
+`performers_cover_inside()`; also with the video's channel as the performer, before the original is
 offered: ABBA's "… Cover in Attic Greek" on "the_miracle_aligner"); a title saying only what the upload is
 ("videoklip", "Polish song about the war…") offers the one song titled as the artist part
 (`_song_titled_as_artist()`), and a game's or compilation's upload `… | Artist - "Title"` suggests what it

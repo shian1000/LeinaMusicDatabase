@@ -7,7 +7,7 @@ youtube-search-matching.md for the YouTube-side builder): why MusicBrainz `check
 dominates, the layered defenses (DB-first shortcut, disk-backed cache, process-wide rate limiter /
 timeout / split retry in `musicbrainz_client`), why the fielded query gets only one attempt, the
 `check_spelling()` return shape, the `MBStats` run summary, why ambiguous-artist and similar-song
-matches are both queued (`pending_artist_conflicts`, `deferred_entries`) and asked about in two
+matches are both queued (`_ImportBatch.artist_conflicts` / `deferred`) and asked about in two
 end-of-batch passes — artists then songs — instead of interrupting the import per entry, and the
 `Song.youtube_video_id` backfill an import can silently apply to an existing (not newly-added) row.
 The "Spell check existing data" menu (`check_spelling_menu()`) batches its own artist/title
@@ -297,18 +297,18 @@ with these songs?" prompt in
 one or more DB matches, it appends
 `{"metadata", "normalized_name", "candidate_artists"}` to that list, stores the
 sentinel `_PENDING_ARTIST` in `artist_cache[normalized_name]`, and returns
-`(None, is_pending=True)`. The main loop in `run_import_batch()` records the
-entry in `deferred_entries` and `continue`s — no song resolution happens for it
+`(None, is_pending=True)`. `_ImportBatch.process()`, the main loop, records the
+entry in `deferred` and goes on — no song resolution happens for it
 yet. Because the pending state is cached, a second entry with the *same* artist
 name hits the cache-hit branch in `resolve_artist()` and also returns pending
 immediately, without re-querying MusicBrainz or queueing a duplicate conflict —
 one artist name produces exactly one question, however many of its songs are in
 the batch.
 
-After the main loop, `run_import_batch()` walks `pending_artist_conflicts`
+After the main loop, `_ImportBatch.review_artists()` walks `artist_conflicts`
 once, asking about each `candidate_artists` entry in order (first confirmed
 wins; none confirmed creates a new artist) and writes the resolved `Artist`
-back into `artist_cache[normalized_name]`. It then replays `deferred_entries`
+back into `artist_cache[normalized_name]`. `add_deferred()` then replays `deferred`
 through `resolve_artist()` (now an instant cache hit) and `resolve_song()` —
 which may itself queue a similar-song conflict, same as any other entry.
 
@@ -317,8 +317,7 @@ replay above):** `resolve_song()` takes its own `pending_conflicts` list; on a
 `find_similar_song()` hit it appends `{"metadata", "artist_obj",
 "existing_song"}` and returns `(None, is_pending=True)` instead of asking `Do
 you wish to use the song already in the database?` right there. Resolved the
-same way — one final pass over the queue, updating `added_count`/`skipped_count`
-as each is answered.
+same way — one final pass over the queue, `review_songs()`.
 
 The point throughout is purely UX: a batch with several ambiguous artists or
 near-duplicate songs used to stop the import for input over and over; now it

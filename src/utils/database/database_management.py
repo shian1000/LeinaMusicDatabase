@@ -11,7 +11,7 @@ from utils.database.database_sessions import (
     require_global_database_sessions,
 )
 from utils.database.song_artists import count_artist_songs, merge_artist_synonyms, reassign_additional_artist_links
-from utils.database.albums import reassign_artist_albums
+from utils.database.albums import clear_song_albums, reassign_artist_albums
 from utils.database.showcase import inherit_showcase_flag
 
 
@@ -28,6 +28,7 @@ EDITABLE_SONG_FIELDS = {
     song_categories[3]: "year",  # "year"
     song_categories[4]: "language",  # "language"
 }
+CLEARABLE_SONG_FIELDS = ("album", "year")
 
 
 def decomposed_names(session) -> list[tuple[object, str, str, str]]:
@@ -45,12 +46,14 @@ def decomposed_names(session) -> list[tuple[object, str, str, str]]:
     return found
 
 
-def edit_db_entry(db_object, category: str, new_value: str) -> bool:
+def edit_db_entry(db_object, category: str, new_value: str | None) -> bool:
     """Set one field of a song or an artist (the caller commits). A category
     it can't edit, or a year that isn't a number, is reported and changes
-    nothing. True = changed."""
+    nothing. None clears one of CLEARABLE_SONG_FIELDS: a cover's original's
+    year, a live version's studio album. True = changed."""
     category = category.strip().lower()
-    new_value = new_value.strip()
+    if new_value is not None:
+        new_value = new_value.strip()
     slog(db_object)
 
     #checking if we should work with Artist or Song table
@@ -72,6 +75,16 @@ def edit_db_entry(db_object, category: str, new_value: str) -> bool:
         print(f"Can't edit '{category}' here. Editable: {', '.join(fields)}")
         return False
     attribute = fields[category]
+    if new_value is None:
+        if attribute not in CLEARABLE_SONG_FIELDS:
+            raise ValueError(f"'{category}' can't be cleared")
+        old = getattr(db_object, attribute)
+        if attribute == "album":
+            clear_song_albums([db_object])  # the track / disc number too
+        else:
+            setattr(db_object, attribute, None)
+        print(f"Cleared the {category} of {label} (was '{old or '---'}').")
+        return True
     value = new_value
     if attribute == "year":
         if not new_value.isascii() or not new_value.isdigit():

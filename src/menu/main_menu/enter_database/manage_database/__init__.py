@@ -121,8 +121,126 @@ def _spelling_question(song, saves: str, old: str, new: str, facts: dict | None 
                     proposals=[(new, new)], typed=True, facts=facts)
 
 
-def check_spelling_menu():
+def _checked_spelling(song) -> dict:
+    """check_spelling() of the song, asked once per artist and title while the app runs."""
+    cache_key = (song.artist.name, song.title)
+    if cache_key in _MENU_SPELLCHECK_CACHE:
+        spell_check_results = _MENU_SPELLCHECK_CACHE[cache_key]
+        slog(f"[CACHE HIT] Using cached spell-check result for {song.artist.name} - {song.title}", priority=1)
+    else:
+        print(f"Checking {song.artist.name} - {song.title}")
+        spell_check_results = check_spelling(song.artist.name, song.title)
+        # MusicBrainz not answering corrects nothing and is asked again next run
+        if not spelling_lookup_failed(spell_check_results):
+            _MENU_SPELLCHECK_CACHE[cache_key] = spell_check_results
+    return spell_check_results
 
+
+def _apply_or_queue_corrections(song, found: dict, artist_corrections: dict, title_corrections: list) -> bool:
+    """What MusicBrainz spells otherwise: an obvious fix is made at once, one
+    worth asking about queued for _review_spelling_corrections(). True = the
+    song waits for no answer."""
+    new_artist = found["corrected_artist"]
+    corrected_title = found["corrected_title"]
+    # MusicBrainz's title that Clean names would turn straight back into
+    # ours isn't a correction: Porcupine Tree's "Light Mass Prayers" got
+    # MusicBrainz's quotes and lost them again every automation run
+    # (2026-12-12..15) - a changed title forgets the spell check mark
+    if corrected_title and sanitize_field(corrected_title, "title", "stored",
+                                          artist=song.artist.name) == song.title:
+        corrected_title = song.title
+    # A real fix without the punctuation / case it brings to other words
+    new_title = spelling_correction_to_propose(song.title, corrected_title)
+
+    if new_artist != song.artist.name:
+        print(f"{RED}{song.artist.name}{RESET} -> {GREEN}{new_artist}{RESET}")
+        # Never automatic onto a name another artist has: that's a merge
+        # question, asked in the review below
+        twin = has_artist_twin(song.artist, new_artist)
+        if should_auto_confirm(song.artist.name, new_artist) and not twin:
+            print("Auto-confirmed")
+            song.artist.name = new_artist
+        # Onto another artist's name it's a merge question, whatever the change
+        elif not spelling_change_worth_asking(song.artist.name, new_artist) and not twin:
+            print("Not proposed (case only, letters or words lost, a bracket added, or another name)")
+        elif song.artist.id not in artist_corrections:
+            artist_corrections[song.artist.id] = {
+                "song": song,
+                "artist": song.artist,
+                "old_name": song.artist.name,
+                "new_name": new_artist,
+                "twin": twin,
+            }
+
+    if new_title != song.title:
+        print(f"{RED}{song.title}{RESET} -> {GREEN}{new_title}{RESET}")
+        if should_auto_confirm(song.title, new_title):
+            print("Auto-confirmed")
+            song.title = new_title
+        elif not spelling_change_worth_asking(song.title, new_title):
+            print("Not proposed (case only, letters or words lost, a bracket added, or another title)")
+        else:
+            title_corrections.append({
+                "song": song,
+                "old_title": song.title,
+                "new_title": new_title,
+            })
+    return not any(c["song"] is song for c in [*artist_corrections.values(), *title_corrections])
+
+
+def _review_spelling_corrections(artist_corrections: dict, title_corrections: list) -> None:
+    """Ask about the queued corrections in one batch."""
+    review_header(f"REVIEW: {len(artist_corrections)} artist name(s) and {len(title_corrections)} song title(s) need review")
+
+    # Unattended, a correction its rule didn't take (or a merge) stays
+    # unanswered: its song isn't marked, so it's asked the next time
+    answered = []
+    for correction in artist_corrections.values():
+        print(f"{RED}{correction['old_name']}{RESET} -> {GREEN}{correction['new_name']}{RESET}")
+        # Onto another artist's name it's a merge, only ever the owner's:
+        # no rule takes it (a "case only" rule took "Beck" -> "BECK", the
+        # Japanese band, every run from 2026-12-11, reported as done
+        # while the merge question was skipped), and unattended it waits
+        # in the pending questions instead of coming back every run
+        facts = None if correction["twin"] else _spelling_facts(correction["old_name"], correction["new_name"])
+        if ask_yes_no("Do you wish to correct this artist name?",
+                      rule=None if correction["twin"] else "spell_check_artist",
+                      about=f"{correction['old_name']} -> {correction['new_name']}", facts=facts,
+                      later=[_spelling_question(correction["song"], "artist_name", correction["old_name"],
+                                                correction["new_name"], facts)]):
+            # An artist with that name already: merge into it instead
+            if not rename_artist(correction["artist"], correction["new_name"]):
+                print("Confirmed")
+                correction["artist"].name = correction["new_name"]
+            elif unattended_now():
+                continue
+            answered.append(correction)
+        elif not unattended_now():
+            answered.append(correction)
+
+    for correction in title_corrections:
+        song = correction["song"]
+        print(f"{RED}{correction['old_title']}{RESET} -> {GREEN}{correction['new_title']}{RESET}")
+        if ask_yes_no("Do you wish to correct this song title?", rule="spell_check_title",
+                      about=f"{song.artist.name} - {correction['old_title']} -> {correction['new_title']}",
+                      facts=_spelling_facts(correction["old_title"], correction["new_title"]),
+                      later=[_spelling_question(song, "set_title", correction["old_title"],
+                                                correction["new_title"],
+                                                _spelling_facts(correction["old_title"], correction["new_title"]))]):
+            print("Confirmed")
+            song.title = correction["new_title"]
+            answered.append(correction)
+        elif not unattended_now():
+            answered.append(correction)
+    # A song with both corrections waits until both are answered
+    waiting = {id(c["song"]) for c in [*artist_corrections.values(), *title_corrections]
+               if c not in answered}
+    for song in {id(c["song"]): c["song"] for c in answered}.values():
+        if id(song) not in waiting:
+            mark_done("spell_check", [song.id])
+
+
+def check_spelling_menu():
     # One query for every checked song: a tag check per song took
     # two queries each, seconds of waiting when everything was checked
     checked = done_ids("spell_check")
@@ -132,17 +250,12 @@ def check_spelling_menu():
     if not songs:
         say("Every song has been spell checked already.")
         return
-    spell_check_cache = dict(_MENU_SPELLCHECK_CACHE)
 
-    # Corrections that need user review aren't asked about inline anymore -
-    # they're queued here and asked about in one batch after every song has
-    # been checked, so the menu doesn't keep stopping for input.
     # Keyed by artist.id (not a list) because song.artist is a shared
     # SQLAlchemy object: several songs by the same artist would otherwise
     # queue the identical rename question once per song.
-    pending_artist_corrections = {}
-    pending_title_corrections = []
-
+    artist_corrections = {}
+    title_corrections = []
     for song in songs:
         if stop_requested():  # the automation: its time is up, or the app waits
             print("Stopped - the songs checked so far are kept.")
@@ -150,131 +263,19 @@ def check_spelling_menu():
         if local_match := _find_local_spellcheck_match(song):
             slog(f"[LOCAL MATCH] Skipping remote spell check for {song.artist.name} - {song.title} because {local_match.artist.name} - {local_match.title} already exists locally", priority=1)
             mark_done("spell_check", [song.id])
-            submit_global_database_session()
-            continue
-
-        cache_key = (song.artist.name, song.title)
-        if cache_key in spell_check_cache:
-            spell_check_results = spell_check_cache[cache_key]
-            slog(f"[CACHE HIT] Using cached spell-check result for {song.artist.name} - {song.title}", priority=1)
         else:
-            print(f"Checking {song.artist.name} - {song.title}")
-            spell_check_results = check_spelling(song.artist.name, song.title)
-            # MusicBrainz not answering corrects nothing and is asked again next run
-            if not spelling_lookup_failed(spell_check_results):
-                spell_check_cache[cache_key] = spell_check_results
-                _MENU_SPELLCHECK_CACHE[cache_key] = spell_check_results
-
-        new_artist = spell_check_results["corrected_artist"]
-        corrected_title = spell_check_results["corrected_title"]
-        # MusicBrainz's title that Clean names would turn straight back into
-        # ours isn't a correction: Porcupine Tree's "Light Mass Prayers" got
-        # MusicBrainz's quotes and lost them again every automation run
-        # (2026-12-12..15) - a changed title forgets the spell check mark
-        if corrected_title and sanitize_field(corrected_title, "title", "stored",
-                                              artist=song.artist.name) == song.title:
-            corrected_title = song.title
-        # A real fix without the punctuation / case it brings to other words
-        new_title = spelling_correction_to_propose(song.title, corrected_title)
-
-        if new_artist != song.artist.name:
-            print(f"{RED}{song.artist.name}{RESET} -> {GREEN}{new_artist}{RESET}")
-            # Never automatic onto a name another artist has: that's a merge
-            # question, asked in the review below
-            twin = has_artist_twin(song.artist, new_artist)
-            if should_auto_confirm(song.artist.name, new_artist) and not twin:
-                print("Auto-confirmed")
-                song.artist.name = new_artist
-            # Onto another artist's name it's a merge question, whatever the change
-            elif not spelling_change_worth_asking(song.artist.name, new_artist) and not twin:
-                print("Not proposed (case only, letters or words lost, a bracket added, or another name)")
-            elif song.artist.id not in pending_artist_corrections:
-                pending_artist_corrections[song.artist.id] = {
-                    "song": song,
-                    "artist": song.artist,
-                    "old_name": song.artist.name,
-                    "new_name": new_artist,
-                    "twin": twin,
-                }
-
-        # Handle Title Correction
-        if new_title != song.title:
-            print(f"{RED}{song.title}{RESET} -> {GREEN}{new_title}{RESET}")
-            if should_auto_confirm(song.title, new_title):
-                print("Auto-confirmed")
-                song.title = new_title
-            elif not spelling_change_worth_asking(song.title, new_title):
-                print("Not proposed (case only, letters or words lost, a bracket added, or another title)")
-            else:
-                pending_title_corrections.append({
-                    "song": song,
-                    "old_title": song.title,
-                    "new_title": new_title,
-                })
-
-        # A correction waiting for an answer: marked once it's answered; one
-        # MusicBrainz didn't answer is asked again next time
-        if not spelling_lookup_failed(spell_check_results) and not any(
-                c["song"] is song for c in [*pending_artist_corrections.values(), *pending_title_corrections]):
-            mark_done("spell_check", [song.id])
-        submit_global_database_session()
-    submit_global_database_session()
-
-    # Now that every song has been checked, go through the artist/title
-    # corrections that were queued along the way and ask about each one in a
-    # single batch, instead of interrupting the menu every time one came up.
-    if pending_artist_corrections or pending_title_corrections:
-        review_header(f"REVIEW: {len(pending_artist_corrections)} artist name(s) and {len(pending_title_corrections)} song title(s) need review")
-
-        # Unattended, a correction its rule didn't take (or a merge) stays
-        # unanswered: its song isn't marked, so it's asked the next time
-        answered = []
-        for correction in pending_artist_corrections.values():
-            print(f"{RED}{correction['old_name']}{RESET} -> {GREEN}{correction['new_name']}{RESET}")
-            # Onto another artist's name it's a merge, only ever the owner's:
-            # no rule takes it (a "case only" rule took "Beck" -> "BECK", the
-            # Japanese band, every run from 2026-12-11, reported as done
-            # while the merge question was skipped), and unattended it waits
-            # in the pending questions instead of coming back every run
-            facts = None if correction["twin"] else _spelling_facts(correction["old_name"], correction["new_name"])
-            if ask_yes_no("Do you wish to correct this artist name?",
-                          rule=None if correction["twin"] else "spell_check_artist",
-                          about=f"{correction['old_name']} -> {correction['new_name']}", facts=facts,
-                          later=[_spelling_question(correction["song"], "artist_name", correction["old_name"],
-                                                    correction["new_name"], facts)]):
-                # An artist with that name already: merge into it instead
-                if not rename_artist(correction["artist"], correction["new_name"]):
-                    print("Confirmed")
-                    correction["artist"].name = correction["new_name"]
-                elif unattended_now():
-                    continue
-                answered.append(correction)
-            elif not unattended_now():
-                answered.append(correction)
-
-        for correction in pending_title_corrections:
-            song = correction["song"]
-            print(f"{RED}{correction['old_title']}{RESET} -> {GREEN}{correction['new_title']}{RESET}")
-            if ask_yes_no("Do you wish to correct this song title?", rule="spell_check_title",
-                          about=f"{song.artist.name} - {correction['old_title']} -> {correction['new_title']}",
-                          facts=_spelling_facts(correction["old_title"], correction["new_title"]),
-                          later=[_spelling_question(song, "set_title", correction["old_title"],
-                                                    correction["new_title"],
-                                                    _spelling_facts(correction["old_title"], correction["new_title"]))]):
-                print("Confirmed")
-                song.title = correction["new_title"]
-                answered.append(correction)
-            elif not unattended_now():
-                answered.append(correction)
-        # A song with both corrections waits until both are answered
-        waiting = {id(c["song"]) for c in [*pending_artist_corrections.values(), *pending_title_corrections]
-                   if c not in answered}
-        for song in {id(c["song"]): c["song"] for c in answered}.values():
-            if id(song) not in waiting:
+            found = _checked_spelling(song)
+            settled = _apply_or_queue_corrections(song, found, artist_corrections, title_corrections)
+            # One waiting for an answer is marked once it's answered; one
+            # MusicBrainz didn't answer is asked again next time
+            if settled and not spelling_lookup_failed(found):
                 mark_done("spell_check", [song.id])
-
         submit_global_database_session()
-        
+
+    if artist_corrections or title_corrections:
+        _review_spelling_corrections(artist_corrections, title_corrections)
+        submit_global_database_session()
+
 
 def _duplicates_after_spell_check():
     """A spelling corrected can make two artists or songs alike: the silent

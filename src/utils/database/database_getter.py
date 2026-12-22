@@ -106,7 +106,7 @@ _WHOLE_NUMBER_CATEGORIES = {
 
 # The Python fallback and every display path read each song's additional
 # artists; without this that's one lazy query per song over the whole DB.
-_EAGER_ADDITIONAL_ARTISTS = selectinload(Song.additional_artist_links).selectinload(AdditionalSongArtist.artist)
+EAGER_ADDITIONAL_ARTISTS = selectinload(Song.additional_artist_links).selectinload(AdditionalSongArtist.artist)
 
 
 def _artist_name_and_synonyms(artist: Artist) -> str:
@@ -244,16 +244,23 @@ def _validate_category(category: str, valid_categories: set) -> str | None:
 class ArtistPool:
     """Every artist, by name, with the text the name search's Python-side
     fallback filters (name, Latin form, synonyms) normalized once - for a
-    pass looking up hundreds of names, where loading and normalizing ~4k
-    artists per name took ~90 ms each. An artist added or renamed after it
-    was made is missed by that fallback (the SQL search still sees it)."""
+    pass looking up many names, where loading and normalizing every artist
+    per name took ~250 ms each. Read at the first lookup and again once an
+    artist was added or removed; one only renamed meanwhile keeps its old
+    text here (the SQL search still sees the new name)."""
 
     def __init__(self, session):
-        self._artists = [(a, _artist_name_and_synonyms(a).casefold())
-                         for a in session.query(Artist).order_by(Artist.name)]
+        self._session = session
+        self._artists = []
+        self._stamp = None
 
     def matching(self, words: list[str]) -> list[Artist]:
         """What _normalized_python_filter() keeps for these words."""
+        stamp = tuple(self._session.query(func.count(Artist.id), func.max(Artist.id)).one())
+        if stamp != self._stamp:
+            self._stamp = stamp
+            self._artists = [(a, _artist_name_and_synonyms(a).casefold())
+                             for a in self._session.query(Artist).order_by(Artist.name)]
         normalized_words = [normalize_text(w).casefold() for w in words]
         return [a for a, field in self._artists if all(w in field for w in normalized_words)]
 
@@ -411,7 +418,7 @@ def get_songs_from_db_session(category: str = None, query: str = None) -> list[S
     base_query = (
         music_session.query(Song)
         .join(Artist)
-        .options(_EAGER_ADDITIONAL_ARTISTS)
+        .options(EAGER_ADDITIONAL_ARTISTS)
         .order_by(Artist.name, Song.title)
     )
 

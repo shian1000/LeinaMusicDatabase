@@ -40,7 +40,7 @@ No format change: `song_requests` stays as in
 ## What MusicDatabase does meanwhile
 
 For requests already sent like this, the review now suggests the split itself
-(`inbox_song_requests.suggested_artist_title()`): when the part of the title
+(`song_request_readings.suggested_artist_title()`): when the part of the title
 before " - " is an artist in music.db and the request's artist is that same
 artist (by name, synonym or Latin form) or one music.db doesn't know, the
 review offers "Add it as Бумбокс - Твiй на 100%" first, and the "already in

@@ -1630,7 +1630,7 @@ GENERIC_TOPIC_CHANNELS = {"release", "various artists"}
 
 # Record labels' YouTube channels (normalize()d names), never a song's artist:
 # a song request carrying one as its artist is read from the video's title
-# instead (inbox_song_requests.is_label_channel(), which also takes any
+# instead (song_request_readings.is_label_channel(), which also takes any
 # "... Records" / "... Entertainment" channel; 2026-12-11: earMUSIC)
 RECORD_LABEL_CHANNELS = {
     "earmusic", "nuclear blast", "century media", "napalm", "spinefarm", "metal blade", "roadrunner",

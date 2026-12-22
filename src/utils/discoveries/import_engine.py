@@ -1,6 +1,7 @@
 import re
 import time
 import unicodedata
+from heapq import heappop, heappush
 from utils.common.title_patterns import YEAR
 
 from utils.database.datatables import Song, Artist
@@ -9,7 +10,7 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 
 from utils.common.debug import slog, mlog
 from utils.common import trace
-from utils.database.database_getter import ArtistPool, get_artists_from_db_session, get_songs_from_db_session
+from utils.database.database_getter import EAGER_ADDITIONAL_ARTISTS, ArtistPool, get_artists_from_db_session, get_songs_from_db_session
 from utils.database.datatables import artist_categories
 from utils.database.database_management import add_db_entry
 from utils.common.text_utils import normalize, check_spelling, spelling_lookup_failed, similarity, are_artists_entries_similar, scaled_similarity_threshold, remove_brackets, strip_track_number_prefix, similarity_at_least, strip_trailing_feat, is_blacklisted_album, title_spelling_variant
@@ -39,7 +40,7 @@ from utils.common.output import REVIEW_WIDTH, review_header, show, styled
 import questionary
 from utils.ui.prompts import ask_yes_no
 from sqlalchemy import func, or_
-from sqlalchemy.orm import object_session
+from sqlalchemy.orm import object_session, selectinload
 from utils.database.additional_videos import apply_video_links, plan_video_links
 from config.constants import ADDITIONAL_VIDEO_IMPORT
 
@@ -589,22 +590,22 @@ def create_song_entry(metadata: dict, artist_obj: Artist, session=None, title: s
     # "Boję się (Live)": a version, titled without the marker, of the artist's
     # "Boję się" when there is one - kept apart from it when matching. Not a
     # mix's name: "... Mix" on a whole mix is its title, no remix
-    from sqlalchemy.orm import object_session
+    from sqlalchemy.orm import object_session, selectinload
     from utils.database.versions import mark_new_song_version
     if not metadata.full_album:
         mark_new_song_version(object_session(new_song_obj), new_song_obj, metadata.duration_s)
     if metadata.project:
-        from sqlalchemy.orm import object_session
+        from sqlalchemy.orm import object_session, selectinload
         from utils.database.projects import project_named, set_song_project
         set_song_project([new_song_obj], project_named(object_session(new_song_obj), metadata.project))
     if metadata.covered_artist:
-        from sqlalchemy.orm import object_session
+        from sqlalchemy.orm import object_session, selectinload
         from utils.database.covers import mark_cover_of
         if normalize(metadata.covered_artist) != normalize(artist_obj.name):
             mark_cover_of(object_session(new_song_obj), new_song_obj, metadata.covered_artist)
     # A caller that split "Title ft. X" off its title (song requests) names X here
     if metadata.feat_artists:
-        from sqlalchemy.orm import object_session
+        from sqlalchemy.orm import object_session, selectinload
         from utils.database.artist_splitting import split_joined_feat_names
         from utils.database.song_duplicates import credit_feat_artists
         # "ft. Madison Beer and Kim Petras": two guests, when they're known artists
@@ -938,14 +939,12 @@ class LocalSongMatcher:
     looked up by title instead, among songs whose artist resembles the
     tag's.
 
-    `load_artists_once`: the artist search's fallback filters an
-    ArtistPool made at the start instead of every artist per name - for a
-    read-only pass over many files (the library index); an artist added
-    meanwhile is then found only by its exact name or the SQL search."""
+    The artist search's fallback filters one ArtistPool instead of
+    loading every artist per name."""
 
-    def __init__(self, session, load_artists_once: bool = False):
+    def __init__(self, session):
         self.session = session
-        self._artist_pool = ArtistPool(session) if load_artists_once else None
+        self._artist_pool = ArtistPool(session)
         self._artists = {}
         self._twins = {}  # name -> and_word_twins()
         self._songs = {}
@@ -1152,16 +1151,30 @@ class LocalSongMatcher:
         if not readings:
             return []
         if self._scoring is None:
-            self._scoring = [(song, self._title_forms(song)) for song in self.session.query(Song).all()]
+            # Their artists too: _known_artists() asks for every song's, one query each otherwise
+            self._scoring = [(song, self._title_forms(song)) for song in self.session.query(Song).options(
+                selectinload(Song.artist), EAGER_ADDITIONAL_ARTISTS).all()]
         allowed = set(map(id, songs_for_entry([song for song, _ in self._scoring],
                                                metadata.title, metadata.duration_s, metadata.project,
                                                metadata.is_cover)))
         with_reading, as_tagged = self._with_reading(metadata), self._wanted(metadata)
-        scored = [(song, score) for song, forms in self._scoring
-                  if id(song) in allowed
-                  and (score := max(self._credited_score(with_reading, forms, song, min_score),
-                                    self._run_together_score(as_tagged, forms, song, min_score),
-                                    *(self._score(*w, forms, song, min_score) for w in readings))) >= min_score]
+        scored, best = [], []  # best: a heap of the `limit` highest scores
+        floor, weight = min_score, FILE_MATCH_SCORE_TITLE_WEIGHT
+        for song, forms in self._scoring:
+            if id(song) not in allowed:
+                continue
+            score = max(self._credited_score(with_reading, forms, song, floor),
+                        self._run_together_score(as_tagged, forms, song, floor),
+                        *(self._score(*w, forms, song, floor) for w in readings))
+            if score < min_score:
+                continue
+            scored.append((song, score))
+            heappush(best, score)
+            if len(best) > limit:
+                heappop(best)
+                # A title too far off to reach `best` even with the artist
+                # right isn't compared in full
+                floor = max(min_score, (best[0] - (1 - weight)) / weight - 1e-9)
         scored.sort(key=lambda pair: (-pair[1], pair[0].id))
         return scored[:limit]
 
@@ -1546,7 +1559,7 @@ def _credit_found_song(song: Song, metadata) -> None:
     """Credit the entry's featured artists (moved out of its title) to `song`,
     a song the import found already there, when it lacks them; caller commits."""
     if metadata.feat_artists:
-        from sqlalchemy.orm import object_session
+        from sqlalchemy.orm import object_session, selectinload
         from utils.database.song_duplicates import credit_feat_artists
         credit_feat_artists(object_session(song), song, metadata.feat_artists)
 
@@ -1630,6 +1643,211 @@ def _settle_song_conflicts(pending_conflicts: list, session, entries: dict | Non
     return added, skipped
 
 
+class _ImportBatch:
+    """One run of run_import_batch(): what it has added, skipped and left to
+    ask about at the end, stage by stage in the order run_import_batch()
+    calls them."""
+
+    def __init__(self, session, skipped):
+        self.session = session
+        self.added = []
+        self.entries = {}  # song id -> the SongEntry it came from, added or matched (ImportResult.entries)
+        self.skipped = list(skipped or [])  # (label, reason)
+        self.artist_conflicts = []
+        self.song_conflicts = []
+        self.deferred = []  # entries waiting for an artist conflict's answer
+        self.artist_cache = {}
+        self.timings = {}  # label -> seconds: total, artist, song
+        # Only artists created by this batch are offered for splitting at the
+        # end ("A feat. B" arriving as one new artist): one that already
+        # existed was matched as-is, so its name is a known artist
+        self.last_known_artist_id = session.query(func.max(Artist.id)).scalar() or 0
+
+    def process(self, metadata_list: list, what: str) -> None:
+        with trace.phase(f"Import {len(metadata_list)} {what}"):
+            for idx, metadata in enumerate(metadata_list, 1):
+                self._process(metadata, idx, len(metadata_list))
+                self.session.commit()
+
+    def _process(self, metadata: dict, idx: int, total: int) -> None:
+        metadata = as_entry(metadata)
+        calls_before = trace.snapshot()
+        linked_before = len(_LINKED_IN_BATCH)
+        entry_start = time.time()
+        label = _entry_label(metadata)
+        mlog(f"\n[{idx}/{total}] Processing: {label}")
+        outcome = self._add_entry(metadata, label)
+        if len(_LINKED_IN_BATCH) > linked_before:
+            outcome += ", YouTube link filled in"
+        # One line per entry (verbosity 1): what it became and what it cost
+        mlog(f"[Entry {idx}/{total}] \"{label}\" -> \"{metadata.artist}\" - \"{metadata.title}\": "
+             f"{outcome} - {time.time() - entry_start:.2f}s, {trace.describe(calls_before)}", trace.TRACE)
+
+    def _add_entry(self, metadata, label: str) -> str:
+        """Find or create the entry's artist and song; returns what it became, for the log."""
+        entry_start = time.time()
+
+        if not metadata.artist or not metadata.title:
+            self.skipped.append((label, "Missing artist or title"))
+            return "skipped, no artist or title"
+
+        print(f"{metadata.project}: " * bool(metadata.project) + f"{metadata.artist} - {metadata.title}")
+
+        if (main_song := find_song_of_main_artist(metadata)) is not None:
+            _found_existing_song(metadata, main_song, self.entries)
+            self.skipped.append((label, "Song already exists"))
+            self.timings[label] = {'total': time.time() - entry_start, 'artist': 0.0, 'song': 0.0}
+            return f"song exists, id {main_song.id} by its main artist (featuring {', '.join(metadata.feat_artists)})"
+
+        artist_start = time.time()
+        new_artist_obj, artist_is_pending = resolve_artist(metadata, self.artist_cache, self.artist_conflicts)
+        artist_time = time.time() - artist_start
+        mlog(f"  └─ Artist resolution: {artist_time:.3f}s")
+
+        if artist_is_pending:
+            mlog(f"  └─ Artist resolution deferred: similar artist needs review")
+            self.deferred.append(metadata)
+            self.timings[label] = {'total': time.time() - entry_start, 'artist': artist_time, 'song': 0.0}
+            print("##########")
+            print()
+            return f"artist deferred (similar artist, asked later), artist {artist_time:.2f}s"
+        artist_outcome = (f"new artist id {new_artist_obj.id}" if new_artist_obj.id > self.last_known_artist_id
+                          else f"artist id {new_artist_obj.id}")
+
+        song_start = time.time()
+        new_song_obj, is_pending = resolve_song(metadata, new_artist_obj, self.song_conflicts, self.entries)
+        song_time = time.time() - song_start
+        mlog(f"  └─ Song resolution: {song_time:.3f}s")
+
+        if is_pending:
+            mlog(f"  └─ Song resolution deferred: similar song needs review")
+            similar = self.song_conflicts[-1]["existing_song"]
+            song_outcome = f"song deferred (similar to id {similar.id} {similar.title!r}, asked later)"
+        elif new_song_obj:
+            self.added.append(new_song_obj)
+            song_outcome = f"new song id {new_song_obj.id}"
+        else:
+            self.skipped.append((label, "Song already exists"))
+            song_outcome = "song exists"
+
+        self.timings[label] = {'total': time.time() - entry_start, 'artist': artist_time, 'song': song_time}
+        mlog(f"  ⏱️  TOTAL for this entry: {self.timings[label]['total']:.3f}s")
+
+        print("##########")
+        print()
+        return f"{artist_outcome}, {song_outcome} (artist {artist_time:.2f}s, song {song_time:.2f}s)"
+
+    def review_artists(self) -> None:
+        """Ask about the similar artists queued on the way. Each name comes up
+        once, even when several entries share it (resolve_artist()'s
+        _PENDING_ARTIST), and its answer goes into artist_cache for them all."""
+        if self.artist_conflicts:
+            review_header(f"REVIEW: {len(self.artist_conflicts)} artist(s) found a similar match in the database")
+        for conflict in self.artist_conflicts:
+            conflict_metadata = as_entry(conflict["metadata"])
+            normalized_name = conflict["normalized_name"]
+            new_artist_name = conflict_metadata.artist
+
+            if conflict.get("same_name"):
+                resolved_artist = _pick_same_name_artist(conflict_metadata, conflict["candidate_artists"])
+                if resolved_artist is not None:
+                    self.artist_cache[normalized_name] = resolved_artist
+                print()
+                continue  # unanswered: its entries are left out below
+
+            resolved_artist = None
+            for candidate in conflict["candidate_artists"]:
+                show(f"Found similar artist {styled(candidate.name, 'blue')} but you were trying to add {styled(new_artist_name, 'green')}")
+                confirmation = ask_yes_no(
+                    "Do you wish to use the artist already in the database?", rule="import_existing_artist",
+                    about=f"{new_artist_name}: the artist already in the database, #{getattr(candidate, 'id', '?')} {candidate.name}",
+                    facts={"name_similarity": round(similarity(candidate.name, new_artist_name or ""), 3),
+                           "same_when_normalized": normalize(candidate.name) == normalize(new_artist_name)})
+                if confirmation:
+                    resolved_artist = candidate
+                    print("Found existing artist")
+                    break
+
+            if resolved_artist is None:
+                resolved_artist = Artist()
+                resolved_artist.name = new_artist_name
+                new_artist_origin = conflict_metadata.origin
+                if new_artist_origin:
+                    resolved_artist.origin = new_artist_origin
+                add_db_entry(resolved_artist)
+                self.session.commit()
+
+            # Unblocks every entry that shared this artist name (they all hit
+            # the artist_cache fast path in resolve_artist from here on).
+            self.artist_cache[normalized_name] = resolved_artist
+            print()
+
+    def add_deferred(self) -> None:
+        """The entries that waited for an artist: it's in artist_cache now. A
+        similar song is queued for review_songs()."""
+        for metadata in self.deferred:
+            artist, _ = resolve_artist(metadata, self.artist_cache, self.artist_conflicts)
+            if artist is None:
+                self.skipped.append((_entry_label(metadata), f"Several artists go by \"{as_entry(metadata).artist}\", none picked"))
+                continue
+            song, is_pending = resolve_song(metadata, artist, self.song_conflicts, self.entries)
+            self.session.commit()
+            if song and not is_pending:
+                self.added.append(song)
+            elif not is_pending:
+                self.skipped.append((_entry_label(metadata), "Song already exists"))
+
+    def review_songs(self) -> None:
+        """Ask about the similar songs queued by process() and add_deferred()."""
+        if self.song_conflicts:
+            review_header(f"REVIEW: {len(self.song_conflicts)} song(s) found a similar match in the database")
+            added, skipped = _settle_song_conflicts(self.song_conflicts, self.session, self.entries)
+            self.added += added
+            self.skipped += skipped
+
+    def split_new_artists(self) -> None:
+        new_artists = self.session.query(Artist).filter(Artist.id > self.last_known_artist_id).all()
+        if new_artists:
+            with trace.phase(f"Split joined names of {len(new_artists)} new artist(s)"):
+                review_artist_splits(new_artists)
+
+    def print_summary(self) -> None:
+        review_header("PERFORMANCE SUMMARY")
+        if self.timings:
+            total_time_all = sum(t['total'] for t in self.timings.values())
+            avg_time = total_time_all / len(self.timings)
+            max_time = max(t['total'] for t in self.timings.values())
+
+            print(f"Total time for all entries: {total_time_all:.3f}s")
+            print(f"Average time per entry: {avg_time:.3f}s")
+            print(f"Slowest entry: {max_time:.3f}s\n")
+
+            print("Per-entry breakdown:")
+            for label, times in sorted(self.timings.items(), key=lambda x: x[1]['total'], reverse=True):
+                print(f"  {label}")
+                print(f"    ├─ Artist:   {times['artist']:.3f}s")
+                print(f"    ├─ Song:     {times['song']:.3f}s")
+                print(f"    └─ TOTAL:    {times['total']:.3f}s")
+
+        # OPTIMIZATION: Show cache statistics
+        if _SPELL_CHECK_CACHE:
+            print(f"\n💾 Spell Check Cache Statistics:")
+            print(f"   Total cached entries: {len(_SPELL_CHECK_CACHE)}")
+            cache_keys = list(_SPELL_CHECK_CACHE.keys())
+            print(f"   Cache entries: {cache_keys[:5]}")
+            if len(cache_keys) > 5:
+                print(f"   ... and {len(cache_keys) - 5} more")
+
+        print()
+        print(MBStats.format_summary())
+        print("=" * REVIEW_WIDTH)
+        print(f"Skipped {len(self.skipped)} songs:")
+        for label, reason in self.skipped:
+            print(f"{label} (reason - {reason})")
+        print("\n##########\n\n")
+        print(f"\nDone! Added {len(self.added)}, updated {len(_LINKED_IN_BATCH)} (a YouTube link filled in).")
+
+
 def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries=None) -> "ImportResult":
     """Resolve/create DB entries for a batch of already-extracted metadata
     dicts, shared by every import source (mp3 tags, YouTube playlists, ...).
@@ -1662,268 +1880,30 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
     Returns an ImportResult: the added songs, plus the entry each added or
     found song came from.
     """
-    added_songs = []
-    # song id -> the SongEntry it came from, added or matched (ImportResult.entries)
-    entries = {}
-    skipped_songs = []
-    reason_for_skipping = []
-
-    if pre_skipped:
-        for label, reason in pre_skipped:
-            skipped_songs.append(label)
-            reason_for_skipping.append(reason)
-
-    pending_song_conflicts = []
-    pending_artist_conflicts = []
-    # Entries whose artist resolution was deferred - their song still needs
-    # resolving once the artist conflicts below are reviewed.
-    deferred_entries = []
-
-    # OPTIMIZATION: Cache for artists found in this import batch
-    artist_cache = {}
-
-    # Artists created by this batch are the only ones offered for splitting
-    # at the end ("A feat. B" arriving as one new artist); anything that
-    # already existed was matched as-is, so its name is a known artist.
     music_session, _ = open_and_set_global_database_sessions()
-    max_artist_id_before = music_session.query(func.max(Artist.id)).scalar() or 0
-
-    # Reset MusicBrainz counters so the summary at the end reflects this run only.
-    MBStats.reset()
-
-    added_count = 0
+    batch = _ImportBatch(music_session, pre_skipped)
+    MBStats.reset()  # the summary at the end is of this run only
     _LINKED_IN_BATCH.clear()
 
-    entry_timings = {}
-
-    def process_entry(metadata: dict, idx: int, total: int) -> None:
-        metadata = as_entry(metadata)
-        calls_before = trace.snapshot()
-        linked_before = len(_LINKED_IN_BATCH)
-        entry_start = time.time()
-        label = _entry_label(metadata)
-        mlog(f"\n[{idx}/{total}] Processing: {label}")
-        outcome = _process_entry(metadata, label)
-        if len(_LINKED_IN_BATCH) > linked_before:
-            outcome += ", YouTube link filled in"
-        # One line per entry (verbosity 1): what it became and what it cost
-        mlog(f"[Entry {idx}/{total}] \"{label}\" -> \"{metadata.artist}\" - \"{metadata.title}\": "
-             f"{outcome} - {time.time() - entry_start:.2f}s, {trace.describe(calls_before)}", trace.TRACE)
-
-    def _process_entry(metadata: dict, label: str) -> str:
-        nonlocal added_count
-        metadata = as_entry(metadata)
-        entry_start = time.time()
-
-        if not metadata.artist or not metadata.title:
-            skipped_songs.append(label)
-            reason_for_skipping.append("Missing artist or title")
-            return "skipped, no artist or title"
-
-        print(f"{metadata.project}: " * bool(metadata.project) + f"{metadata.artist} - {metadata.title}")
-
-        if (main_song := find_song_of_main_artist(metadata)) is not None:
-            _found_existing_song(metadata, main_song, entries)
-            skipped_songs.append(label)
-            reason_for_skipping.append("Song already exists")
-            entry_timings[label] = {'total': time.time() - entry_start, 'artist': 0.0, 'song': 0.0}
-            return f"song exists, id {main_song.id} by its main artist (featuring {', '.join(metadata.feat_artists)})"
-
-        artist_start = time.time()
-        new_artist_obj, artist_is_pending = resolve_artist(metadata, artist_cache, pending_artist_conflicts)
-        artist_time = time.time() - artist_start
-        mlog(f"  └─ Artist resolution: {artist_time:.3f}s")
-
-        if artist_is_pending:
-            mlog(f"  └─ Artist resolution deferred: similar artist needs review")
-            deferred_entries.append(metadata)
-            entry_timings[label] = {'total': time.time() - entry_start, 'artist': artist_time, 'song': 0.0}
-            print("##########")
-            print()
-            return f"artist deferred (similar artist, asked later), artist {artist_time:.2f}s"
-        artist_outcome = (f"new artist id {new_artist_obj.id}" if new_artist_obj.id > max_artist_id_before
-                          else f"artist id {new_artist_obj.id}")
-
-        song_start = time.time()
-        new_song_obj, is_pending = resolve_song(metadata, new_artist_obj, pending_song_conflicts, entries)
-        song_time = time.time() - song_start
-        mlog(f"  └─ Song resolution: {song_time:.3f}s")
-
-        if is_pending:
-            mlog(f"  └─ Song resolution deferred: similar song needs review")
-            similar = pending_song_conflicts[-1]["existing_song"]
-            song_outcome = f"song deferred (similar to id {similar.id} {similar.title!r}, asked later)"
-        elif new_song_obj:
-            added_count += 1
-            added_songs.append(new_song_obj)
-            song_outcome = f"new song id {new_song_obj.id}"
-        else:
-            skipped_songs.append(label)
-            reason_for_skipping.append("Song already exists")
-            song_outcome = "song exists"
-
-        entry_timings[label] = {'total': time.time() - entry_start, 'artist': artist_time, 'song': song_time}
-        mlog(f"  ⏱️  TOTAL for this entry: {entry_timings[label]['total']:.3f}s")
-
-        print("##########")
-        print()
-        return f"{artist_outcome}, {song_outcome} (artist {artist_time:.2f}s, song {song_time:.2f}s)"
-
-    with trace.phase(f"Import {len(metadata_list)} entry(ies)"):
-        for idx, metadata in enumerate(metadata_list, 1):
-            process_entry(metadata, idx, len(metadata_list))
-            music_session.commit()
-
+    batch.process(metadata_list, "entry(ies)")
     if late_entries:
-        extra_metadata_list, extra_skipped = late_entries()
-        for label, reason in extra_skipped or []:
-            skipped_songs.append(label)
-            reason_for_skipping.append(reason)
-        with trace.phase(f"Import {len(extra_metadata_list or [])} held-back entry(ies)"):
-            for idx, metadata in enumerate(extra_metadata_list or [], 1):
-                process_entry(metadata, idx, len(extra_metadata_list))
-                music_session.commit()
+        held_back, extra_skipped = late_entries()
+        batch.skipped += extra_skipped or []
+        batch.process(held_back or [], "held-back entry(ies)")
 
     # The reviews below wait for answers: their phases include that time
     reviews = trace.start_phase("Reviews after the import (includes waiting for answers)")
-
-    # Now that every entry has been processed, go through the ambiguous-artist
-    # matches that were queued along the way and ask about each one in a
-    # single batch, instead of interrupting the import every time one came
-    # up. Each normalized artist name only appears once here even if several
-    # entries shared it (see the artist_cache / _PENDING_ARTIST check in
-    # resolve_artist).
-    if pending_artist_conflicts:
-        review_header(f"REVIEW: {len(pending_artist_conflicts)} artist(s) found a similar match in the database")
-        for conflict in pending_artist_conflicts:
-            conflict_metadata = as_entry(conflict["metadata"])
-            normalized_name = conflict["normalized_name"]
-            new_artist_name = conflict_metadata.artist
-
-            if conflict.get("same_name"):
-                resolved_artist = _pick_same_name_artist(conflict_metadata, conflict["candidate_artists"])
-                if resolved_artist is not None:
-                    artist_cache[normalized_name] = resolved_artist
-                print()
-                continue  # unanswered: its entries are left out below
-
-            resolved_artist = None
-            for candidate in conflict["candidate_artists"]:
-                show(f"Found similar artist {styled(candidate.name, 'blue')} but you were trying to add {styled(new_artist_name, 'green')}")
-                confirmation = ask_yes_no(
-                    "Do you wish to use the artist already in the database?", rule="import_existing_artist",
-                    about=f"{new_artist_name}: the artist already in the database, #{getattr(candidate, 'id', '?')} {candidate.name}",
-                    facts={"name_similarity": round(similarity(candidate.name, new_artist_name or ""), 3),
-                           "same_when_normalized": normalize(candidate.name) == normalize(new_artist_name)})
-                if confirmation:
-                    resolved_artist = candidate
-                    print("Found existing artist")
-                    break
-
-            if resolved_artist is None:
-                resolved_artist = Artist()
-                resolved_artist.name = new_artist_name
-                new_artist_origin = conflict_metadata.origin
-                if new_artist_origin:
-                    resolved_artist.origin = new_artist_origin
-                add_db_entry(resolved_artist)
-                music_session.commit()
-
-            # Unblocks every entry that shared this artist name (they all hit
-            # the artist_cache fast path in resolve_artist from here on).
-            artist_cache[normalized_name] = resolved_artist
-            print()
-
-    # Every entry that got deferred because of an artist conflict can now
-    # resolve its artist from the cache (instant - see above) and its song. A
-    # similar song for one of these still gets queued below rather than asked
-    # right away.
-    for deferred_metadata in deferred_entries:
-        deferred_artist_obj, _ = resolve_artist(deferred_metadata, artist_cache, pending_artist_conflicts)
-        if deferred_artist_obj is None:
-            skipped_songs.append(_entry_label(deferred_metadata))
-            reason_for_skipping.append(f"Several artists go by \"{as_entry(deferred_metadata).artist}\", none picked")
-            continue
-        deferred_song_obj, deferred_is_pending = resolve_song(deferred_metadata, deferred_artist_obj,
-                                                              pending_song_conflicts, entries)
-        music_session.commit()
-        if deferred_is_pending:
-            continue
-        elif deferred_song_obj:
-            added_count = added_count + 1
-            added_songs.append(deferred_song_obj)
-        else:
-            skipped_songs.append(_entry_label(deferred_metadata))
-            reason_for_skipping.append("Song already exists")
-
-    # Finally, go through the similar-song matches that were queued along the
-    # way (both from the main loop and from the deferred entries above) and
-    # ask about each one in a single batch, instead of interrupting the
-    # import every time one came up.
-    if pending_song_conflicts:
-        review_header(f"REVIEW: {len(pending_song_conflicts)} song(s) found a similar match in the database")
-        new_songs, skipped = _settle_song_conflicts(pending_song_conflicts, music_session, entries)
-        added_count += len(new_songs)
-        added_songs += new_songs
-        for label, reason in skipped:
-            skipped_songs.append(label)
-            reason_for_skipping.append(reason)
-
-    new_artists = music_session.query(Artist).filter(Artist.id > max_artist_id_before).all()
-    if new_artists:
-        with trace.phase(f"Split joined names of {len(new_artists)} new artist(s)"):
-            review_artist_splits(new_artists)
-
+    batch.review_artists()
+    batch.add_deferred()
+    batch.review_songs()
+    batch.split_new_artists()
     # A new song whose album title another artist already uses was left
     # without an album row (utils/database/albums.py) - settle those now
     with trace.phase("Albums shared with other artists"):
-        offer_album_resolution(added_songs)
+        offer_album_resolution(batch.added)
     reviews.end()
-    mlog(f"[Import] done: {added_count} added, {len(_LINKED_IN_BATCH)} linked to a video, "
-         f"{len(skipped_songs)} skipped; {MBStats.format_summary()}".replace("\n", " |"), trace.TRACE)
-
-    # Print timing summary
-    review_header("PERFORMANCE SUMMARY")
-    if entry_timings:
-        total_time_all = sum(t['total'] for t in entry_timings.values())
-        avg_time = total_time_all / len(entry_timings)
-        max_time = max(t['total'] for t in entry_timings.values())
-
-        print(f"Total time for all entries: {total_time_all:.3f}s")
-        print(f"Average time per entry: {avg_time:.3f}s")
-        print(f"Slowest entry: {max_time:.3f}s\n")
-
-        print("Per-entry breakdown:")
-        for label, times in sorted(entry_timings.items(), key=lambda x: x[1]['total'], reverse=True):
-            print(f"  {label}")
-            print(f"    ├─ Artist:   {times['artist']:.3f}s")
-            print(f"    ├─ Song:     {times['song']:.3f}s")
-            print(f"    └─ TOTAL:    {times['total']:.3f}s")
-
-    # OPTIMIZATION: Show cache statistics
-    if _SPELL_CHECK_CACHE:
-        print(f"\n💾 Spell Check Cache Statistics:")
-        print(f"   Total cached entries: {len(_SPELL_CHECK_CACHE)}")
-        cache_keys = list(_SPELL_CHECK_CACHE.keys())
-        print(f"   Cache entries: {cache_keys[:5]}")
-        if len(cache_keys) > 5:
-            print(f"   ... and {len(cache_keys) - 5} more")
-
-    # Persist the disk-backed spell-check cache and report MusicBrainz traffic.
+    mlog(f"[Import] done: {len(batch.added)} added, {len(_LINKED_IN_BATCH)} linked to a video, "
+         f"{len(batch.skipped)} skipped; {MBStats.format_summary()}".replace("\n", " |"), trace.TRACE)
     spellcheck_cache.save()
-    print()
-    print(MBStats.format_summary())
-
-    print("=" * REVIEW_WIDTH)
-
-    print(f"Skipped {len(skipped_songs)} songs:")
-    for s_s, reason in zip(skipped_songs, reason_for_skipping):
-        print(f"{s_s} (reason - {reason})")
-    print()
-    print("##########")
-    print()
-    print()
-
-    print(f"\nDone! Added {added_count}, updated {len(_LINKED_IN_BATCH)} (a YouTube link filled in).")
-    sorted_songs = sorted(added_songs, key=lambda song: (song.artist.name, song.title))
-    return ImportResult(sorted_songs, entries)
+    batch.print_summary()
+    return ImportResult(sorted(batch.added, key=lambda song: (song.artist.name, song.title)), batch.entries)

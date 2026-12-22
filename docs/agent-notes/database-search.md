@@ -45,13 +45,12 @@ candidates, words, get_field)`. Any new fallback-filtering call site in this fil
 should call it, not re-inline the word/casefold loop.
 
 The one sanctioned twin is `ArtistPool.matching()` (same rule, fields normalized
-once): the artist fallback loads and normalizes all ~4k artists per call, ~90 ms,
-which made the library index's rematch of a few hundred unmatched files take
-~30 s. A caller doing a read-only pass over many names passes
-`artist_pool=ArtistPool(session)` (`LocalSongMatcher(load_artists_once=True)`;
-only `files_index.scan_library()` so far). It is a snapshot, so it stays off in
-interactive flows (folder playlist, cover import), where an artist added
-mid-run must still be found by the fallback. Change the filter rule in both.
+once): without it the artist fallback loads and normalizes every artist per call
+(~250 ms with 4.7k artists), which was most of the time of reviewing requests and
+matching folders. `LocalSongMatcher` always has one; another caller looking up many
+names passes `artist_pool=ArtistPool(session)`. It reads the artists at its first
+lookup and again once their number or highest id changed, so one added mid-run is
+found; only a rename mid-run is missed by the fallback. Change the filter rule in both.
 
 ## "artist name" and "name" searches also match synonyms
 

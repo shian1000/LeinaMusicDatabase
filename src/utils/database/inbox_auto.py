@@ -91,25 +91,22 @@ from utils.database.inbox_requests import (
     finish_request_files,
     now_iso,
     package_entry,
-    reject_request_file,
+    set_aside_unreadable,
     save_case_checks,
 )
 from utils.database.inbox_album_requests import collect_album_request_cases
 from utils.database.lyrics_offsets import settle_lyrics_offsets
 from utils.database.recording_trims import settle_recording_trims
 from utils.database.inbox_song_requests import (
-    TitleIndex,
-    artist_as_musicbrainz_spells,
-    collect_song_request_cases,
+    RequestLookups,
     VideoCheck,
+    collect_song_request_cases,
     mark_song_added,
     unplayable_videos,
-    same_title_other_artist,
-    song_request_facts,
-    title_as_musicbrainz_spells,
-    twin_of_added_song,
     videos_saved_text,
 )
+from utils.database.song_request_facts import same_title_other_artist, song_request_facts, twin_of_added_song
+from utils.database.song_request_musicbrainz import artist_as_musicbrainz_spells, title_as_musicbrainz_spells
 from utils.database.song_artists import additional_artist_role, song_artist_label
 
 
@@ -381,10 +378,8 @@ def _sender_of(case, senders: dict) -> str | None:
 
 
 def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) -> None:
-    for request in [r for r in requests if r.error]:
-        reject_request_file(request)
-        result.rejected.append(request)
-    requests = [r for r in requests if not r.error]
+    requests, rejected = set_aside_unreadable(requests)
+    result.rejected += [request for request, _ in rejected]
     senders = {r.name: r.sender for r in requests}
     granted = {}
 
@@ -469,7 +464,8 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
 
     # A video that doesn't play is never saved as a song's (2026-12-11:
     # PocketMonstersMusic's "UNPLAYABLE" uploads became six songs' links)
-    song_cases = collect_song_request_cases(session, requests, video_check=VideoCheck())
+    lookups = RequestLookups(session)
+    song_cases = collect_song_request_cases(session, requests, lookups, video_check=VideoCheck())
     session.commit()  # the videos of requested songs found in the database
     for case in song_cases:
         if any(case.videos_saved):
@@ -486,7 +482,7 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
                         f"{', '.join(case.videos_unplayable)} not saved - it doesn't play (remembered as bad)",
                 "files": sorted({r.file_name for r in case.reports}),
             })
-    _add_requested_songs(session, [c for c in song_cases if c.pending], senders, may, result)
+    _add_requested_songs(session, [c for c in song_cases if c.pending], lookups, senders, may, result)
 
     # Whole albums are always the owner's to fetch (inbox_album_requests.py)
     album_cases = collect_album_request_cases(session, requests)
@@ -536,7 +532,7 @@ def _raw_request_hold(session, case, artist: str, title: str, rule: str) -> str 
     return None
 
 
-def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoResult) -> None:
+def _add_requested_songs(session, cases: list, lookups: RequestLookups, senders: dict, may, result: AutoResult) -> None:
     """The songs one of the owner's rules for "song_request" takes, added
     through the import with nobody to ask (its questions about a similar
     song or artist answered by the owner's rules for them, else no - a new
@@ -549,11 +545,10 @@ def _add_requested_songs(session, cases: list, senders: dict, may, result: AutoR
             case.auto_note = ("adding a song waits for your approval (or a rule of yours in "
                               "Settings -> Automation -> My rules)")
         return
-    from utils.discoveries.import_engine import LocalSongMatcher, run_import_batch, same_name_artists
+    from utils.discoveries.import_engine import run_import_batch, same_name_artists
     from utils.ui.prompts import unattended
 
-    matcher = LocalSongMatcher(session)
-    titles = TitleIndex(session)
+    matcher, titles = lookups.matcher, lookups.titles
     taken = []
     for case in cases:
         artist, title = case.suggested or (case.latest.artist, case.latest.title)

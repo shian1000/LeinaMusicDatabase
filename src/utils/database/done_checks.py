@@ -187,6 +187,13 @@ def mark_done(step: str, ids, kind: str = DONE_CHECK_SONG, session=None) -> None
     _queue(("mark", step, kind, sorted({i for i in ids if i is not None})), session)
 
 
+def mark_nothing_to_ask(step: str, session, checked: set[int], asked: set[int], *conditions) -> None:
+    """`step` looked at the whole catalog (music `session`, only the songs
+    meeting `conditions`): the songs it has no question about are done. `asked`:
+    those it asks about now; `checked`: done already (done_ids())."""
+    mark_done(step, {i for (i,) in session.query(Song.id).filter(*conditions)} - checked - asked)
+
+
 def forget(ids, kind: str = DONE_CHECK_SONG, step: str | None = None, session=None) -> None:
     """The marks of `ids` - of `step`, or every step - gone at the commit."""
     _queue(("forget", step, kind, sorted({i for i in ids if i is not None})), session)

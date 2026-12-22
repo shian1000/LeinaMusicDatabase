@@ -10,7 +10,7 @@ from utils.common.version_names import READING_RULES, read_version, title_with_v
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
 from utils.common.decision_log import plain
-from utils.database.done_checks import Question, done_ids, fingerprint, forget, forget_when_changed, mark_done
+from utils.database.done_checks import Question, done_ids, fingerprint, forget, forget_when_changed, mark_done, mark_nothing_to_ask
 from utils.database.versions import apply_version_proposal, find_versions, original_of, set_version
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, decided, tick_items
@@ -49,8 +49,7 @@ def review_versions() -> None:
     proposals = find_versions(session, checked)
     # The songs with nothing to ask about are done (checks.db)
     asked = {proposal.song.id for proposal in proposals}
-    mark_done("versions", [song_id for (song_id,) in session.query(Song.id)
-                           if song_id not in checked and song_id not in asked])
+    mark_nothing_to_ask("versions", session, checked, asked)
     if not proposals:
         submit_global_database_session()
         say("No new versions found by their titles.")

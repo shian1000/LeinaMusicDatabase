@@ -64,9 +64,10 @@ import json
 import os
 import re
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from sqlalchemy import event, or_
 from sqlalchemy.orm import object_session
@@ -290,6 +291,53 @@ class RequestFile:
         return match.group("user") if match else None
 
 
+class NamedRequestCase:
+    """What a song's and an album's requests share (inbox_song_requests.
+    SongRequestCase, inbox_album_requests.AlbumRequestCase): `reports`
+    naming the same one, and the `status`."""
+    TITLE_FIELD: str  # the report's field naming it: "title" / "album"
+    SOURCE_LABELS: dict
+
+    @property
+    def pending(self) -> bool:
+        return self.status == OPEN
+
+    @property
+    def latest(self):
+        """The newest report (its spelling is shown and suggested)."""
+        def when(report):
+            t = parse_time(report.requested_at)
+            return t.timestamp() if t else float("-inf")
+        return max(self.reports, key=when)
+
+    def _first(self, attribute):
+        """The newest report's value, else any report's."""
+        for report in [self.latest, *self.reports]:
+            value = getattr(report, attribute)
+            if value not in (None, ""):
+                return value
+        return None
+
+    @property
+    def sources(self) -> list[str]:
+        return list(dict.fromkeys(self.SOURCE_LABELS.get(r.source, r.source) for r in self.reports))
+
+    def decide(self, decision: str, session=None, **extra) -> None:
+        """Settle the case, `decision` (and `extra`) kept with the names it was asked by."""
+        field_name, latest = self.TITLE_FIELD, self.latest
+        name = getattr(latest, field_name)
+        save_decision(self.key, {
+            "decision": decision,
+            "artist": latest.artist,
+            field_name: name,
+            "decided_at": now_iso(),
+            "files": sorted({r.file_name for r in self.reports if r.file_name}),
+            **extra,
+        }, session)
+        self.status = DECIDED
+        mlog(f"Inbox request: {self.key.partition(':')[0]} {latest.artist} - {name} -> {decision}")
+
+
 @dataclass
 class Replacement:
     video_id: str
@@ -483,6 +531,53 @@ def trim_report_problem(report: RecordingTrimReport) -> str | None:
                         report.duration_ms, report.set_at)
 
 
+def _offset_problem(request: "RequestFile", report: LyricsOffsetReport) -> str | None:
+    if not offset_report_readable(report):
+        return " has an unreadable row"
+    if report.recording_kind not in RECORDING_KINDS:
+        # A later kind of recording: kept for the version that knows it
+        request.unknown_tables.append(f"{LYRICS_OFFSETS_TABLE} ({report.recording_kind})")
+    return None
+
+
+def _trim_problem(request: "RequestFile", report: RecordingTrimReport) -> str | None:
+    problem = trim_report_problem(report)
+    return f": {problem}" if problem else None
+
+
+@dataclass(frozen=True)
+class _RequestTable:
+    """How one table of a request file is read: its columns are `report`'s
+    fields after file_name, in that order."""
+    name: str
+    into: str  # the RequestFile list its rows go to
+    report: type
+    optional: tuple = ()  # columns a file may lack (read as NULL)
+    ids: tuple = ()  # columns _with_ids() reads as whole numbers
+    problem: Callable | None = None  # (request, report) -> what makes the file unreadable
+
+    @property
+    def columns(self) -> list[str]:
+        return [f.name for f in fields(self.report)][1:]
+
+
+_REQUEST_TABLES = (
+    _RequestTable(DEAD_LINKS_TABLE, "dead_links", DeadLinkReport, ids=("song_id",), optional=(
+        "replacement_video_id", "replacement_title", "replacement_channel", "replacement_found_at")),
+    _RequestTable(FIELD_CORRECTIONS_TABLE, "field_corrections", FieldCorrection, ids=("row_id", "song_id")),
+    _RequestTable(FOUND_LINKS_TABLE, "found_links", FoundLinkReport, ids=("song_id",),
+                  optional=("video_title", "video_channel")),
+    _RequestTable(SONG_REQUESTS_TABLE, "song_requests", SongRequestReport, optional=(
+        "artist", "album", "year", "duration_s", "youtube_video_id", "spotify_track_id")),
+    _RequestTable(ALBUM_REQUESTS_TABLE, "album_requests", AlbumRequestReport,
+                  optional=("year", "spotify_album_id", "youtube_playlist_id")),
+    _RequestTable(LYRICS_OFFSETS_TABLE, "lyrics_offsets", LyricsOffsetReport, ids=("song_id", "offset_ms", "lrclib_id"),
+                  optional=("song_id", "artist", "lrclib_id"), problem=_offset_problem),
+    _RequestTable(RECORDING_TRIMS_TABLE, "recording_trims", RecordingTrimReport, ids=("song_id",),
+                  optional=("song_id", "artist", "start_ms", "end_ms", "duration_ms"), problem=_trim_problem),
+)
+
+
 def read_request_file(path: Path) -> RequestFile:
     """Read one request file without changing it. Never raises for a bad file:
     RequestFile.error says what's wrong."""
@@ -496,109 +591,7 @@ def read_request_file(path: Path) -> RequestFile:
         request.error = f"can't open: {exc}"
         return request
     try:
-        tables = [row[0] for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-        if "request" not in tables:
-            request.error = "no request table"
-            return request
-        rows = conn.execute("SELECT format, created_at, user_name, app FROM request").fetchall()
-        if len(rows) != 1:
-            request.error = f"request table has {len(rows)} rows, expected 1"
-            return request
-        request.format, request.created_at, request.user_name, request.app = rows[0]
-        request.unknown_tables = sorted(t for t in tables
-                                         if t not in KNOWN_TABLES and t not in PLATFORM_TABLES)
-        if request.format != PHONE_REQUEST_FORMAT:
-            return request
-        if DEAD_LINKS_TABLE in tables:
-            wanted = ["song_id", "title", "artist", "dead_video_id", "detected_at",
-                      "replacement_video_id", "replacement_title", "replacement_channel",
-                      "replacement_found_at"]
-            have = _columns(conn, DEAD_LINKS_TABLE)
-            missing = [c for c in wanted[:5] if c not in have]
-            if missing:
-                request.error = f"{DEAD_LINKS_TABLE} lacks {', '.join(missing)}"
-                return request
-            select = ", ".join(c if c in have else "NULL" for c in wanted)
-            for row in conn.execute(f"SELECT {select} FROM {DEAD_LINKS_TABLE}"):
-                request.dead_links.append(DeadLinkReport(path.name, *_with_ids(row, [0], DEAD_LINKS_TABLE, wanted)))
-        if FIELD_CORRECTIONS_TABLE in tables:
-            wanted = ["table_name", "row_id", "column_name", "old_value", "new_value",
-                      "song_id", "title", "artist", "corrected_at"]
-            missing = [c for c in wanted if c not in _columns(conn, FIELD_CORRECTIONS_TABLE)]
-            if missing:
-                request.error = f"{FIELD_CORRECTIONS_TABLE} lacks {', '.join(missing)}"
-                return request
-            for row in conn.execute(f"SELECT {', '.join(wanted)} FROM {FIELD_CORRECTIONS_TABLE}"):
-                request.field_corrections.append(
-                    FieldCorrection(path.name, *_with_ids(row, [1, 5], FIELD_CORRECTIONS_TABLE, wanted)))
-        if FOUND_LINKS_TABLE in tables:
-            wanted = ["song_id", "title", "artist", "video_id", "video_title", "video_channel", "found_at"]
-            have = _columns(conn, FOUND_LINKS_TABLE)
-            missing = [c for c in wanted if c not in have and c not in ("video_title", "video_channel")]
-            if missing:
-                request.error = f"{FOUND_LINKS_TABLE} lacks {', '.join(missing)}"
-                return request
-            select = ", ".join(c if c in have else "NULL" for c in wanted)
-            for row in conn.execute(f"SELECT {select} FROM {FOUND_LINKS_TABLE}"):
-                request.found_links.append(FoundLinkReport(path.name, *_with_ids(row, [0], FOUND_LINKS_TABLE, wanted)))
-        if SONG_REQUESTS_TABLE in tables:
-            wanted = ["title", "artist", "album", "year", "duration_s", "youtube_video_id",
-                      "spotify_track_id", "source", "requested_at"]
-            required = ["title", "source", "requested_at"]
-            have = _columns(conn, SONG_REQUESTS_TABLE)
-            missing = [c for c in required if c not in have]
-            if missing:
-                request.error = f"{SONG_REQUESTS_TABLE} lacks {', '.join(missing)}"
-                return request
-            select = ", ".join(c if c in have else "NULL" for c in wanted)
-            for row in conn.execute(f"SELECT {select} FROM {SONG_REQUESTS_TABLE}"):
-                request.song_requests.append(SongRequestReport(path.name, *row))
-        if ALBUM_REQUESTS_TABLE in tables:
-            wanted = ["artist", "album", "year", "spotify_album_id", "youtube_playlist_id", "source",
-                      "requested_at"]
-            have = _columns(conn, ALBUM_REQUESTS_TABLE)
-            missing = [c for c in ("artist", "album", "source", "requested_at") if c not in have]
-            if missing:
-                request.error = f"{ALBUM_REQUESTS_TABLE} lacks {', '.join(missing)}"
-                return request
-            select = ", ".join(c if c in have else "NULL" for c in wanted)
-            for row in conn.execute(f"SELECT {select} FROM {ALBUM_REQUESTS_TABLE}"):
-                request.album_requests.append(AlbumRequestReport(path.name, *row))
-        if LYRICS_OFFSETS_TABLE in tables:
-            wanted = ["song_id", "title", "artist", "recording_kind", "recording_id", "offset_ms", "synced_hash",
-                      "lrclib_id", "set_at"]
-            have = _columns(conn, LYRICS_OFFSETS_TABLE)
-            missing = [c for c in wanted if c not in have and c not in ("song_id", "artist", "lrclib_id")]
-            if missing:
-                request.error = f"{LYRICS_OFFSETS_TABLE} lacks {', '.join(missing)}"
-                return request
-            select = ", ".join(c if c in have else "NULL" for c in wanted)
-            for row in conn.execute(f"SELECT {select} FROM {LYRICS_OFFSETS_TABLE}"):
-                report = LyricsOffsetReport(path.name, *_with_ids(row, [0, 5, 7], LYRICS_OFFSETS_TABLE, wanted))
-                if not offset_report_readable(report):
-                    request.error = f"{LYRICS_OFFSETS_TABLE} has an unreadable row"
-                    return request
-                if report.recording_kind not in RECORDING_KINDS:
-                    # A later kind of recording: kept for the version that knows it
-                    request.unknown_tables.append(f"{LYRICS_OFFSETS_TABLE} ({report.recording_kind})")
-                request.lyrics_offsets.append(report)
-        if RECORDING_TRIMS_TABLE in tables:
-            wanted = ["song_id", "title", "artist", "recording_kind", "recording_id", "start_ms", "end_ms",
-                      "duration_ms", "set_at"]
-            have = _columns(conn, RECORDING_TRIMS_TABLE)
-            missing = [c for c in ("title", "recording_kind", "recording_id", "set_at") if c not in have]
-            if missing:
-                request.error = f"{RECORDING_TRIMS_TABLE} lacks {', '.join(missing)}"
-                return request
-            select = ", ".join(c if c in have else "NULL" for c in wanted)
-            for row in conn.execute(f"SELECT {select} FROM {RECORDING_TRIMS_TABLE}"):
-                report = RecordingTrimReport(path.name, *_with_ids(row, [0], RECORDING_TRIMS_TABLE, wanted))
-                problem = trim_report_problem(report)
-                if problem:
-                    request.error = f"{RECORDING_TRIMS_TABLE}: {problem}"
-                    return request
-                request.recording_trims.append(report)
+        _read_tables(conn, request)
     except sqlite3.Error as exc:
         request.error = f"unreadable: {exc}"
     except ValueError as exc:
@@ -606,6 +599,34 @@ def read_request_file(path: Path) -> RequestFile:
     finally:
         conn.close()
     return request
+
+
+def _read_tables(conn, request: RequestFile) -> None:
+    """Fill `request` from its file; ValueError says what makes it unreadable."""
+    tables = [row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+    if "request" not in tables:
+        raise ValueError("no request table")
+    rows = conn.execute("SELECT format, created_at, user_name, app FROM request").fetchall()
+    if len(rows) != 1:
+        raise ValueError(f"request table has {len(rows)} rows, expected 1")
+    request.format, request.created_at, request.user_name, request.app = rows[0]
+    request.unknown_tables = sorted(t for t in tables if t not in KNOWN_TABLES and t not in PLATFORM_TABLES)
+    if request.format != PHONE_REQUEST_FORMAT:
+        return
+    for table in _REQUEST_TABLES:
+        if table.name not in tables:
+            continue
+        have = _columns(conn, table.name)
+        if missing := [c for c in table.columns if c not in have and c not in table.optional]:
+            raise ValueError(f"{table.name} lacks {', '.join(missing)}")
+        select = ", ".join(c if c in have else "NULL" for c in table.columns)
+        positions = [table.columns.index(c) for c in table.ids]
+        for row in conn.execute(f"SELECT {select} FROM {table.name}"):
+            report = table.report(request.name, *_with_ids(row, positions, table.name, table.columns))
+            if table.problem and (problem := table.problem(request, report)):
+                raise ValueError(f"{table.name}{problem}")
+            getattr(request, table.into).append(report)
 
 
 def read_new_requests() -> list[RequestFile]:
@@ -644,6 +665,12 @@ def _move(path: Path, folder: str) -> Path:
 def reject_request_file(request: RequestFile) -> Path:
     flog(f"Inbox request {request.name} rejected: {request.error}")
     return _move(request.path, REJECTED)
+
+
+def set_aside_unreadable(requests: list[RequestFile]) -> tuple[list[RequestFile], list[tuple[RequestFile, Path]]]:
+    """(the readable requests, [(unreadable one, where its file was moved)])."""
+    rejected = [(request, reject_request_file(request)) for request in requests if request.error]
+    return [request for request in requests if not request.error], rejected
 
 
 # ==================== request packages ====================

@@ -1,13 +1,12 @@
 """What the routes share: short answers, reading a body after the token, the Host check."""
 
-import json
 from http import HTTPStatus
-from urllib.parse import parse_qs
 
 from fastapi import Request, Response
 
 from musicdatabase_core import server_rules
 from musicdatabase_core.server_rules import host_allowed, plain_int
+from musicdatabase_core.user_data import Answer, json_answer, text_answer
 
 
 class Refuse(Exception):
@@ -17,23 +16,25 @@ class Refuse(Exception):
         self.status, self.detail, self.headers = status, detail, headers
 
 
-def _json(status: HTTPStatus, payload) -> Response:
-    return Response(json.dumps(payload).encode(), status, media_type="application/json",
-                    headers={"Cache-Control": "no-store"})
-
-
-def _text(request: Request, status: HTTPStatus, detail: str | None = None, headers: dict | None = None) -> Response:
-    all_headers = {"Cache-Control": "no-store", **(headers or {})}
+def respond(request: Request, answer: Answer, headers: dict | None = None) -> Response:
+    all_headers = {"Cache-Control": answer.cache_control, **(headers or {})}
     # Answered without reading the body (a bad token, too big): the connection
     # can't serve another request, and nothing waits for the rest of it
     if not getattr(request.state, "body_read", False):
         length = request.headers.get("content-length")
         if (length is not None and length.strip() != "0") or "transfer-encoding" in request.headers:
             all_headers["Connection"] = "close"
-    if status == HTTPStatus.NO_CONTENT:
-        return Response(status_code=status, headers=all_headers)
-    body = f"{status.value} {status.phrase}{f' - {detail}' if detail else ''}\n"
-    return Response(body, status, media_type="text/plain", headers=all_headers)
+    if answer.status == HTTPStatus.NO_CONTENT:
+        return Response(status_code=answer.status, headers=all_headers)
+    return Response(answer.body, answer.status, media_type=answer.content_type, headers=all_headers)
+
+
+def _json(request: Request, status: HTTPStatus, payload) -> Response:
+    return respond(request, json_answer(status, payload))
+
+
+def _text(request: Request, status: HTTPStatus, detail: str | None = None, headers: dict | None = None) -> Response:
+    return respond(request, text_answer(status, detail), headers)
 
 
 async def read_body(request: Request, limit: int) -> bytes:
@@ -49,27 +50,8 @@ async def read_body(request: Request, limit: int) -> bytes:
     return bytes(data)
 
 
-async def read_json_body(request: Request, limit: int):
-    try:
-        return json.loads(await read_body(request, limit))
-    except ValueError:
-        raise Refuse(HTTPStatus.BAD_REQUEST, "not JSON") from None
-
-
 def bearer_token(request: Request) -> str | None:
     return server_rules.bearer_token(request.headers.get("authorization"))
-
-
-def query_int(request: Request, name: str, default: int | None = None) -> int:
-    values = parse_qs(request.url.query).get(name)
-    if not values:
-        if default is None:
-            raise Refuse(HTTPStatus.BAD_REQUEST, f"{name}: missing")
-        return default
-    value = plain_int(values[0])
-    if value is None:
-        raise Refuse(HTTPStatus.BAD_REQUEST, f"{name}: expected an integer >= 0")
-    return value
 
 
 class HostCheck:

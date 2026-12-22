@@ -211,22 +211,20 @@ _SRC = str(Path(__file__).resolve().parents[2])
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from musicdatabase_core import (account_auth, automation_log, global_mood_log, inbox_files, listen_sync,  # noqa: E402
-                                lyrics_timing, mood_sync, playlist_sync, server_rules, sync_collections, user_covers)
+from musicdatabase_core import (account_auth, automation_log, global_mood_log, inbox_files,  # noqa: E402
+                                lyrics_timing, mood_sync, playlist_sync, server_rules)
 from musicdatabase_core.file_tools import connect_read_only  # noqa: E402
 from musicdatabase_core.certificates import (TLS_CERT_FILE, TLS_KEY_FILE, certificate_code,  # noqa: E402
                                              ensure_tls_certificate, tls_certificate_code)
 from musicdatabase_core.inbox_files import (DEFAULT_INBOX_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BYTES,  # noqa: E402
                                             INBOX_KEPT_FOLDERS, INBOX_NEW, INBOX_PROCESSED, INBOX_REVIEW)
 from musicdatabase_core.request_format import REQUEST_NAME_RE, SQLITE_HEADER  # noqa: E402
-from musicdatabase_core.server_rules import (ANONYMOUS_INBOX_SHARE, ANONYMOUS_UPLOAD_WINDOW_SECONDS,  # noqa: E402
-                                             ANONYMOUS_UPLOADS_PER_WINDOW, COVER_CACHE_CONTROL,
-                                             DEFAULT_MAX_PLAYLIST_BYTES, FOLDER_MAX_BODY_BYTES,
-                                             GLOBAL_MOOD_COVER_MAX_BODY_BYTES, LISTEN_MAX_BODY_BYTES,
-                                             LOGIN_FAILURE_WINDOW_SECONDS, LOGIN_LOCKOUT_SECONDS,
-                                             LOGIN_MAX_BODY_BYTES, LOGIN_MAX_FAILURES, MAX_CONNECTIONS,
-                                             REQUEST_SOCKET_TIMEOUT, SAVED_MAX_BODY_BYTES, LoginLimiter,
-                                             UploadLimiter, host_allowed, plain_int)
+from musicdatabase_core.user_data import Answer, UserData, json_answer, text_answer  # noqa: E402
+from musicdatabase_core.server_rules import (  # noqa: E402
+    ANONYMOUS_INBOX_SHARE, ANONYMOUS_UPLOADS_PER_WINDOW, ANONYMOUS_UPLOAD_WINDOW_SECONDS,
+    DEFAULT_MAX_PLAYLIST_BYTES, LOGIN_FAILURE_WINDOW_SECONDS, LOGIN_LOCKOUT_SECONDS, LOGIN_MAX_BODY_BYTES,
+    LOGIN_MAX_FAILURES, MAX_CONNECTIONS, REQUEST_SOCKET_TIMEOUT, LoginLimiter, UploadLimiter, host_allowed,
+    plain_int)
 
 SHARED_FILES = ("music.db", "tag.db", "files.db")
 RETRY_SECONDS = 10
@@ -244,17 +242,11 @@ INBOX_ANSWERS = {
 }
 # A phone that stops sending mid-upload mustn't hold a server thread forever
 UPLOAD_SOCKET_TIMEOUT = 60
-# /users/<name>/<collection>[/<uid>]: playlists, moods, folders, saved-songs, later-links
-COLLECTION_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/(?P<collection>"
-                                + "|".join(map(re.escape, sync_collections.BY_PATH)) + r")(?:/(?P<uid>[^/]+))?$")
-# /users/<name>/listens
-LISTENS_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/listens$")
+# /users/<name>/<segment>[/<key>]: the synced collections, listens, covers and
+# global-mood-covers
+USER_DATA_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/(?P<segment>[^/]+)(?:/(?P<key>[^/]+))?$")
 # /users/<name>: who the token is and what they may do
 USER_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)$")
-# /users/<name>/covers/<sha256>
-COVERS_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/covers/(?P<sha>[^/]+)$")
-# /users/<name>/global-mood-covers[/<mood id>]
-GLOBAL_MOOD_COVERS_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)/global-mood-covers(?:/(?P<mood>[^/]+))?$")
 # /global-moods/<mood id>/songs/<song id>
 GLOBAL_MOOD_SONG_PATH_RE = re.compile(r"^/global-moods/(?P<mood>[^/]+)/songs/(?P<song>[^/]+)$")
 # /automation/runs, /automation/entries
@@ -263,18 +255,10 @@ AUTOMATION_PATH_RE = re.compile(r"^/automation/(?P<what>runs|entries)$")
 LIBRARY_PATH_RE = re.compile(r"^/library/(?P<id>[1-9][0-9]{0,17})$")
 # /lyrics/<songs.id>
 LYRICS_PATH_RE = re.compile(r"^/lyrics/(?P<id>[1-9][0-9]{0,17})$")
-# The synced collections answer only these
-ITEM_METHODS = ("GET", "PUT", "DELETE")
-
-
 # The endpoints that need --users: (path, the methods it answers, handler
 # method called with (method, match)). A path of these with another method is
 # 405 - checked here once, never in a handler, which once read a POST as a DELETE
 USER_ROUTES = (
-    (COLLECTION_PATH_RE, ITEM_METHODS, "_collection"),
-    (LISTENS_PATH_RE, ("GET", "POST"), "_listens"),
-    (COVERS_PATH_RE, ("GET", "PUT"), "_cover_blob"),
-    (GLOBAL_MOOD_COVERS_PATH_RE, ("GET", "PUT"), "_global_mood_covers"),
     (USER_PATH_RE, ("GET",), "_profile"),
     (GLOBAL_MOOD_SONG_PATH_RE, ("PUT", "DELETE"), "_global_mood_song"),
     (AUTOMATION_PATH_RE, ("GET",), "_automation"),
@@ -399,6 +383,616 @@ def song_lyrics(lyrics_db: str, music_db: str, song_id: int) -> dict | None:
     return answer
 
 
+class ShareHandler(BaseHTTPRequestHandler):
+    server_version = "MusicDatabaseShare"
+    sys_version = ""
+    # What make_handler() was given for this server
+    share_dir: str
+    mount: str | None
+    inbox_dir: str | None
+    inbox: inbox_files.Inbox | None
+    max_request_bytes: int
+    users_dir: str | None
+    user_data: UserData | None
+    mood_changes_dir: str | None
+    library_dir: str | None
+    host_names: set[str]
+    limiter: LoginLimiter
+    upload_limiter: UploadLimiter
+    # The user a valid token showed on this request, for the request's log line
+    log_user = None
+
+    def log_message(self, format, *args):
+        # The base class's line, with the token's user in the "authuser" place
+        message = "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in format % args)
+        print(f"{self.address_string()} - {self.log_user or '-'} [{self.log_date_time_string()}] {message}",
+              file=sys.stderr)
+
+    def send_response(self, code, message=None):
+        self._responded = True
+        super().send_response(code, message)
+
+    def handle_one_request(self):
+        # Whatever a handler didn't expect gets an answer (500) and the
+        # traceback in the log - not a connection dropped without one
+        self._responded = False
+        self._body_read = False
+        try:
+            super().handle_one_request()
+        except Exception:
+            print(f"{self.command} {urlsplit(self.path or '').path}: unexpected error", flush=True)
+            traceback.print_exc()
+            self.close_connection = True
+            if not self._responded:
+                try:
+                    self._reply(HTTPStatus.INTERNAL_SERVER_ERROR)
+                except OSError:
+                    pass
+
+    def data_available(self) -> bool:
+        # On an external drive (--mount): only while it's mounted. Without
+        # one, everything is on the system disk: --dir just has to be there.
+        return os.path.ismount(self.mount) if self.mount else os.path.isdir(self.share_dir)
+
+    def parse_request(self):
+        # A reused connection's last user mustn't reach the next line of the log
+        self.log_user = None
+        if not super().parse_request():
+            return False
+        if host_allowed(self.headers.get("Host"), self.host_names):
+            return True
+        print(f"{self.client_address[0]} {self.command} rejected: Host {self.headers.get('Host')!r}", flush=True)
+        self.close_connection = True
+        self._reply(HTTPStatus.MISDIRECTED_REQUEST, "unknown host name")
+        return False
+
+    def do_HEAD(self):
+        self._serve(send_body=False)
+
+    def _route_users(self, method: str) -> bool:
+        """The endpoints that need --users; False if the path is none of them."""
+        if self.users_dir is None:
+            return False
+        path = urlsplit(self.path).path
+        routes = USER_ROUTES
+        if match := USER_DATA_PATH_RE.match(path):
+            endpoint = self.user_data.endpoints.get(match.group("segment"))
+            if endpoint is None or not endpoint.is_path(match.group("key")):
+                return False
+            routes = ((USER_DATA_PATH_RE, endpoint.methods, "_user_data"),)
+        for path_re, methods, handler in routes:
+            match = path_re.match(path)
+            if match is None:
+                continue
+            if method in methods:
+                getattr(self, handler)(method, match)
+            else:
+                self._reply(HTTPStatus.METHOD_NOT_ALLOWED, headers={"Allow": ", ".join(methods)})
+            return True
+        return False
+
+    def do_GET(self):
+        if not self._route_users("GET"):
+            self._serve(send_body=True)
+
+    def do_DELETE(self):
+        if not self._route_users("DELETE"):
+            self._reply(HTTPStatus.NOT_FOUND)
+
+    def _serve(self, send_body: bool):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/library/"):
+            self._library_file(path, send_body)
+            return
+        if path.startswith("/lyrics/"):
+            self._lyrics(path)
+            return
+        name = path.lstrip("/")
+        if name not in SHARED_FILES:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        if not self.data_available():
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        try:
+            # Files are swapped in with os.replace(), so the opened file
+            # stays one complete version even if it's replaced mid-download.
+            f = open(os.path.join(self.share_dir, name), "rb")
+        except FileNotFoundError:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        except OSError:
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        with f:
+            st = os.fstat(f.fileno())
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/vnd.sqlite3")
+            self.send_header("Content-Length", str(st.st_size))
+            self.send_header("Last-Modified", formatdate(st.st_mtime, usegmt=True))
+            self.send_header("Cache-Control", "no-store")
+            self.connection.settimeout(SHARED_FILE_SOCKET_TIMEOUT)
+            try:
+                self.end_headers()
+                if send_body:
+                    shutil.copyfileobj(f, self.wfile)
+            except (ConnectionError, TimeoutError):
+                # The phone lost the network mid-download; it asks again
+                print(f"{name}: download cut off", flush=True)
+                self.close_connection = True
+
+    # ---- lyrics ----
+
+    def _lyrics(self, path: str):
+        match = LYRICS_PATH_RE.match(path)
+        if match is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        if not self.data_available():
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        lyrics_db = os.path.join(self.share_dir, "lyrics.db")
+        if not os.path.isfile(lyrics_db):
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            answer = song_lyrics(lyrics_db, os.path.join(self.share_dir, "music.db"), int(match.group("id")))
+        except sqlite3.Error as exc:
+            print(f"Reading {lyrics_db} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        if answer is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        self._send(HTTPStatus.OK, json.dumps(answer, ensure_ascii=False).encode(),
+                   "application/json; charset=utf-8", None)
+
+    # ---- library files ----
+
+    def _library_file(self, path: str, send_body: bool):
+        match = LIBRARY_PATH_RE.match(path)
+        if self.library_dir is None or match is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        if not self.data_available() or not os.path.isdir(self.library_dir):
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        files_db = os.path.join(self.share_dir, "files.db")
+        if not os.path.isfile(files_db):
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            target = library_file_path(files_db, self.library_dir, int(match.group("id")))
+        except sqlite3.Error as exc:
+            print(f"Reading {files_db} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        if target is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            f = open(target, "rb")
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        except OSError as exc:
+            print(f"Opening library file {match.group('id')} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        with f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                self._reply(HTTPStatus.NOT_FOUND)
+                return
+            size = st.st_size
+            try:
+                byte_range = parse_byte_range(self.headers.get("Range"), size)
+            except RangeNotSatisfiable:
+                self._reply(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+                            headers={"Content-Range": f"bytes */{size}"})
+                return
+            start, end = byte_range or (0, size - 1)
+            length = end - start + 1
+            self.send_response(HTTPStatus.PARTIAL_CONTENT if byte_range else HTTPStatus.OK)
+            self.send_header("Content-Type", LIBRARY_CONTENT_TYPES.get(
+                os.path.splitext(target)[1].lower(), "application/octet-stream"))
+            self.send_header("Content-Length", str(length))
+            if byte_range:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Last-Modified", formatdate(st.st_mtime, usegmt=True))
+            self.send_header("Cache-Control", "no-cache")
+            self.connection.settimeout(LIBRARY_SOCKET_TIMEOUT)
+            try:
+                self.end_headers()
+                if send_body:
+                    f.seek(start)
+                    while length > 0:
+                        chunk = f.read(min(LIBRARY_CHUNK_BYTES, length))
+                        if not chunk:
+                            break  # truncated while being read; the client sees a short body
+                        self.wfile.write(chunk)
+                        length -= len(chunk)
+            except (ConnectionError, TimeoutError):
+                # Seek, skip, crossfade: the player hangs up all the time
+                self.close_connection = True
+
+    def _bearer_token(self) -> str | None:
+        return server_rules.bearer_token(self.headers.get("Authorization"))
+
+    def do_POST(self):
+        if self._route_users("POST"):
+            return
+        path = self.path.split("?", 1)[0]
+        if self.users_dir is None or path not in ("/login", "/logout"):
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        if path == "/logout":
+            self._logout()
+        else:
+            self._login()
+
+    def _login(self):
+        data = self._read_body(LOGIN_MAX_BODY_BYTES)
+        if data is None:
+            return
+        try:
+            body = json.loads(data)
+            username, password = body["username"], body["password"]
+        except (ValueError, TypeError, KeyError):
+            self._reply(HTTPStatus.BAD_REQUEST, "expected JSON {\"username\", \"password\"}")
+            return
+        if not self.data_available():
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        keys = [("address", self.client_address[0]),
+                ("user", username.strip().lower() if isinstance(username, str) else "")]
+        wait = self.limiter.retry_after(keys)
+        if wait:
+            self._reply(HTTPStatus.TOO_MANY_REQUESTS, "too many failed logins",
+                        headers={"Retry-After": str(wait)})
+            return
+        name = account_auth.check_login(self.users_dir, username, password)
+        if name is None:
+            self.limiter.failed(keys)
+            print(f"Failed login from {self.client_address[0]}", flush=True)
+            self._reply(HTTPStatus.UNAUTHORIZED, "wrong username or password")
+            return
+        self.limiter.succeeded(keys[1:])
+        try:
+            # Optional, so old phones log in as before; a bad value is just left out
+            device = account_auth.clean_device_name(body.get("device"))
+            token = account_auth.issue_token(self.users_dir, name, device)
+        except OSError as exc:
+            print(f"Storing a token for {name} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        self.log_user = name
+        on_device = f" ({device})" if device else ""
+        print(f"User {name} logged in from {self.client_address[0]}{on_device}", flush=True)
+        self._reply_json(HTTPStatus.OK, {"username": name, "token": token,
+                                         "permissions": account_auth.user_permissions(self.users_dir, name)})
+
+    def _logout(self):
+        token = self._bearer_token()
+        if token and self.data_available():
+            try:
+                account_auth.revoke_token(self.users_dir, token)
+            except OSError as exc:
+                print(f"Revoking a token failed: {exc}", flush=True)
+        # Best effort, and an unknown token says nothing about the others
+        self._reply(HTTPStatus.NO_CONTENT)
+
+    def _check_sender(self, user_part: str | None) -> bool:
+        """Signed uploads: False (after replying) when the name's user
+        part isn't vouched for by the token."""
+        if self.users_dir is None:
+            return True
+        token = self._bearer_token()
+        if token is None and user_part is None:
+            return True
+        sender = self.log_user = account_auth.token_user(self.users_dir, token)
+        if sender is None:
+            self._reply(HTTPStatus.UNAUTHORIZED, "log in again")
+            return False
+        if user_part is not None and user_part != sender:
+            self._reply(HTTPStatus.FORBIDDEN, "the file name names another user")
+            return False
+        return True
+
+    def _sender(self) -> str | None:
+        """The user the token belongs to, or None after replying (503
+        drive not mounted - checked first, tokens live there - or 401)."""
+        if not self.data_available():
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return None
+        sender = self.log_user = account_auth.token_user(self.users_dir, self._bearer_token())
+        if sender is None:
+            self._reply(HTTPStatus.UNAUTHORIZED, "log in again")
+        return sender
+
+    def _authorize(self, username: str, forbidden: str) -> bool:
+        """True when the token is `username`'s; else replies 503/401/403."""
+        sender = self._sender()
+        if sender is None:
+            return False
+        if sender != username:
+            self._reply(HTTPStatus.FORBIDDEN, forbidden)
+            return False
+        return True
+
+    def _profile(self, method: str, match: re.Match):
+        username = match.group("user")
+        if self._authorize(username, "another user"):
+            self._reply_json(HTTPStatus.OK, {"username": username,
+                                             "permissions": account_auth.user_permissions(self.users_dir, username)})
+
+    def _read_body(self, limit: int) -> bytes | None:
+        """The whole body, or None after replying 411 (no or a malformed
+        Content-Length) / 413 (over `limit`), or after closing the
+        connection when it doesn't arrive whole (the phone gave up)."""
+        length = plain_int(self.headers.get("Content-Length"))
+        if length is None:
+            self._reply(HTTPStatus.LENGTH_REQUIRED)
+            return None
+        if length > limit:
+            # Refused on the header alone: the body is never read, so the
+            # connection can't serve another request
+            self.close_connection = True
+            self._reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"at most {limit} bytes")
+            return None
+        self.connection.settimeout(UPLOAD_SOCKET_TIMEOUT)
+        try:
+            data = self.rfile.read(length)
+        except OSError:
+            data = None
+        if data is None or len(data) != length:
+            self.close_connection = True
+            return None
+        self._body_read = True
+        return data
+
+    # ---- the user's own data (user_data.py) ----
+
+    def _user_data(self, method: str, match: re.Match):
+        username, key = match.group("user"), match.group("key")
+        endpoint = self.user_data.endpoints[match.group("segment")]
+        if not endpoint.serves(method, key):
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        # The token before the body: a stranger's upload is never read
+        if not self._authorize(username, f"another user's {endpoint.label}"):
+            return
+        data = None
+        if method in ("PUT", "POST"):
+            data = self._read_body(endpoint.max_body)
+            if data is None:
+                return
+        self._answer(self.user_data.answer(endpoint, username, method, key, urlsplit(self.path).query, data,
+                                      self.headers.get("Content-Type")))
+
+    # ---- global moods (tag.db), only with the permission ----
+
+    def _global_mood_song(self, method: str, match: re.Match):
+        """PUT adds a song to a global mood, DELETE removes it. Recorded
+        in --mood-changes for MusicDatabase to apply (global_mood_log.py)."""
+        if self.mood_changes_dir is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        sender = self._sender()
+        if sender is None:
+            return
+        permission = account_auth.PERMISSION_EDIT_GLOBAL_MOODS
+        if permission not in account_auth.user_permissions(self.users_dir, sender):
+            # JSON, unlike "another user's token", so the phone can tell them apart
+            self._reply_json(HTTPStatus.FORBIDDEN, {"error": "permission", "permission": permission})
+            return
+        mood_id, requested = match.group("mood"), match.group("song")
+        if plain_int(mood_id) is None or (plain_int(requested) or 0) < 1:
+            self._reply(HTTPStatus.BAD_REQUEST, "expected /global-moods/<mood id>/songs/<song id>")
+            return
+        mood_id, requested = int(mood_id), int(requested)
+        # Both checked against the copies the phone downloads: a mood or
+        # song it knows is in them
+        try:
+            mood_name = global_mood_log.global_mood_name(os.path.join(self.share_dir, "tag.db"), mood_id)
+        except sqlite3.Error as exc:
+            print(f"Reading the shared tag.db for global mood {mood_id} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        if mood_name is None:
+            self._reply_json(HTTPStatus.NOT_FOUND, {"error": "mood", "mood_id": mood_id})
+            return
+        # A merged song becomes the kept one; deleted or unknown -> 404
+        ids, checked_to = mood_sync.resolve_song_ids([requested], os.path.join(self.share_dir, "music.db"))
+        if not ids:
+            self._reply_json(HTTPStatus.NOT_FOUND, {"error": "song", "song_id": requested})
+            return
+        song_id = ids[0]
+        action = global_mood_log.ACTION_ADD if method == "PUT" else global_mood_log.ACTION_REMOVE
+        try:
+            global_mood_log.record_change(self.mood_changes_dir, sender, action, mood_id, mood_name,
+                                          song_id, requested, checked_to)
+        except OSError as exc:
+            print(f"Recording a global mood change by {sender} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        print(f"{sender}: {action} song {song_id} {'to' if action == 'add' else 'from'} global mood "
+              f"{mood_id} ({mood_name}), pending", flush=True)
+        self._reply_json(HTTPStatus.ACCEPTED, {"mood_id": mood_id, "song_id": song_id, "action": action})
+
+    # ---- the automation's log (automation_log.py), only with the permission ----
+
+    def _automation(self, method: str, match: re.Match):
+        """GET /automation/runs and /automation/entries: what the
+        automation did, read from <inbox>/automation_log.db."""
+        if self.inbox_dir is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        sender = self._sender()
+        if sender is None:
+            return
+        permission = account_auth.PERMISSION_VIEW_AUTOMATION
+        if permission not in account_auth.user_permissions(self.users_dir, sender):
+            self._reply_json(HTTPStatus.FORBIDDEN, {"error": "permission", "permission": permission})
+            return
+        query = parse_qs(urlsplit(self.path).query)
+        one = {name: values[-1] for name, values in query.items()}
+        path = os.path.join(self.inbox_dir, automation_log.LOG_FILE)
+
+        def limit(default_and_cap) -> int | None:
+            value = plain_int(one.get("limit", str(default_and_cap[0])))
+            return None if not value else min(value, default_and_cap[1])
+
+        def valid(name: str, pattern: re.Pattern) -> bool:
+            return name not in one or pattern.match(one[name]) is not None
+
+        try:
+            if match.group("what") == "runs":
+                count, empty = limit(automation_log.RUNS_LIMIT), one.get("empty", "0")
+                if count is None or empty not in ("0", "1") or not valid("before", automation_log.RUN_ID_RE):
+                    self._reply(HTTPStatus.BAD_REQUEST, "expected before=<run_id>, limit=<n >= 1>, empty=0|1")
+                    return
+                try:
+                    runs, more = automation_log.list_runs(path, one.get("before"), count, empty == "1")
+                except automation_log.UnknownId:
+                    self._reply(HTTPStatus.BAD_REQUEST, "before: unknown run_id")
+                    return
+                self._reply_json(HTTPStatus.OK, {"runs": runs, "more": more})
+                return
+            count = limit(automation_log.ENTRIES_LIMIT)
+            song_id = plain_int(one["song_id"]) if "song_id" in one else None
+            # One run's entries continue with after=, one song's with before=
+            by_run = "run_id" in one and "song_id" not in one and "before" not in one
+            by_song = "song_id" in one and "run_id" not in one and "after" not in one and bool(song_id)
+            if (count is None or not (by_run or by_song) or not valid("run_id", automation_log.RUN_ID_RE)
+                    or not valid("after", automation_log.ENTRY_ID_RE)
+                    or not valid("before", automation_log.ENTRY_ID_RE)):
+                self._reply(HTTPStatus.BAD_REQUEST, "expected run_id=<id>[&after=<entry id>] or "
+                                                    "song_id=<id>[&before=<entry id>], limit=<n >= 1>")
+                return
+            if by_run:
+                try:
+                    entries, more = automation_log.run_entries(path, one["run_id"], one.get("after"), count)
+                except automation_log.UnknownId as exc:
+                    if str(exc) == one["run_id"]:
+                        self._reply_json(HTTPStatus.NOT_FOUND, {"error": "run", "run_id": one["run_id"]})
+                    else:
+                        self._reply(HTTPStatus.BAD_REQUEST, "after: unknown entry id")
+                    return
+            else:
+                try:
+                    entries, more = automation_log.song_entries(
+                        path, automation_log.ids_of_song(song_id, self._song_moves()), one.get("before"), count)
+                except automation_log.UnknownId:
+                    self._reply(HTTPStatus.BAD_REQUEST, "before: unknown entry id")
+                    return
+        except sqlite3.Error as exc:
+            print(f"Reading the automation log failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        self._reply_json(HTTPStatus.OK, {"entries": entries, "more": more})
+
+    def _song_moves(self) -> dict:
+        """The shared music.db's song_id_changes as {old: new or None}; {}
+        when it can't be read (ids as they were written)."""
+        try:
+            conn = connect_read_only(os.path.join(self.share_dir, "music.db"), immutable=True)
+            try:
+                return dict(conn.execute("SELECT old_song_id, new_song_id FROM song_id_changes"))
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return {}
+
+    # ---- inbox ----
+
+    def do_PUT(self):
+        if self._route_users("PUT"):
+            return
+        name = self.path.split("?", 1)[0]
+        if self.inbox_dir is None or not name.startswith(INBOX_PREFIX):
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        name = name[len(INBOX_PREFIX):]
+        match = REQUEST_NAME_RE.match(name)
+        if not match:
+            self._reply(HTTPStatus.BAD_REQUEST, "not a request file name")
+            return
+        if not self.data_available():
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        # After the mount check: tokens live on the drive too, and a
+        # missing drive mustn't look like "log in again". Before the
+        # body: a bad token's upload is never read.
+        if not self._check_sender(match.group("user")):
+            return
+        unsigned = match.group("user") is None
+        if unsigned:
+            wait = self.upload_limiter.take(self.client_address[0])
+            if wait:
+                print(f"{self.client_address[0]}: too many unsigned requests", flush=True)
+                self._reply(HTTPStatus.TOO_MANY_REQUESTS, "too many requests without logging in",
+                            headers={"Retry-After": str(wait)})
+                return
+        data = self._read_body(self.max_request_bytes)
+        if data is None:
+            return
+        if not data.startswith(SQLITE_HEADER):
+            self._reply(HTTPStatus.BAD_REQUEST, "not an SQLite file")
+            return
+        self._store(name, data, unsigned)
+
+    def _store(self, name: str, data: bytes, unsigned: bool = False):
+        try:
+            outcome = self.inbox.store(name, data, unsigned)
+        except OSError as exc:
+            print(f"Storing request {name} failed: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        if outcome == inbox_files.STORED:
+            print(f"Received request {name} ({len(data)} bytes)", flush=True)
+        self._reply(*INBOX_ANSWERS[outcome])
+
+    def _reply(self, status: HTTPStatus, detail: str | None = None, headers: dict | None = None):
+        if status == HTTPStatus.NO_CONTENT:
+            self._send(status, b"", None, headers)
+            return
+        self._answer(text_answer(status, detail), headers)
+
+    def _reply_json(self, status: HTTPStatus, payload):
+        self._answer(json_answer(status, payload))
+
+    def _answer(self, answer: Answer, headers: dict | None = None):
+        self._send(answer.status, answer.body, answer.content_type, headers, answer.cache_control)
+
+    def _body_left_unread(self) -> bool:
+        headers = getattr(self, "headers", None)
+        if self._body_read or headers is None:
+            return False
+        length = headers.get("Content-Length")
+        return (length is not None and length.strip() != "0") or "Transfer-Encoding" in headers
+
+    def _send(self, status: HTTPStatus, body: bytes, content_type: str | None, headers: dict | None,
+              cache_control: str = "no-store"):
+        self.send_response(status)
+        if self._body_left_unread():
+            # Answered without reading the body (a bad token, too big):
+            # the connection can't serve another request, and nothing
+            # waits for the rest of it
+            self.send_header("Connection", "close")
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        if status != HTTPStatus.NO_CONTENT:
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache_control)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+
 def make_handler(share_dir: str, mount: str | None, inbox_dir: str | None = None,
                  max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
                  inbox_limit_bytes: int = DEFAULT_INBOX_LIMIT_BYTES,
@@ -406,866 +1000,21 @@ def make_handler(share_dir: str, mount: str | None, inbox_dir: str | None = None
                  max_playlist_bytes: int = DEFAULT_MAX_PLAYLIST_BYTES, mood_changes_dir: str | None = None,
                  library_dir: str | None = None, host_names: set[str] | None = None,
                  upload_limiter: UploadLimiter | None = None):
-    # Names the Host header may carry besides an IP address; main() adds the
-    # MagicDNS name once a socket is up, so it's read on every request
-    host_names = host_names if host_names is not None else set()
-    # Storing a blob, checking a cover exists + the write naming it, and the
-    # clean-up never interleave, so a clean-up can't remove a blob between
-    # the check and the commit
-    covers_lock = threading.Lock()
-    # --max-playlist-bytes covers playlists and moods; the rest keep their own limit
-    body_limits = {"playlists": max_playlist_bytes, "moods": max_playlist_bytes}
-    limiter = limiter or LoginLimiter()
-    upload_limiter = upload_limiter or UploadLimiter()
-    inbox = inbox_files.Inbox(inbox_dir, inbox_limit_bytes) if inbox_dir else None
-
-    def data_available() -> bool:
-        # On an external drive (--mount): only while it's mounted. Without
-        # one, everything is on the system disk: --dir just has to be there.
-        return os.path.ismount(mount) if mount else os.path.isdir(share_dir)
-
-    class ShareHandler(BaseHTTPRequestHandler):
-        server_version = "MusicDatabaseShare"
-        sys_version = ""
+    """The request handler of one server; http.server makes one object of it per request."""
+    return type("ShareHandler", (ShareHandler,), {
         # Set on the socket in setup(): a client that connects and sends
         # nothing gives its thread back. Downloads, streaming and uploads set
         # their own (equal) timeouts later.
-        timeout = REQUEST_SOCKET_TIMEOUT
-        # The user a valid token showed on this request, for the request's log line
-        log_user = None
-
-        def parse_request(self):
-            # Connections are reused: one request's user mustn't reach the next line
-            self.log_user = None
-            return super().parse_request()
-
-        def log_message(self, format, *args):
-            # The base class's line, with the token's user in the "authuser" place
-            message = "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in format % args)
-            print(f"{self.address_string()} - {self.log_user or '-'} [{self.log_date_time_string()}] {message}",
-                  file=sys.stderr)
-
-        def send_response(self, code, message=None):
-            self._responded = True
-            super().send_response(code, message)
-
-        def handle_one_request(self):
-            # Whatever a handler didn't expect gets an answer (500) and the
-            # traceback in the log - not a connection dropped without one
-            self._responded = False
-            self._body_read = False
-            try:
-                super().handle_one_request()
-            except Exception:
-                print(f"{self.command} {urlsplit(self.path or '').path}: unexpected error", flush=True)
-                traceback.print_exc()
-                self.close_connection = True
-                if not self._responded:
-                    try:
-                        self._reply(HTTPStatus.INTERNAL_SERVER_ERROR)
-                    except OSError:
-                        pass
-
-        def parse_request(self):
-            if not super().parse_request():
-                return False
-            if host_allowed(self.headers.get("Host"), host_names):
-                return True
-            print(f"{self.client_address[0]} {self.command} rejected: Host {self.headers.get('Host')!r}", flush=True)
-            self.close_connection = True
-            self._reply(HTTPStatus.MISDIRECTED_REQUEST, "unknown host name")
-            return False
-
-        def do_HEAD(self):
-            self._serve(send_body=False)
-
-        def _route_users(self, method: str) -> bool:
-            """The endpoints that need --users; False if the path is none of them."""
-            if users_dir is None:
-                return False
-            path = urlsplit(self.path).path
-            for path_re, methods, handler in USER_ROUTES:
-                match = path_re.match(path)
-                if match is None:
-                    continue
-                if method in methods:
-                    getattr(self, handler)(method, match)
-                else:
-                    self._reply(HTTPStatus.METHOD_NOT_ALLOWED, headers={"Allow": ", ".join(methods)})
-                return True
-            return False
-
-        def do_GET(self):
-            if not self._route_users("GET"):
-                self._serve(send_body=True)
-
-        def do_DELETE(self):
-            if not self._route_users("DELETE"):
-                self._reply(HTTPStatus.NOT_FOUND)
-
-        def _serve(self, send_body: bool):
-            path = self.path.split("?", 1)[0]
-            if path.startswith("/library/"):
-                self._library_file(path, send_body)
-                return
-            if path.startswith("/lyrics/"):
-                self._lyrics(path)
-                return
-            name = path.lstrip("/")
-            if name not in SHARED_FILES:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            if not data_available():
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            try:
-                # Files are swapped in with os.replace(), so the opened file
-                # stays one complete version even if it's replaced mid-download.
-                f = open(os.path.join(share_dir, name), "rb")
-            except FileNotFoundError:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            except OSError:
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            with f:
-                st = os.fstat(f.fileno())
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "application/vnd.sqlite3")
-                self.send_header("Content-Length", str(st.st_size))
-                self.send_header("Last-Modified", formatdate(st.st_mtime, usegmt=True))
-                self.send_header("Cache-Control", "no-store")
-                self.connection.settimeout(SHARED_FILE_SOCKET_TIMEOUT)
-                try:
-                    self.end_headers()
-                    if send_body:
-                        shutil.copyfileobj(f, self.wfile)
-                except (ConnectionError, TimeoutError):
-                    # The phone lost the network mid-download; it asks again
-                    print(f"{name}: download cut off", flush=True)
-                    self.close_connection = True
-
-        # ---- lyrics ----
-
-        def _lyrics(self, path: str):
-            match = LYRICS_PATH_RE.match(path)
-            if match is None:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            if not data_available():
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            lyrics_db = os.path.join(share_dir, "lyrics.db")
-            if not os.path.isfile(lyrics_db):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            try:
-                answer = song_lyrics(lyrics_db, os.path.join(share_dir, "music.db"), int(match.group("id")))
-            except sqlite3.Error as exc:
-                print(f"Reading {lyrics_db} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            if answer is None:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            self._send(HTTPStatus.OK, json.dumps(answer, ensure_ascii=False).encode(),
-                       "application/json; charset=utf-8", None)
-
-        # ---- library files ----
-
-        def _library_file(self, path: str, send_body: bool):
-            match = LIBRARY_PATH_RE.match(path)
-            if library_dir is None or match is None:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            if not data_available() or not os.path.isdir(library_dir):
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            files_db = os.path.join(share_dir, "files.db")
-            if not os.path.isfile(files_db):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            try:
-                target = library_file_path(files_db, library_dir, int(match.group("id")))
-            except sqlite3.Error as exc:
-                print(f"Reading {files_db} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            if target is None:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            try:
-                f = open(target, "rb")
-            except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            except OSError as exc:
-                print(f"Opening library file {match.group('id')} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            with f:
-                st = os.fstat(f.fileno())
-                if not stat.S_ISREG(st.st_mode):
-                    self._reply(HTTPStatus.NOT_FOUND)
-                    return
-                size = st.st_size
-                try:
-                    byte_range = parse_byte_range(self.headers.get("Range"), size)
-                except RangeNotSatisfiable:
-                    self._reply(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
-                                headers={"Content-Range": f"bytes */{size}"})
-                    return
-                start, end = byte_range or (0, size - 1)
-                length = end - start + 1
-                self.send_response(HTTPStatus.PARTIAL_CONTENT if byte_range else HTTPStatus.OK)
-                self.send_header("Content-Type", LIBRARY_CONTENT_TYPES.get(
-                    os.path.splitext(target)[1].lower(), "application/octet-stream"))
-                self.send_header("Content-Length", str(length))
-                if byte_range:
-                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Last-Modified", formatdate(st.st_mtime, usegmt=True))
-                self.send_header("Cache-Control", "no-cache")
-                self.connection.settimeout(LIBRARY_SOCKET_TIMEOUT)
-                try:
-                    self.end_headers()
-                    if send_body:
-                        f.seek(start)
-                        while length > 0:
-                            chunk = f.read(min(LIBRARY_CHUNK_BYTES, length))
-                            if not chunk:
-                                break  # truncated while being read; the client sees a short body
-                            self.wfile.write(chunk)
-                            length -= len(chunk)
-                except (ConnectionError, TimeoutError):
-                    # Seek, skip, crossfade: the player hangs up all the time
-                    self.close_connection = True
-
-        def _bearer_token(self) -> str | None:
-            return server_rules.bearer_token(self.headers.get("Authorization"))
-
-        def do_POST(self):
-            if self._route_users("POST"):
-                return
-            path = self.path.split("?", 1)[0]
-            if users_dir is None or path not in ("/login", "/logout"):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            if path == "/logout":
-                self._logout()
-            else:
-                self._login()
-
-        def _login(self):
-            data = self._read_body(LOGIN_MAX_BODY_BYTES)
-            if data is None:
-                return
-            try:
-                body = json.loads(data)
-                username, password = body["username"], body["password"]
-            except (ValueError, TypeError, KeyError):
-                self._reply(HTTPStatus.BAD_REQUEST, "expected JSON {\"username\", \"password\"}")
-                return
-            if not data_available():
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            keys = [("address", self.client_address[0]),
-                    ("user", username.strip().lower() if isinstance(username, str) else "")]
-            wait = limiter.retry_after(keys)
-            if wait:
-                self._reply(HTTPStatus.TOO_MANY_REQUESTS, "too many failed logins",
-                            headers={"Retry-After": str(wait)})
-                return
-            name = account_auth.check_login(users_dir, username, password)
-            if name is None:
-                limiter.failed(keys)
-                print(f"Failed login from {self.client_address[0]}", flush=True)
-                self._reply(HTTPStatus.UNAUTHORIZED, "wrong username or password")
-                return
-            limiter.succeeded(keys[1:])
-            try:
-                # Optional, so old phones log in as before; a bad value is just left out
-                device = account_auth.clean_device_name(body.get("device"))
-                token = account_auth.issue_token(users_dir, name, device)
-            except OSError as exc:
-                print(f"Storing a token for {name} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            self.log_user = name
-            on_device = f" ({device})" if device else ""
-            print(f"User {name} logged in from {self.client_address[0]}{on_device}", flush=True)
-            self._reply_json(HTTPStatus.OK, {"username": name, "token": token,
-                                             "permissions": account_auth.user_permissions(users_dir, name)})
-
-        def _logout(self):
-            token = self._bearer_token()
-            if token and data_available():
-                try:
-                    account_auth.revoke_token(users_dir, token)
-                except OSError as exc:
-                    print(f"Revoking a token failed: {exc}", flush=True)
-            # Best effort, and an unknown token says nothing about the others
-            self._reply(HTTPStatus.NO_CONTENT)
-
-        def _check_sender(self, user_part: str | None) -> bool:
-            """Signed uploads: False (after replying) when the name's user
-            part isn't vouched for by the token."""
-            if users_dir is None:
-                return True
-            token = self._bearer_token()
-            if token is None and user_part is None:
-                return True
-            sender = self.log_user = account_auth.token_user(users_dir, token)
-            if sender is None:
-                self._reply(HTTPStatus.UNAUTHORIZED, "log in again")
-                return False
-            if user_part is not None and user_part != sender:
-                self._reply(HTTPStatus.FORBIDDEN, "the file name names another user")
-                return False
-            return True
-
-        def _sender(self) -> str | None:
-            """The user the token belongs to, or None after replying (503
-            drive not mounted - checked first, tokens live there - or 401)."""
-            if not data_available():
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return None
-            sender = self.log_user = account_auth.token_user(users_dir, self._bearer_token())
-            if sender is None:
-                self._reply(HTTPStatus.UNAUTHORIZED, "log in again")
-            return sender
-
-        def _authorize(self, username: str, forbidden: str) -> bool:
-            """True when the token is `username`'s; else replies 503/401/403."""
-            sender = self._sender()
-            if sender is None:
-                return False
-            if sender != username:
-                self._reply(HTTPStatus.FORBIDDEN, forbidden)
-                return False
-            return True
-
-        def _open_user_db(self, connect: Callable, username: str, log_name: str):
-            """`connect` (a sync module's) to `username`'s user.db, or None
-            after replying 503: not migrated yet (the server never migrates)
-            or unreadable."""
-            try:
-                return connect(os.path.join(users_dir, username, playlist_sync.USER_DB_FILENAME))
-            except playlist_sync.NotMigratedError as exc:
-                print(f"{log_name}: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE, "this user's database isn't ready yet")
-            except (OSError, sqlite3.Error) as exc:
-                print(f"{log_name}: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-            return None
-
-        def _profile(self, method: str, match: re.Match):
-            username = match.group("user")
-            if self._authorize(username, "another user"):
-                self._reply_json(HTTPStatus.OK, {"username": username,
-                                                 "permissions": account_auth.user_permissions(users_dir, username)})
-
-        # ---- playlists ----
-
-        def _read_body(self, limit: int) -> bytes | None:
-            """The whole body, or None after replying 411 (no or a malformed
-            Content-Length) / 413 (over `limit`), or after closing the
-            connection when it doesn't arrive whole (the phone gave up)."""
-            length = plain_int(self.headers.get("Content-Length"))
-            if length is None:
-                self._reply(HTTPStatus.LENGTH_REQUIRED)
-                return None
-            if length > limit:
-                # Refused on the header alone: the body is never read, so the
-                # connection can't serve another request
-                self.close_connection = True
-                self._reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"at most {limit} bytes")
-                return None
-            self.connection.settimeout(UPLOAD_SOCKET_TIMEOUT)
-            try:
-                data = self.rfile.read(length)
-            except OSError:
-                data = None
-            if data is None or len(data) != length:
-                self.close_connection = True
-                return None
-            self._body_read = True
-            return data
-
-        def _read_json_body(self, limit: int):
-            """The parsed body, or None after replying (411/413/400; see _read_body)."""
-            data = self._read_body(limit)
-            if data is None:
-                return None
-            try:
-                return json.loads(data)
-            except ValueError:
-                self._reply(HTTPStatus.BAD_REQUEST, "not JSON")
-                return None
-
-        # ---- the collections synced item by item (sync_collections) ----
-
-        def _collection(self, method: str, match: re.Match):
-            url = urlsplit(self.path)
-            username, uid = match.group("user"), match.group("uid")
-            spec = sync_collections.BY_PATH[match.group("collection")]
-            if (method == "GET") != (uid is None):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            # The token before the body: a stranger's upload is never read
-            if not self._authorize(username, f"another user's {spec.label}"):
-                return
-            body = None
-            if method == "PUT":
-                body = self._read_json_body(body_limits.get(spec.path, spec.max_body))
-                if body is None:
-                    return
-            if uid is not None and not spec.uid_re.match(uid):
-                self._reply(HTTPStatus.BAD_REQUEST, f"not a uid of {spec.label}")
-                return
-            query = parse_qs(url.query)
-            try:
-                if method == "GET":
-                    since = self._query_int(query, "since", default=0)
-                elif method == "PUT":
-                    parsed = spec.parse(body)
-                    base_revision = playlist_sync.parse_base_revision(body.get("base_revision"))
-                    if body.get("uid", uid) != uid:
-                        raise spec.bad_error("uid: differs from the one in the path")
-                else:
-                    base_revision = self._query_int(query, "base_revision")
-                    deleted_at = self._query_int(query, "deleted_at")
-            except spec.bad_error as exc:
-                self._reply(HTTPStatus.BAD_REQUEST, str(exc))
-                return
-
-            folder = os.path.join(users_dir, username)
-            # Before the transaction: it reads another file
-            checked_to = spec.resolve(parsed, os.path.join(share_dir, "music.db")) \
-                if method == "PUT" and spec.resolve else None
-            log_name = f"{spec.label} of {username}"
-            conn = self._open_user_db(spec.connect, username, log_name)
-            if conn is None:
-                return
-            archived = None
-            try:
-                if method == "GET":
-                    self._reply_json(HTTPStatus.OK, spec.changes_since(conn, since))
-                    return
-                with covers_lock:
-                    if method == "PUT":
-                        if spec.uses_covers:
-                            self._require_cover(folder, parsed["cover"])
-                        applied, stored = spec.store(conn, folder, username, uid, parsed, base_revision, checked_to)
-                    else:
-                        applied, stored, *rest = spec.delete(conn, folder, uid, base_revision, deleted_at)
-                        archived = rest[0] if rest else None
-                    if spec.uses_covers:
-                        user_covers.clean_up_quietly(conn, folder, username)
-            except user_covers.CoverMissingError as exc:
-                self._reply_json(HTTPStatus.BAD_REQUEST, {"error": "cover_missing", "cover": exc.cover})
-                return
-            except spec.bad_error as exc:
-                self._reply(HTTPStatus.BAD_REQUEST, str(exc))
-                return
-            except (OSError, sqlite3.Error) as exc:
-                print(f"{log_name}: {method} {uid} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            finally:
-                conn.close()
-            if applied:
-                if stored.get("deleted"):
-                    what = f"deleted (archived in {archived})" if archived else "deleted"
-                else:
-                    key, noun = spec.counted or (None, None)
-                    what = f"stored ({len(stored.get(key, []))} {noun})" if key else "stored"
-                print(f"{log_name}: {stored['uid']} {what}, revision {stored['revision']}", flush=True)
-            self._reply_json(HTTPStatus.OK if applied else HTTPStatus.CONFLICT, stored)
-
-        # ---- listens (plays, for the phone's listening stats) ----
-
-        def _listens(self, method: str, match: re.Match):
-            url = urlsplit(self.path)
-            username = match.group("user")
-            if not self._authorize(username, "another user's listens"):
-                return
-            body = None
-            if method == "POST":
-                body = self._read_json_body(LISTEN_MAX_BODY_BYTES)
-                if body is None:
-                    return
-            query = parse_qs(url.query)
-            try:
-                if method == "GET":
-                    since = self._query_int(query, "since", default=0)
-                    limit = self._query_int(query, "limit", default=listen_sync.DEFAULT_LIMIT)
-                    if limit < 1:
-                        raise listen_sync.BadListenError("limit: expected an integer >= 1")
-                else:
-                    plays = listen_sync.parse_listens(body)
-            except listen_sync.BadListenError as exc:
-                self._reply(HTTPStatus.BAD_REQUEST, str(exc))
-                return
-
-            conn = self._open_user_db(listen_sync.connect, username, f"Listens of {username}")
-            if conn is None:
-                return
-            try:
-                if method == "GET":
-                    self._reply_json(HTTPStatus.OK, listen_sync.changes_since(conn, since, limit))
-                    return
-                result = listen_sync.store_listens(conn, plays)
-            except (OSError, sqlite3.Error) as exc:
-                print(f"Listens of {username}: {method} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            finally:
-                conn.close()
-            if result["added"] or result["updated"]:
-                print(f"Listens of {username}: {result['added']} added, {result['updated']} updated, "
-                      f"revision {result['revision']}", flush=True)
-            self._reply_json(HTTPStatus.OK, {"revision": result["revision"]})
-
-        # ---- covers ----
-
-        @staticmethod
-        def _require_cover(folder: str, cover) -> None:
-            if cover is not playlist_sync.KEEP_COVER:
-                user_covers.require_blob(folder, cover)
-
-        def _cover_blob(self, method: str, match: re.Match):
-            username, sha = match.group("user"), match.group("sha")
-            if not self._authorize(username, "another user's covers"):
-                return
-            data = None
-            if method == "PUT":
-                data = self._read_body(user_covers.MAX_COVER_BYTES)
-                if data is None:
-                    return
-            if not user_covers.is_sha256(sha):
-                self._reply(HTTPStatus.BAD_REQUEST, "expected the lowercase hex sha256 of the picture")
-                return
-            folder = os.path.join(users_dir, username)
-            if method == "GET":
-                path = user_covers.blob_path(folder, sha)
-                try:
-                    body = path.read_bytes() if path is not None else None
-                except OSError:
-                    body = None  # removed by a clean-up just now
-                if body is None:
-                    self._reply(HTTPStatus.NOT_FOUND)
-                    return
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", user_covers.content_type_of(path))
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", COVER_CACHE_CONTROL)
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            try:
-                with covers_lock:
-                    created = user_covers.store_blob(folder, sha, data, self.headers.get("Content-Type"))
-            except user_covers.HashMismatchError as exc:
-                self._reply(HTTPStatus.BAD_REQUEST, str(exc))
-                return
-            except user_covers.UnsupportedImageError as exc:
-                self._reply(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, str(exc))
-                return
-            except OSError as exc:
-                print(f"Storing cover {sha} of {username} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            if created:
-                print(f"Cover {sha} of {username} stored ({len(data)} bytes)", flush=True)
-            self._reply(HTTPStatus.CREATED if created else HTTPStatus.OK, "stored" if created else "already stored")
-
-        def _global_mood_covers(self, method: str, match: re.Match):
-            """The user's private covers of global moods (mood_sync.py)."""
-            url = urlsplit(self.path)
-            username, mood_id = match.group("user"), match.group("mood")
-            if (method == "GET") != (mood_id is None):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            if not self._authorize(username, "another user's covers"):
-                return
-            body = None
-            if method == "PUT":
-                body = self._read_json_body(GLOBAL_MOOD_COVER_MAX_BODY_BYTES)
-                if body is None:
-                    return
-            try:
-                if method == "GET":
-                    since = self._query_int(parse_qs(url.query), "since", default=0)
-                else:
-                    if (plain_int(mood_id) or 0) < 1:
-                        raise mood_sync.BadMoodError("expected /global-mood-covers/<mood id>")
-                    mood_id = int(mood_id)
-                    change = mood_sync.parse_global_cover(body)
-                    if body.get("mood_id", mood_id) != mood_id:
-                        raise mood_sync.BadMoodError("mood_id: differs from the one in the path")
-            except mood_sync.BadMoodError as exc:
-                self._reply(HTTPStatus.BAD_REQUEST, str(exc))
-                return
-            folder = os.path.join(users_dir, username)
-            conn = self._open_user_db(mood_sync.connect, username, f"Covers of {username}")
-            if conn is None:
-                return
-            try:
-                if method == "GET":
-                    self._reply_json(HTTPStatus.OK, mood_sync.global_covers_since(conn, since))
-                    return
-                with covers_lock:
-                    user_covers.require_blob(folder, change["cover"])
-                    applied, stored = mood_sync.store_global_cover(conn, mood_id, change["cover"],
-                                                                   change["base_revision"], change["updated_at"])
-                    user_covers.clean_up_quietly(conn, folder, username)
-            except user_covers.CoverMissingError as exc:
-                self._reply_json(HTTPStatus.BAD_REQUEST, {"error": "cover_missing", "cover": exc.cover})
-                return
-            except (OSError, sqlite3.Error) as exc:
-                print(f"Covers of {username}: PUT global mood {mood_id} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            finally:
-                conn.close()
-            if applied:
-                print(f"Cover of global mood {mood_id} for {username}: {stored['cover'] or 'removed'}, "
-                      f"revision {stored['revision']}", flush=True)
-            self._reply_json(HTTPStatus.OK if applied else HTTPStatus.CONFLICT, stored)
-
-        # ---- global moods (tag.db), only with the permission ----
-
-        def _global_mood_song(self, method: str, match: re.Match):
-            """PUT adds a song to a global mood, DELETE removes it. Recorded
-            in --mood-changes for MusicDatabase to apply (global_mood_log.py)."""
-            if mood_changes_dir is None:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            sender = self._sender()
-            if sender is None:
-                return
-            permission = account_auth.PERMISSION_EDIT_GLOBAL_MOODS
-            if permission not in account_auth.user_permissions(users_dir, sender):
-                # JSON, unlike "another user's token", so the phone can tell them apart
-                self._reply_json(HTTPStatus.FORBIDDEN, {"error": "permission", "permission": permission})
-                return
-            mood_id, requested = match.group("mood"), match.group("song")
-            if plain_int(mood_id) is None or (plain_int(requested) or 0) < 1:
-                self._reply(HTTPStatus.BAD_REQUEST, "expected /global-moods/<mood id>/songs/<song id>")
-                return
-            mood_id, requested = int(mood_id), int(requested)
-            # Both checked against the copies the phone downloads: a mood or
-            # song it knows is in them
-            try:
-                mood_name = global_mood_log.global_mood_name(os.path.join(share_dir, "tag.db"), mood_id)
-            except sqlite3.Error as exc:
-                print(f"Reading the shared tag.db for global mood {mood_id} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            if mood_name is None:
-                self._reply_json(HTTPStatus.NOT_FOUND, {"error": "mood", "mood_id": mood_id})
-                return
-            # A merged song becomes the kept one; deleted or unknown -> 404
-            ids, checked_to = mood_sync.resolve_song_ids([requested], os.path.join(share_dir, "music.db"))
-            if not ids:
-                self._reply_json(HTTPStatus.NOT_FOUND, {"error": "song", "song_id": requested})
-                return
-            song_id = ids[0]
-            action = global_mood_log.ACTION_ADD if method == "PUT" else global_mood_log.ACTION_REMOVE
-            try:
-                global_mood_log.record_change(mood_changes_dir, sender, action, mood_id, mood_name,
-                                              song_id, requested, checked_to)
-            except OSError as exc:
-                print(f"Recording a global mood change by {sender} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            print(f"{sender}: {action} song {song_id} {'to' if action == 'add' else 'from'} global mood "
-                  f"{mood_id} ({mood_name}), pending", flush=True)
-            self._reply_json(HTTPStatus.ACCEPTED, {"mood_id": mood_id, "song_id": song_id, "action": action})
-
-        # ---- the automation's log (automation_log.py), only with the permission ----
-
-        def _automation(self, method: str, match: re.Match):
-            """GET /automation/runs and /automation/entries: what the
-            automation did, read from <inbox>/automation_log.db."""
-            if inbox_dir is None:
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            sender = self._sender()
-            if sender is None:
-                return
-            permission = account_auth.PERMISSION_VIEW_AUTOMATION
-            if permission not in account_auth.user_permissions(users_dir, sender):
-                self._reply_json(HTTPStatus.FORBIDDEN, {"error": "permission", "permission": permission})
-                return
-            query = parse_qs(urlsplit(self.path).query)
-            one = {name: values[-1] for name, values in query.items()}
-            path = os.path.join(inbox_dir, automation_log.LOG_FILE)
-
-            def limit(default_and_cap) -> int | None:
-                value = plain_int(one.get("limit", str(default_and_cap[0])))
-                return None if not value else min(value, default_and_cap[1])
-
-            def valid(name: str, pattern: re.Pattern) -> bool:
-                return name not in one or pattern.match(one[name]) is not None
-
-            try:
-                if match.group("what") == "runs":
-                    count, empty = limit(automation_log.RUNS_LIMIT), one.get("empty", "0")
-                    if count is None or empty not in ("0", "1") or not valid("before", automation_log.RUN_ID_RE):
-                        self._reply(HTTPStatus.BAD_REQUEST, "expected before=<run_id>, limit=<n >= 1>, empty=0|1")
-                        return
-                    try:
-                        runs, more = automation_log.list_runs(path, one.get("before"), count, empty == "1")
-                    except automation_log.UnknownId:
-                        self._reply(HTTPStatus.BAD_REQUEST, "before: unknown run_id")
-                        return
-                    self._reply_json(HTTPStatus.OK, {"runs": runs, "more": more})
-                    return
-                count = limit(automation_log.ENTRIES_LIMIT)
-                song_id = plain_int(one["song_id"]) if "song_id" in one else None
-                # One run's entries continue with after=, one song's with before=
-                by_run = "run_id" in one and "song_id" not in one and "before" not in one
-                by_song = "song_id" in one and "run_id" not in one and "after" not in one and bool(song_id)
-                if (count is None or not (by_run or by_song) or not valid("run_id", automation_log.RUN_ID_RE)
-                        or not valid("after", automation_log.ENTRY_ID_RE)
-                        or not valid("before", automation_log.ENTRY_ID_RE)):
-                    self._reply(HTTPStatus.BAD_REQUEST, "expected run_id=<id>[&after=<entry id>] or "
-                                                        "song_id=<id>[&before=<entry id>], limit=<n >= 1>")
-                    return
-                if by_run:
-                    try:
-                        entries, more = automation_log.run_entries(path, one["run_id"], one.get("after"), count)
-                    except automation_log.UnknownId as exc:
-                        if str(exc) == one["run_id"]:
-                            self._reply_json(HTTPStatus.NOT_FOUND, {"error": "run", "run_id": one["run_id"]})
-                        else:
-                            self._reply(HTTPStatus.BAD_REQUEST, "after: unknown entry id")
-                        return
-                else:
-                    try:
-                        entries, more = automation_log.song_entries(
-                            path, automation_log.ids_of_song(song_id, self._song_moves()), one.get("before"), count)
-                    except automation_log.UnknownId:
-                        self._reply(HTTPStatus.BAD_REQUEST, "before: unknown entry id")
-                        return
-            except sqlite3.Error as exc:
-                print(f"Reading the automation log failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            self._reply_json(HTTPStatus.OK, {"entries": entries, "more": more})
-
-        @staticmethod
-        def _song_moves() -> dict:
-            """The shared music.db's song_id_changes as {old: new or None}; {}
-            when it can't be read (ids as they were written)."""
-            try:
-                conn = connect_read_only(os.path.join(share_dir, "music.db"), immutable=True)
-                try:
-                    return dict(conn.execute("SELECT old_song_id, new_song_id FROM song_id_changes"))
-                finally:
-                    conn.close()
-            except sqlite3.Error:
-                return {}
-
-        @staticmethod
-        def _query_int(query: dict, name: str, default: int | None = None) -> int:
-            values = query.get(name)
-            if not values:
-                if default is None:
-                    raise playlist_sync.BadPlaylistError(f"{name}: missing")
-                return default
-            value = plain_int(values[0])
-            if value is None:
-                raise playlist_sync.BadPlaylistError(f"{name}: expected an integer >= 0")
-            return value
-
-        # ---- inbox ----
-
-        def do_PUT(self):
-            if self._route_users("PUT"):
-                return
-            name = self.path.split("?", 1)[0]
-            if inbox_dir is None or not name.startswith(INBOX_PREFIX):
-                self._reply(HTTPStatus.NOT_FOUND)
-                return
-            name = name[len(INBOX_PREFIX):]
-            match = REQUEST_NAME_RE.match(name)
-            if not match:
-                self._reply(HTTPStatus.BAD_REQUEST, "not a request file name")
-                return
-            if not data_available():
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            # After the mount check: tokens live on the drive too, and a
-            # missing drive mustn't look like "log in again". Before the
-            # body: a bad token's upload is never read.
-            if not self._check_sender(match.group("user")):
-                return
-            unsigned = match.group("user") is None
-            if unsigned:
-                wait = upload_limiter.take(self.client_address[0])
-                if wait:
-                    print(f"{self.client_address[0]}: too many unsigned requests", flush=True)
-                    self._reply(HTTPStatus.TOO_MANY_REQUESTS, "too many requests without logging in",
-                                headers={"Retry-After": str(wait)})
-                    return
-            data = self._read_body(max_request_bytes)
-            if data is None:
-                return
-            if not data.startswith(SQLITE_HEADER):
-                self._reply(HTTPStatus.BAD_REQUEST, "not an SQLite file")
-                return
-            self._store(name, data, unsigned)
-
-        def _store(self, name: str, data: bytes, unsigned: bool = False):
-            try:
-                outcome = inbox.store(name, data, unsigned)
-            except OSError as exc:
-                print(f"Storing request {name} failed: {exc}", flush=True)
-                self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            if outcome == inbox_files.STORED:
-                print(f"Received request {name} ({len(data)} bytes)", flush=True)
-            self._reply(*INBOX_ANSWERS[outcome])
-
-        def _reply(self, status: HTTPStatus, detail: str | None = None, headers: dict | None = None):
-            if status == HTTPStatus.NO_CONTENT:
-                self._send(status, b"", None, headers)
-                return
-            body = f"{status.value} {status.phrase}{f' - {detail}' if detail else ''}\n".encode()
-            self._send(status, body, "text/plain; charset=utf-8", headers)
-
-        def _reply_json(self, status: HTTPStatus, payload):
-            self._send(status, json.dumps(payload).encode(), "application/json", None)
-
-        def _body_left_unread(self) -> bool:
-            headers = getattr(self, "headers", None)
-            if self._body_read or headers is None:
-                return False
-            length = headers.get("Content-Length")
-            return (length is not None and length.strip() != "0") or "Transfer-Encoding" in headers
-
-        def _send(self, status: HTTPStatus, body: bytes, content_type: str | None, headers: dict | None):
-            self.send_response(status)
-            if self._body_left_unread():
-                # Answered without reading the body (a bad token, too big):
-                # the connection can't serve another request, and nothing
-                # waits for the rest of it
-                self.send_header("Connection", "close")
-            if content_type:
-                self.send_header("Content-Type", content_type)
-            if status != HTTPStatus.NO_CONTENT:
-                self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for key, value in (headers or {}).items():
-                self.send_header(key, value)
-            self.end_headers()
-            if body and self.command != "HEAD":
-                self.wfile.write(body)
-
-    return ShareHandler
+        "timeout": REQUEST_SOCKET_TIMEOUT,
+        "share_dir": share_dir, "mount": mount, "library_dir": library_dir, "mood_changes_dir": mood_changes_dir,
+        "inbox_dir": inbox_dir, "inbox": inbox_files.Inbox(inbox_dir, inbox_limit_bytes) if inbox_dir else None,
+        "max_request_bytes": max_request_bytes, "users_dir": users_dir,
+        "user_data": (UserData(users_dir, os.path.join(share_dir, "music.db"), max_playlist_bytes)
+                      if users_dir else None),
+        # Names the Host header may carry besides an IP address; main() adds the
+        # MagicDNS name once a socket is up, so it's read on every request
+        "host_names": host_names if host_names is not None else set(),
+        "limiter": limiter or LoginLimiter(), "upload_limiter": upload_limiter or UploadLimiter()})
 
 
 def tailscale_dns_name() -> str | None:

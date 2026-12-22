@@ -21,8 +21,7 @@ from utils.database.song_duplicates import (
     merge_songs,
     missing_feat_artists,
 )
-from utils.database.datatables import Song
-from utils.database.done_checks import Question, done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done, mark_nothing_to_ask
 from utils.ui.prompts import ask_yes_no, leave_for_later, decided, tick_items
 
 
@@ -88,8 +87,7 @@ def resolve_duplicated_songs() -> None:
     groups = same_artist + cross
     # The songs in no group are done (checks.db)
     asked = {song.id for group in groups for song in group}
-    mark_done("duplicated_songs", [song_id for (song_id,) in session.query(Song.id)
-                                   if song_id not in checked and song_id not in asked])
+    mark_nothing_to_ask("duplicated_songs", session, checked, asked)
     if hidden:
         print(f"Left out: {hidden} group(s) you said aren't one song.")
     if not groups:

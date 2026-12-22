@@ -12,11 +12,6 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 import questionary
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
-from google.auth.exceptions import RefreshError, TransportError
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
 from googleapiclient.errors import HttpError
 from utils.youtube.yt_cache import save_cache, song_key
 from utils.youtube.yt_cache import load_cache, init_cache, clear_cache, update_cache_songs
@@ -262,6 +257,8 @@ def _keyword_present(keyword: str, text: str) -> bool:
 # ---------------------------------------------------------
 # AUTHENTICATION
 # ---------------------------------------------------------
+# Google's client libraries are imported where they're used: loading them takes
+# about a second, which every start of the app and the timer paid
 
 def _oauth_client_id() -> str | None:
     try:
@@ -291,6 +288,8 @@ def _saved_credentials():
     belongs to another OAuth client (client_secret.json replaced, e.g. after
     its Google Cloud project was deleted: such a token only gets "Project ...
     has been deleted" errors)."""
+    from google.oauth2.credentials import Credentials
+
     if not os.path.exists(TOKEN_PATH):
         return None
     try:
@@ -310,6 +309,11 @@ def get_youtube_service():
     YouTubeLoginError when Google can't be reached to refresh the login (a
     network problem isn't a reason to log in again) or a browser login is
     needed where none can happen (ssh without a display)."""
+    from google.auth.exceptions import RefreshError, TransportError
+    from google.auth.transport.requests import Request
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from googleapiclient.discovery import build
+
     creds = _saved_credentials()
     if creds and creds.valid:
         return build("youtube", "v3", credentials=creds)
@@ -1560,6 +1564,10 @@ def _read_only_youtube_service():
     YOUTUBE_API_KEY from .env, else the saved OAuth token if it's still
     valid or refreshable. None when neither works - never starts the OAuth
     browser flow (the app is often run over ssh)."""
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
     if Settings.youtube_api_key:
         return build("youtube", "v3", developerKey=Settings.youtube_api_key, cache_discovery=False)
     try:

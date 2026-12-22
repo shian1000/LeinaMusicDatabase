@@ -106,7 +106,7 @@ file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).
   import's artist-split list as the menu ticks it (`scripted(menu_defaults=("split_artists",))`),
   not with the automatic pass's nothing.
 - An album is cleared with `song set <id> album --clear` or `-` in the song editor
-  (`albums.clear_song_albums()`: text, row link, track / disc number); `merge_songs()` fills empty
+  (`edit_db_entry(song, field, None)`; an album: text, row link, track / disc number); `merge_songs()` fills empty
   fields from the dropped song, so a merge never clears one.
 - Never run it against the real databases from a test or a check: tests use temp copies
   (`tests/test_agent_cli.py`).
@@ -195,8 +195,10 @@ the note, then read that section, not the whole file).
 **Requests from Leina Radio** - [phone-requests.md](docs/agent-notes/phone-requests.md)
 
 - `inbox_requests.py` (dead links), `inbox_field_corrections.py`, `inbox_found_links.py`,
-  `inbox_song_requests.py`, `inbox_album_requests.py` - each kind's reading, facts and decisions. An
-  answer is saved only when the music session holding its change commits.
+  `inbox_song_requests.py`, `inbox_album_requests.py` - each kind's reading, facts and decisions;
+  `inbox_request_review.request_cases()` lists them all. An answer is saved only when the music session commits.
+- `song_request_*.py` - what a song request means: `_readings` (artist and title), `_songs` (the song music.db
+  may have), `_musicbrainz`, `_facts`, `_rejections`. The indexes they need come from one `RequestLookups`.
 - `inbox_auto.py` - the automatic pass, run by the `musicdatabase-inbox` timer, never while the app is
   open (`app_lock.py`). A phone's value lands only by review or a rule the owner made or left on.
 
@@ -209,8 +211,8 @@ the note, then read that section, not the whole file).
   data drive (originals, never created on the system disk).
 - `src/musicdatabase_core/` - login, sync, limits, shared with MusicDatabaseWired
   ([ADR-0006](docs/decisions/0006-lite-sharing-server.md)): standard library only, nothing from this
-  program. Writes to synced tables go through its `*_sync` modules or bump the revision
-  (`mark_changed()`), else phones never see them; a synced column bumps `NEWEST_SYNC_MIGRATION`.
+  program. What a request about a user's data does is in `user_data.py`, for both servers. Synced tables are written
+  through `*_sync` or bump the revision (`mark_changed()`); a synced column bumps `NEWEST_SYNC_MIGRATION`.
 - `wired/` - MusicDatabaseWired, a separate program and venv: imports only the core and packages the
   owner approved. A new request table, column or format needs a model in its `vetting.py`.
 - `public_export.py`, `public_database.py`, `github_release.py` - the public copy, an allow-list: new
@@ -220,7 +222,7 @@ the note, then read that section, not the whole file).
 **Clean-ups, lookups, automation** - [clean-up-steps.md](docs/agent-notes/clean-up-steps.md)
 
 - `done_checks.py` - `checks.db`: which step is done with which item, and the pending questions. A
-  whole-catalog step reads `done_ids()`, calls `mark_done()` and leaves questions with `later=`.
+  whole-catalog step reads `done_ids()`, calls `mark_done()` / `mark_nothing_to_ask()` and leaves questions with `later=`.
 - "Run all" (`run_all_steps()`) - a new step goes into `RUN_ALL_STEPS`, `RUN_ALL_STEP_LABELS` and Help.
   The timer runs the working tree, uncommitted code included: an unfinished unattended step belongs in
   `AUTOMATION_STEPS_OFF_BY_DEFAULT`. Steps ask only through `prompts`, with `rule=` and `facts=`.

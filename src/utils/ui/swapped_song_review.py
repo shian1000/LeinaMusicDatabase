@@ -5,8 +5,7 @@ ticked, then one question about remembering the unticked ones."""
 
 from utils.common.output import escape, review_header, show
 from utils.database.artist_identity import find_swapped_in_catalog, fix_swapped_song
-from utils.database.datatables import Song
-from utils.database.done_checks import Question, done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done, mark_nothing_to_ask
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.ui.prompts import ask_yes_no, leave_for_later, tick_items
 
@@ -24,8 +23,7 @@ def review_swapped_songs() -> int:
     flagged = find_swapped_in_catalog(music_session, checked)
     # The songs with nothing to ask about are done (checks.db)
     asked = {song.id for song, _, _ in flagged}
-    mark_done("swapped_songs", [song_id for (song_id,) in music_session.query(Song.id)
-                                if song_id not in checked and song_id not in asked])
+    mark_nothing_to_ask("swapped_songs", music_session, checked, asked)
     if not flagged:
         submit_global_database_session()
         show("No songs look like they have artist and title swapped.")

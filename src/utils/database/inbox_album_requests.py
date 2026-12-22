@@ -22,19 +22,16 @@ every file. Settled without asking (the automatic pass too):
 from dataclasses import dataclass
 
 from config.constants import SINGLES_ALBUM
-from utils.common.debug import mlog
 from utils.common.normalizer import normalize
 from utils.database.album_tracks import find_album_row, song_count
 from utils.database.datatables import RejectedAlbumRequest, Song
 from utils.database.inbox_requests import (
     DECIDED,
     OPEN,
-    AlbumRequestReport,
+    NamedRequestCase,
     RequestFile,
     load_decisions,
     now_iso,
-    parse_time,
-    save_decision,
 )
 from utils.database.song_kinds import is_full_album
 
@@ -55,34 +52,19 @@ def album_request_key(artist: str | None, album: str | None) -> str:
 
 
 @dataclass
-class AlbumRequestCase:
+class AlbumRequestCase(NamedRequestCase):
     """Every request for one album (same artist and album)."""
     reports: list
     status: str = OPEN
     note: str | None = None  # why it was settled without asking
     auto_note: str | None = "a whole album is always the owner's to fetch"  # for the review (save_case_checks())
 
-    @property
-    def pending(self) -> bool:
-        return self.status == OPEN
+    TITLE_FIELD = "album"
+    SOURCE_LABELS = SOURCE_LABELS
 
     @property
     def key(self) -> str:
         return f"album:{album_request_key(self.latest.artist, self.latest.album)}"
-
-    @property
-    def latest(self) -> AlbumRequestReport:
-        def when(report):
-            t = parse_time(report.requested_at)
-            return t.timestamp() if t else float("-inf")
-        return max(self.reports, key=when)
-
-    def _first(self, attribute):
-        for report in [self.latest, *self.reports]:
-            value = getattr(report, attribute)
-            if value not in (None, ""):
-                return value
-        return None
 
     @property
     def year(self) -> int | None:
@@ -95,10 +77,6 @@ class AlbumRequestCase:
     @property
     def youtube_playlist_id(self) -> str | None:
         return self._first("youtube_playlist_id")
-
-    @property
-    def sources(self) -> list[str]:
-        return list(dict.fromkeys(SOURCE_LABELS.get(r.source, r.source) for r in self.reports))
 
 
 def _rejected_keys(session) -> set:
@@ -160,22 +138,9 @@ def reject_album_request(session, case: AlbumRequestCase) -> None:
         seen.add(row)
         session.add(RejectedAlbumRequest(artist=report.artist, album=report.album,
                                          spotify_album_id=report.spotify_album_id, rejected_at=now_iso()))
-    _decided(case, REJECT, session)
+    case.decide(REJECT, session)
 
 
 def mark_album_fetched(session, case: AlbumRequestCase, artist: str, album: str, song_ids: list[int]) -> None:
     """The album was fetched as `artist` - `album`: `song_ids` are its songs now."""
-    _decided(case, FETCHED, session, fetched_as={"artist": artist, "album": album, "song_ids": sorted(song_ids)})
-
-
-def _decided(case: AlbumRequestCase, decision: str, session=None, **extra) -> None:
-    save_decision(case.key, {
-        "decision": decision,
-        "artist": case.latest.artist,
-        "album": case.latest.album,
-        "decided_at": now_iso(),
-        "files": sorted({r.file_name for r in case.reports if r.file_name}),
-        **extra,
-    }, session)
-    case.status = DECIDED
-    mlog(f"Inbox request: album {case.latest.artist} - {case.latest.album} -> {decision}")
+    case.decide(FETCHED, session, fetched_as={"artist": artist, "album": album, "song_ids": sorted(song_ids)})

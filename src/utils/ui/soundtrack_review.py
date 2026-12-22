@@ -9,8 +9,7 @@ from utils.common.output import ok, review_header, say
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.soundtrack_albums import apply_soundtrack_variants, find_soundtrack_variants, list_album_work
 from utils.ui.album_guess_review import tick_album_pairs
-from utils.database.datatables import Song
-from utils.database.done_checks import Question, done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done, mark_nothing_to_ask
 from utils.ui.prompts import decided, tick_items
 
 
@@ -33,8 +32,7 @@ def review_soundtrack_names() -> int:
     checked = done_ids("soundtracks")
     found = [v for v in find_soundtrack_variants(session) if any(song.id not in checked for song in v.songs)]
     asked = {song.id for variants in found for song in variants.songs}
-    mark_done("soundtracks", [song_id for (song_id,) in session.query(Song.id)
-                              if song_id not in checked and song_id not in asked])
+    mark_nothing_to_ask("soundtracks", session, checked, asked)
     if not found:
         submit_global_database_session()
         say("Every soundtrack album already has its one name.")

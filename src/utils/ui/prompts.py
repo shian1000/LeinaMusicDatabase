@@ -167,12 +167,6 @@ def unattended_now() -> bool:
     return _unattended.get() is not None
 
 
-def scripted_now() -> bool:
-    """Inside scripted() - mdcli standing in for the owner, answers given
-    ahead - rather than the automation timer."""
-    return _script.get() is not None
-
-
 def leave_for_later(questions) -> None:
     """done_checks.ask_later() of these Questions (None ones left out)."""
     questions = [q for q in questions or () if q is not None]

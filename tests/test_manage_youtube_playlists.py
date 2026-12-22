@@ -641,9 +641,9 @@ def login(tmp_path, monkeypatch):
 
     monkeypatch.setattr(m, "TOKEN_PATH", str(token))
     monkeypatch.setattr(m, "_oauth_client_id", lambda: "client")
-    monkeypatch.setattr(m.Credentials, "from_authorized_user_file", load)
-    monkeypatch.setattr(m, "InstalledAppFlow", Flow)
-    monkeypatch.setattr(m, "build", lambda *args, **kwargs: "service")
+    monkeypatch.setattr("google.oauth2.credentials.Credentials.from_authorized_user_file", load)
+    monkeypatch.setattr("google_auth_oauthlib.flow.InstalledAppFlow", Flow)
+    monkeypatch.setattr("googleapiclient.discovery.build", lambda *args, **kwargs: "service")
     for name in ("SSH_CONNECTION", "SSH_TTY", "WAYLAND_DISPLAY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DISPLAY", ":0")

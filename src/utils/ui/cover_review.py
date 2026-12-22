@@ -15,7 +15,7 @@ from utils.database.database_sessions import require_global_database_sessions, s
 from utils.database.datatables import Song
 from utils.database.lyrics_store import ModuleMiss, forget_lookups, lyrics_db_session, stored_lyrics
 from utils.common.decision_log import plain
-from utils.database.done_checks import Question, done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done, mark_nothing_to_ask
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, decided, leave_for_later, tick_items, unattended_now
 from utils.ui.song_colors import song_tokens
@@ -36,8 +36,7 @@ def review_covers() -> None:
     proposals, unnamed = find_covers(session, checked)
     # The songs with nothing to ask about are done (checks.db)
     asked = {proposal.song.id for proposal in proposals} | {song.id for song in unnamed}
-    mark_done("covers", [song_id for (song_id,) in session.query(Song.id)
-                         if song_id not in checked and song_id not in asked])
+    mark_nothing_to_ask("covers", session, checked, asked)
     if proposals:
         review_header(f"{len(proposals)} song(s) are covers",
                       "Ticked ones are marked, and renamed as shown after the arrow.",

@@ -13,7 +13,7 @@ asked to have added (inbox_song_requests.py; the approved ones go through the
 import together at the end of that part) - after the whole albums Leina Radio
 asked for (inbox_album_requests.py; fetched one by one, utils/ui/album_tracks_review.py),
 so a song also asked for alone is in the database by then -, last the songs Leina Radio asked
-for that were added and deleted since (inbox_song_requests.deleted_song_requests(),
+for that were added and deleted since (song_request_rejections.deleted_song_requests(),
 only rejecting or skipping them - Leina Radio never asks for a song twice).
 Anything skipped stays in review/ for next time. The screen also lists what
 the automatic pass changed."""
@@ -57,25 +57,21 @@ from utils.database.inbox_album_requests import (
     reject_album_request,
 )
 from utils.database.inbox_song_requests import (
-    ArtistNames,
-    MusicBrainzLookups,
-    TitleIndex,
+    RequestLookups,
     VideoCheck,
-    offer_named_song,
     collect_song_request_cases,
-    deleted_song_requests,
-    full_album_offer,
-    is_generic_channel_artist,
     mark_song_added,
-    rejected_requests,
-    reject_deleted_song_request,
-    reopen_rejected_requests,
-    reject_song_request,
     settle_as_song,
-    suggest_from_channel_spelling,
-    suggest_from_musicbrainz,
     unplayable_videos,
     videos_saved_text,
+)
+from utils.database.song_request_case import full_album_offer, is_generic_channel_artist
+from utils.database.song_request_rejections import (
+    deleted_song_requests,
+    reject_deleted_song_request,
+    reject_song_request,
+    rejected_requests,
+    reopen_rejected_requests,
 )
 from utils.database.inbox_field_corrections import OPEN as FIELD_OPEN
 from utils.database.inbox_field_corrections import UNSUPPORTED as FIELD_UNSUPPORTED
@@ -92,7 +88,6 @@ from utils.database.inbox_requests import (
     INBOX_DIR,
     KEEP,
     NO_VIDEO,
-    OPEN,
     USE_VIDEO,
     apply_dead_link_decision,
     auto_report,
@@ -107,7 +102,7 @@ from utils.database.inbox_requests import (
     new_request_paths,
     read_new_requests,
     read_review_requests,
-    reject_request_file,
+    set_aside_unreadable,
     review_request_paths,
     videos_correct_together,
 )
@@ -346,6 +341,27 @@ def _ask(case, choices: list):
         show(f"'{escape(url)}' isn't a YouTube video link.")
 
 
+def request_cases(session, requests: list, lookups: RequestLookups, fetch: bool = True):
+    """(kind, its cases) of every kind of request, in the order the review -
+    this one and mdcli's - asks about them, each collected only when it's
+    reached: albums before songs, so the songs Leina Radio also asked for one
+    by one from an album fetched just before are in the database already."""
+    yield "dead_link", collect_dead_link_cases(session, requests)
+    yield "found_link", collect_found_link_cases(session, requests)
+    yield "field_correction", collect_field_correction_cases(session, requests)
+    yield "album_request", collect_album_request_cases(session, requests)
+    yield "song_request", collect_song_request_cases(session, requests, lookups, fetch)
+
+
+def _show_settled(cases: list, what: str, describe) -> None:
+    """The cases needing no answer: "<count> <what>", then `describe(case)` each."""
+    settled = [c for c in cases if not c.pending]
+    if settled:
+        show(f"\n{len(settled)} {what}:")
+        for case in settled:
+            show(f"    {describe(case)}")
+
+
 def _check(cases: list, what: str) -> None:
     """The automatic pass's check, while fresh; YouTube only for the rest."""
     load_case_checks(cases, INBOX_CHECK_MAX_AGE_HOURS)
@@ -358,6 +374,16 @@ def _check(cases: list, what: str) -> None:
         on_case=lambda i, case: show(f"  [{i}/{len(unchecked)}] {escape(case.song.artist.name)} - {escape(case.song.title)}"),
     )
     _print_check_stats(stats)
+
+
+def check_corrections(cases: list) -> list:
+    """The same for the YouTube links field corrections set; the ones YouTube was asked about."""
+    load_case_checks(cases, INBOX_CHECK_MAX_AGE_HOURS)
+    unchecked = [c for c in cases if c.video_id and not c.checked_at]
+    if unchecked:
+        show(f"\nChecking {len(unchecked)} YouTube link(s) set in Leina Radio...")
+        _print_check_stats(check_correction_videos(unchecked))
+    return unchecked
 
 
 def _print_check_stats(stats: dict) -> None:
@@ -379,32 +405,44 @@ def _found_choices(case) -> list:
     ]
 
 
-def _review_found_links(session, requests) -> tuple[list, bool]:
-    """Returns (cases, stopped)."""
-    cases = collect_found_link_cases(session, requests)
-    settled = [c for c in cases if c.status != OPEN]
-    open_cases = [c for c in cases if c.status == OPEN]
-    if settled:
-        show(f"\n{len(settled)} link(s) found by Leina Radio need no answer:")
-        for case in settled:
-            report = case.reports[0]
-            show(f"    {escape(report.artist)} - {escape(report.title)} "
-                  f"({', '.join(r.video_id for r in case.all_replacements())}): {case.status}")
-    if not open_cases:
-        return cases, False
-    _check(open_cases, "song(s) Leina Radio found a link for")
-    show(f"\n{len(open_cases)} link(s) Leina Radio found for songs without one:")
-    for i, case in enumerate(open_cases, 1):
-        _show_case(case, f"[{i}/{len(open_cases)}]")
-        answer = _ask(case, _found_choices(case))
+def _review_links(cases: list, choices, apply) -> bool:
+    """Ask about each open link case (checked already), `choices(case)`
+    offered and `apply` storing the answer; whether the owner stopped."""
+    for i, case in enumerate(cases, 1):
+        _show_case(case, f"[{i}/{len(cases)}]")
+        answer = _ask(case, choices(case))
         if answer == _STOP:
-            return cases, True
+            return True
         if answer == _SKIP:
             continue
         decision, video_id, additional = answer
-        apply_found_link_decision(case, decision, video_id, additional=additional)
+        apply(case, decision, video_id, additional=additional)
         submit_global_database_session()
-    return cases, False
+    return False
+
+
+def _link_label(case, videos: str) -> str:
+    report = case.reports[0]
+    return f"{escape(report.artist)} - {escape(report.title)} ({videos}): {case.status}"
+
+
+def _review_dead_links(cases: list) -> bool:
+    """Whether the owner stopped, as every _review_*()."""
+    _show_settled(cases, "dead link report(s) need no answer", lambda case: _link_label(case, case.dead_video_id))
+    open_cases = [c for c in cases if c.pending]
+    if open_cases:
+        _check(open_cases, "dead link report(s)")
+    return _review_links(open_cases, _choices, apply_dead_link_decision)
+
+
+def _review_found_links(cases: list) -> bool:
+    _show_settled(cases, "link(s) found by Leina Radio need no answer",
+                  lambda case: _link_label(case, ", ".join(r.video_id for r in case.all_replacements())))
+    open_cases = [c for c in cases if c.pending]
+    if open_cases:
+        _check(open_cases, "song(s) Leina Radio found a link for")
+        show(f"\n{len(open_cases)} link(s) Leina Radio found for songs without one:")
+    return _review_links(open_cases, _found_choices, apply_found_link_decision)
 
 
 # ==================== field corrections ====================
@@ -627,34 +665,24 @@ def _credit_to_artist(session, case, decision, value) -> None:
         offer_removing_emptied(session, [old], heir)
 
 
-def _review_field_corrections(session, requests) -> tuple[list, bool]:
-    """Returns (cases, stopped)."""
-    cases = collect_field_correction_cases(session, requests)
-    settled = [c for c in cases if not c.pending]
+def _review_field_corrections(session, cases: list) -> bool:
     unsupported = [c for c in cases if c.status == FIELD_UNSUPPORTED]
     open_cases = [c for c in cases if c.status == FIELD_OPEN]
-    if settled:
-        show(f"\n{len(settled)} field correction(s) need no answer:")
-        for case in settled:
-            report = case.latest
-            show(f"    {escape(report.artist)} - {escape(report.title)}, {case.label} -> "
-                  f"{_value(report.new_value)}: {case.status}")
+    _show_settled(cases, "field correction(s) need no answer", lambda case: (
+        f"{escape(case.latest.artist)} - {escape(case.latest.title)}, {case.label} -> "
+        f"{_value(case.latest.new_value)}: {case.status}"))
     if unsupported:
         names = sorted({f"{c.table_name}.{c.column_name}" for c in unsupported})
         show(f"[yellow]{len(unsupported)} correction(s) of {', '.join(names)}, which this version can't correct - "
               f"their files stay in the inbox.[/yellow]")
     if open_cases:
-        load_case_checks(open_cases, INBOX_CHECK_MAX_AGE_HOURS)
-        unchecked = [c for c in open_cases if c.video_id and not c.checked_at]
-        if unchecked:
-            show(f"\nChecking {len(unchecked)} YouTube link(s) set in Leina Radio...")
-            _print_check_stats(check_correction_videos(unchecked))
+        check_corrections(open_cases)
         show(f"\n{len(open_cases)} field correction(s) to look at:")
     for i, case in enumerate(open_cases, 1):
         _show_correction(session, case, f"[{i}/{len(open_cases)}]")
         answer = _ask_correction(session, case)
         if answer == _STOP:
-            return cases, True
+            return True
         if answer == _SKIP:
             continue
         decision, value = answer
@@ -670,7 +698,7 @@ def _review_field_corrections(session, requests) -> tuple[list, bool]:
                     "(It won't be used for it again, here or in Leina Radio.)"))
         apply_field_correction(session, case, decision, value, old_video_wrong=old_video_wrong)
         submit_global_database_session()
-    return cases, False
+    return False
 
 
 # ==================== songs to add ====================
@@ -832,35 +860,23 @@ def _add_requested_songs(session, approved: list, after_import=None) -> None:
         after_import(result)
 
 
-def _review_song_requests(session, requests, after_import=None) -> tuple[list, bool]:
-    """Returns (cases, stopped)."""
-    from utils.discoveries.import_engine import LocalSongMatcher
+def _settled_song_label(case) -> str:
+    also = (f" (#{case.existing.id} {escape(song_artist_label(case.existing))} - {escape(case.existing.title)}"
+            f"{', ' + videos_saved_text(case) if any(case.videos_saved) else ''})"
+            if case.existing is not None else "")
+    return f"{escape(_song_label(case.latest.artist, case.latest.title))}: {case.status}{also}"
 
-    matcher = LocalSongMatcher(session)
-    cases = collect_song_request_cases(session, requests, matcher)
-    settled = [c for c in cases if not c.pending]
+
+def _review_song_requests(session, cases: list, lookups: RequestLookups, after_import=None) -> bool:
+    _show_settled(cases, "song(s) Leina Radio asked for need no answer", _settled_song_label)
     open_cases = [c for c in cases if c.pending]
-    if settled:
-        show(f"\n{len(settled)} song(s) Leina Radio asked for need no answer:")
-        for case in settled:
-            report = case.latest
-            also = (f" (#{case.existing.id} {escape(song_artist_label(case.existing))} - {escape(case.existing.title)}"
-                    f"{', ' + videos_saved_text(case) if any(case.videos_saved) else ''})"
-                    if case.existing is not None else "")
-            show(f"    {escape(_song_label(report.artist, report.title))}: {case.status}{also}")
     if open_cases:
         load_case_checks(open_cases, INBOX_CHECK_MAX_AGE_HOURS)
         show(f"\n{len(open_cases)} song(s) Leina Radio played that aren't in the database:")
     approved = []
     stopped = False
-    # The channel's name for a stylised artist, else MusicBrainz's
-    # suggestion, for one case at a time, right before it's shown - never
-    # all of them before the first question
-    lookups = MusicBrainzLookups()
-    names, titles = ArtistNames(session), TitleIndex(session)
     for i, case in enumerate(open_cases, 1):
-        offer_named_song(case, names, titles)
-        suggest_from_channel_spelling(case, matcher) or suggest_from_musicbrainz(case, matcher, lookups)
+        lookups.suggest(case)
         _show_song_request(case, f"[{i}/{len(open_cases)}]")
         answer = _ask_song_request(case)
         if answer == _STOP:
@@ -880,7 +896,7 @@ def _review_song_requests(session, requests, after_import=None) -> tuple[list, b
         approved.append((case, artist, title, full_album))
     # What was approved before a stop is still added
     _add_requested_songs(session, approved, after_import)
-    return cases, stopped
+    return stopped
 
 
 _FETCH_ALBUM = "fetch album"
@@ -926,22 +942,17 @@ def fetch_requested_album(session, case, artist: str, album: str) -> bool:
     return True
 
 
-def _review_album_requests(session, requests) -> tuple[list, bool]:
-    """Returns (cases, stopped)."""
-    cases = collect_album_request_cases(session, requests)
-    settled = [c for c in cases if not c.pending]
+def _review_album_requests(session, cases: list) -> bool:
+    _show_settled(cases, "album(s) Leina Radio asked for need no answer",
+                  lambda case: f"{escape(case.latest.artist)} - {escape(case.latest.album)}: {case.note}")
     open_cases = [c for c in cases if c.pending]
-    if settled:
-        show(f"\n{len(settled)} album(s) Leina Radio asked for need no answer:")
-        for case in settled:
-            show(f"    {escape(case.latest.artist)} - {escape(case.latest.album)}: {case.note}")
     if open_cases:
         show(f"\n{len(open_cases)} whole album(s) Leina Radio asked for:")
     for i, case in enumerate(open_cases, 1):
         _show_album_request(case, f"[{i}/{len(open_cases)}]")
         answer = questionary.select("What should the database do?", choices=_album_request_choices(case)).ask()
         if answer in (None, _STOP):
-            return cases, True
+            return True
         if answer == _SKIP:
             continue
         if answer == _REJECT_ALBUM:
@@ -956,7 +967,7 @@ def _review_album_requests(session, requests) -> tuple[list, bool]:
                 show("[red]Both the artist and the album are needed - skipped.[/red]")
                 continue
         fetch_requested_album(session, case, artist, album)
-    return cases, False
+    return False
 
 
 def _review_deleted_requests(session) -> bool:
@@ -1002,7 +1013,7 @@ def _rejected_label(item) -> str:
 
 def _reopen_rejected(session) -> bool:
     """Manage database -> "Resolve new requests" -> "Reopen rejected
-    requests": tick rejections to undo (inbox_song_requests.reopen_rejected_requests());
+    requests": tick rejections to undo (song_request_rejections.reopen_rejected_requests());
     whether any were. Nothing is ticked at first."""
     items = rejected_requests(session)
     if not items:
@@ -1106,10 +1117,9 @@ def _review_request_files(session, requests: list, after_import=None) -> bool:
     whether the owner stopped."""
     show(f"\n{len(requests)} request file(s) to review.")
 
-    for request in [r for r in requests if r.error]:
-        target = reject_request_file(request)
+    requests, rejected = set_aside_unreadable(requests)
+    for request, target in rejected:
         show(f"[red]{escape(request.name)}[/red] isn't a readable request ({escape(request.error)}) - moved to {target.parent}")
-    requests = [r for r in requests if not r.error]
     for request in requests:
         if not request.supported:
             show(f"[yellow]{escape(request.name)}[/yellow] is request format {request.format}; this version reads "
@@ -1118,53 +1128,22 @@ def _review_request_files(session, requests: list, after_import=None) -> bool:
             show(f"[yellow]{escape(request.name)}[/yellow] also has {', '.join(request.unknown_tables)}, which this "
                   f"version can't handle yet - the file stays in the inbox.")
 
-    cases = collect_dead_link_cases(session, requests)
-    settled = [c for c in cases if c.status != OPEN]
-    open_cases = [c for c in cases if c.status == OPEN]
-    stopped = False
-    if settled:
-        show(f"\n{len(settled)} dead link report(s) need no answer:")
-        for case in settled:
-            report = case.reports[0]
-            show(f"    {escape(report.artist)} - {escape(report.title)} ({case.dead_video_id}): {case.status}")
-
-    if open_cases:
-        _check(open_cases, "dead link report(s)")
-        for i, case in enumerate(open_cases, 1):
-            _show_case(case, f"[{i}/{len(open_cases)}]")
-            answer = _ask(case, _choices(case))
-            if answer == _STOP:
-                stopped = True
-                break
-            if answer == _SKIP:
-                continue
-            decision, video_id, additional = answer
-            apply_dead_link_decision(case, decision, video_id, additional=additional)
-            submit_global_database_session()
-
-    # Not asked after a stop, but they still keep their files in review/
-    if not stopped:
-        found_cases, stopped = _review_found_links(session, requests)
-    else:
-        found_cases = collect_found_link_cases(session, requests)
-    if not stopped:
-        field_cases, stopped = _review_field_corrections(session, requests)
-    else:
-        field_cases = collect_field_correction_cases(session, requests)
-    # Albums before songs: the songs Leina Radio also asked for one by one
-    # from a fetched album are then in the database already
-    if not stopped:
-        album_cases, stopped = _review_album_requests(session, requests)
-    else:
-        album_cases = collect_album_request_cases(session, requests)
-    if not stopped:
-        song_cases, stopped = _review_song_requests(session, requests, after_import)
-    else:
-        song_cases = collect_song_request_cases(session, requests)
-    cases = cases + found_cases + field_cases + song_cases + album_cases
+    lookups = RequestLookups(session)
+    reviews = {
+        "dead_link": _review_dead_links,
+        "found_link": _review_found_links,
+        "field_correction": lambda cases: _review_field_corrections(session, cases),
+        "album_request": lambda cases: _review_album_requests(session, cases),
+        "song_request": lambda cases: _review_song_requests(session, cases, lookups, after_import),
+    }
+    all_cases, stopped = [], False
+    for kind, cases in request_cases(session, requests, lookups):
+        all_cases += cases
+        # Not asked after a stop, but they still keep their files in review/
+        stopped = stopped or reviews[kind](cases)
     submit_global_database_session()  # the videos of requested songs found in the database
 
-    moved, left = finish_request_files(requests, cases)
+    moved, left = finish_request_files(requests, all_cases)
     if moved:
         show(f"\n{len(moved)} request file(s) done - moved to {INBOX_DIR / 'processed'}.")
     if left:

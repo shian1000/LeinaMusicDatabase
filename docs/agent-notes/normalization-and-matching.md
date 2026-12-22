@@ -209,7 +209,7 @@ titles); the `nfc` step stands for `compose_decomposed_letters()`, which
 composes every column, and the Polish repair stays record-level. Each pass
 is skipped when its step is off. Song requests too: `SongRequestCase.metadata()`
 is `sanitize_metadata(..., "request")`.
-`inbox_song_requests.song_key()` is deliberately not cleaned: it groups the
+`song_request_case.song_key()` is deliberately not cleaned: it groups the
 requests, finds `rejected_song_requests` / `settled_song_requests` rows (stored as sent) and, as
 "song:<key>", is the id a decision is saved under, so turning a step on
 must not change it. Field corrections from Leina Radio are typed by a
@@ -433,13 +433,13 @@ usual via `scaled_similarity_threshold()`). Note that `files.db` rematches
 old unmatched rows only when the catalog fingerprint changes, so a matching
 improvement like this reaches those rows only after the next catalog change.
 
-Song requests (`inbox_song_requests._song_in_database()`) try two readings of
+Song requests (`song_request_songs.song_in_database()`) try two readings of
 their own after `match()` found nothing as asked. Leina Radio cuts the artist off
 a video title at the *first* dash, so a second one may start a description ("K.
 Pronko" / "Jestes Lekiem Na Cale Zlo - a great Polish song"): the title before it
 is tried, except when the full title names a version ("- Live"), a project or a
 cover. And an artist that is known artists side by side ("Fisz Emade",
-`_known_side_by_side()`) is tried as each of them, taken only when exactly one
+`known_side_by_side()`) is tried as each of them, taken only when exactly one
 has the title. Both settle the request as that song without asking, so keep
 them that narrow; when added, each found only its own case (the dash on the 52
 requests then in `review/`, the side by side on all 314 past ones).

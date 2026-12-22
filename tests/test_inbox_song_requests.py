@@ -22,6 +22,12 @@ from utils.database import inbox_auto as ia
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as pr
 from utils.database import inbox_song_requests as sr
+from utils.database import song_request_case as rc
+from utils.database import song_request_facts as rf
+from utils.database import song_request_musicbrainz as rm
+from utils.database import song_request_readings as rd
+from utils.database import song_request_rejections as rj
+from utils.database import song_request_songs as rs
 from utils.database.datatables import Artist, Base, RejectedSongRequest, SettledSongRequest, Song, SongIdChange
 from utils.discoveries.import_engine import LocalSongMatcher as RealLocalSongMatcher
 
@@ -79,12 +85,11 @@ def env(tmp_path, monkeypatch):
     import utils.discoveries.import_engine as ie
     monkeypatch.setattr(ie, "LocalSongMatcher", lambda _session: matcher)
     descriptions = {}
-    monkeypatch.setattr(sr, "fetch_video_description", lambda video_id: descriptions.get(video_id))
-    monkeypatch.setattr(sr, "_credits_by_video", {})
+    monkeypatch.setattr(rc, "fetch_video_description", lambda video_id: descriptions.get(video_id))
+    monkeypatch.setattr(rc, "_credits_by_video", {})
     videos = {}
-    monkeypatch.setattr(sr, "fetch_video_info", lambda video_id: videos.get(video_id))
-    monkeypatch.setattr(sr, "_channel_readings", {})
-    monkeypatch.setattr(sr, "_video_infos", {})
+    monkeypatch.setattr(rc, "fetch_video_info", lambda video_id: videos.get(video_id))
+    monkeypatch.setattr(rc, "_video_infos", {})
     return {"inbox": inbox, "session": session, "matcher": matcher, "descriptions": descriptions,
             "videos": videos}
 
@@ -108,7 +113,7 @@ def _request(inbox: Path, name: str, rows, folder: str = "new") -> Path:
 
 def _cases(env):
     requests = pr.read_new_requests()
-    return requests, sr.collect_song_request_cases(env["session"], requests, matcher=env["matcher"])
+    return requests, sr.collect_song_request_cases(env["session"], requests, lookups=sr.RequestLookups(env["session"], env["matcher"]))
 
 
 def _names(inbox: Path, folder: str) -> list:
@@ -145,7 +150,7 @@ def test_a_song_in_the_database_already_is_settled(env):
 
     requests, cases = _cases(env)
 
-    assert [c.status for c in cases] == [sr.ALREADY_IN_DATABASE] * 2
+    assert [c.status for c in cases] == [rc.ALREADY_IN_DATABASE] * 2
     assert all(c.existing.id == 1 for c in cases)
     moved, left = pr.finish_request_files(requests, cases)
     assert len(moved) == 1 and not left
@@ -288,7 +293,7 @@ def test_a_spotify_request_suggests_only_its_artists_without_the_titles_guests(e
     _, [case] = _cases(env)
 
     assert case.suggested == expected
-    assert case.suggested_from == (sr.SUGGESTED_FROM_SPOTIFY if expected else None)
+    assert case.suggested_from == (rd.SUGGESTED_FROM_SPOTIFY if expected else None)
 
 
 def test_a_spotify_request_puts_its_track_page_on_the_song(env):
@@ -321,7 +326,7 @@ def test_a_title_ending_with_its_artist_finds_the_song_in_the_database(env):
 
     _, [case] = _cases(env)
 
-    assert case.status == sr.ALREADY_IN_DATABASE
+    assert case.status == rc.ALREADY_IN_DATABASE
     assert case.existing.id == 2
 
 
@@ -340,7 +345,7 @@ def test_a_title_ending_with_a_known_artist_on_an_unknown_channel_is_split(env):
     _, [case] = _cases(env)
 
     assert case.suggested == ("Zbigniew Wodecki", "Zacznij od Bacha")
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == 645
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == 645
 
 
 def test_a_title_ending_with_a_known_artist_on_a_known_artists_channel_isnt_split(env):
@@ -348,9 +353,9 @@ def test_a_title_ending_with_a_known_artist_on_a_known_artists_channel_isnt_spli
     env["matcher"].artists.append(wodecki)
 
     # Elise Trouw's own upload of a song named after another artist stays hers
-    assert sr.suggested_artist_title("Elise Trouw", "Zacznij od Bacha Zbigniew Wodecki", env["matcher"]) is None
-    assert sr.suggested_artist_title("sonka1965", "Zacznij od Bacha Zbigniew Wodeck", env["matcher"]) is None  # never fuzzy
-    assert sr.suggested_artist_title("Release", "Zacznij od Bacha Zbigniew Wodecki", env["matcher"]) is None
+    assert rd.suggested_artist_title("Elise Trouw", "Zacznij od Bacha Zbigniew Wodecki", env["matcher"]) is None
+    assert rd.suggested_artist_title("sonka1965", "Zacznij od Bacha Zbigniew Wodeck", env["matcher"]) is None  # never fuzzy
+    assert rd.suggested_artist_title("Release", "Zacznij od Bacha Zbigniew Wodecki", env["matcher"]) is None
 
 
 @pytest.mark.parametrize("title, found", [
@@ -367,7 +372,7 @@ def test_a_title_with_a_description_after_a_dash_finds_the_song(env, title, foun
     _, [case] = _cases(env)
 
     assert (case.status, case.existing and case.existing.id) == (
-        (sr.ALREADY_IN_DATABASE, 1) if found else (pr.OPEN, None))
+        (rc.ALREADY_IN_DATABASE, 1) if found else (pr.OPEN, None))
 
 
 @pytest.mark.parametrize("emade_has_it", [False, True])
@@ -387,7 +392,7 @@ def test_known_artists_side_by_side_find_the_song_of_one_of_them(env, emade_has_
     _, [case] = _cases(env)
 
     assert (case.status, case.existing and case.existing.id) == (
-        (pr.OPEN, None) if emade_has_it else (sr.ALREADY_IN_DATABASE, 3))
+        (pr.OPEN, None) if emade_has_it else (rc.ALREADY_IN_DATABASE, 3))
 
 
 def test_a_feat_credit_leaves_the_title_for_the_imports_feat_artists(env):
@@ -416,7 +421,7 @@ def test_the_suggested_split_finds_a_song_in_the_database(env):
 
     _, [case] = _cases(env)
 
-    assert case.status == sr.ALREADY_IN_DATABASE
+    assert case.status == rc.ALREADY_IN_DATABASE
     assert case.existing.id == 2
 
 
@@ -454,7 +459,7 @@ def test_a_generic_topic_channel_suggests_the_artists_its_description_credits(en
     _, [case] = _cases(env)
 
     assert case.pending
-    assert case.suggested_from == sr.SUGGESTED_FROM_DESCRIPTION
+    assert case.suggested_from == rd.SUGGESTED_FROM_DESCRIPTION
     # Fisz has more songs: first, though the description names Natalia Przybysz first
     assert case.suggestions == [
         ("Fisz / Emade / Tworzywo Sztuczne", "Śniadanie (feat. Natalia Przybysz)"),
@@ -472,7 +477,7 @@ def test_the_description_suggestion_finds_a_song_in_the_database(env):
 
     _, [case] = _cases(env)
 
-    assert case.status == sr.ALREADY_IN_DATABASE
+    assert case.status == rc.ALREADY_IN_DATABASE
     assert case.existing.id == 40
 
 
@@ -481,13 +486,13 @@ def test_a_rejected_video_needs_no_description(env, monkeypatch):
     env["session"].add(RejectedSongRequest(artist="Release", title="Śniadanie", youtube_video_id="sn1",
                                            rejected_at=WHEN))
     env["session"].commit()
-    monkeypatch.setattr(sr, "fetch_video_description", lambda video_id: pytest.fail("fetched"))
+    monkeypatch.setattr(rc, "fetch_video_description", lambda video_id: pytest.fail("fetched"))
     _request(env["inbox"], "2026-10-26_16-26-30_031.db",
              [{"title": "Sniadanie", "artist": "Release - Topic", "youtube_video_id": "sn1"}])
 
     _, [case] = _cases(env)
 
-    assert case.status == sr.REJECTED_BEFORE
+    assert case.status == rc.REJECTED_BEFORE
 
 
 @pytest.mark.parametrize("artist, title", [
@@ -518,7 +523,7 @@ def test_a_junk_only_title_suggests_the_videos_channel_and_title(env, row):
     _, [case] = _cases(env)
 
     assert case.pending
-    assert case.suggested_from == sr.SUGGESTED_FROM_CHANNEL
+    assert case.suggested_from == rd.SUGGESTED_FROM_CHANNEL
     assert case.suggestions == [("Attic Ocean", "Glow")]
     assert case.metadata(*case.suggested)["youtube_video_id"] == "QrS48ruO-8U"
 
@@ -530,11 +535,11 @@ def test_the_channel_suggestion_finds_a_song_in_the_database(env):
 
     _, [case] = _cases(env)
 
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == 1
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == 1
 
 
 def test_a_real_title_needs_no_video_data(env, monkeypatch):
-    monkeypatch.setattr(sr, "fetch_video_info", lambda video_id: pytest.fail("fetched"))
+    monkeypatch.setattr(rc, "fetch_video_info", lambda video_id: pytest.fail("fetched"))
     _request(env["inbox"], "2026-10-27_21-09-10_042.db",
              [{"artist": "Attic Ocean", "title": "Glow", "youtube_video_id": "QrS48ruO-8U"}])
 
@@ -555,8 +560,8 @@ def test_video_data_that_cant_be_had_leaves_the_request_as_it_is(env):
 def test_a_name_known_whole_is_not_split(env):
     _fisz_emade_tworzywo(env)
 
-    assert sr._database_spelling("Fisz Emade", env["matcher"]) == "Fisz Emade"
-    assert sr._database_spelling("Fisz Unknown", env["matcher"]) == "Fisz Unknown"
+    assert rd._database_spelling("Fisz Emade", env["matcher"]) == "Fisz Emade"
+    assert rd._database_spelling("Fisz Unknown", env["matcher"]) == "Fisz Unknown"
 
 
 def test_rejecting_publishes_it_and_settles_later_requests(env):
@@ -564,7 +569,7 @@ def test_rejecting_publishes_it_and_settles_later_requests(env):
              [{"title": "Unseen", "artist": "Elise Trouw", "youtube_video_id": "v1", "spotify_track_id": "sp1"}])
     requests, [case] = _cases(env)
 
-    sr.reject_song_request(env["session"], case)
+    rj.reject_song_request(env["session"], case)
     env["session"].commit()
 
     assert case.status == pr.DECIDED
@@ -572,7 +577,7 @@ def test_rejecting_publishes_it_and_settles_later_requests(env):
     assert (row.artist, row.title, row.youtube_video_id, row.spotify_track_id) == \
         ("Elise Trouw", "Unseen", "v1", "sp1")
     assert row.rejected_at
-    assert pr.load_decisions()[case.key]["decision"] == sr.REJECT
+    assert pr.load_decisions()[case.key]["decision"] == rc.REJECT
     pr.finish_request_files(requests, [case])
     assert _names(env["inbox"], "processed") == ["2026-10-18_10-00-00_001.db"]
 
@@ -585,7 +590,7 @@ def test_rejecting_publishes_it_and_settles_later_requests(env):
     ])
     _, cases = _cases(env)
 
-    assert [c.status for c in cases] == [sr.REJECTED_BEFORE] * 3 + [pr.OPEN]
+    assert [c.status for c in cases] == [rc.REJECTED_BEFORE] * 3 + [pr.OPEN]
 
 
 def test_marking_added_records_the_answer(env):
@@ -598,7 +603,7 @@ def test_marking_added_records_the_answer(env):
     assert case.key not in pr.load_decisions()  # only once the song is committed
     env["session"].commit()
     decision = pr.load_decisions()[case.key]
-    assert decision["decision"] == sr.ADD
+    assert decision["decision"] == rc.ADD
     assert decision["added_as"] == {"artist": "Elise Trouw", "title": "Unseen (Live)", "song_id": 4601}
     # Leina Radio recognises the track it asked about as that song
     [row] = env["session"].query(SettledSongRequest).all()
@@ -613,7 +618,7 @@ def test_a_song_found_in_the_database_is_recorded_and_settles_later_requests(env
     _, [case] = _cases(env)
     env["session"].commit()
 
-    assert case.status == sr.ALREADY_IN_DATABASE
+    assert case.status == rc.ALREADY_IN_DATABASE
     rows = env["session"].query(SettledSongRequest).order_by(SettledSongRequest.id).all()
     assert [(r.artist, r.title, r.youtube_video_id, r.spotify_track_id, r.song_id) for r in rows] == [
         ("Elise Trouw", "Chromatic", "v9", None, 1), ("elise trouw", "CHROMATIC", None, "sp9", 1)]
@@ -630,7 +635,7 @@ def test_a_song_found_in_the_database_is_recorded_and_settles_later_requests(env
     env["session"].commit()
 
     assert [(c.status, c.existing.id if c.existing else None) for c in cases] == \
-        [(sr.ALREADY_IN_DATABASE, 1)] * 3 + [(pr.OPEN, None)]
+        [(rc.ALREADY_IN_DATABASE, 1)] * 3 + [(pr.OPEN, None)]
     assert env["session"].query(SettledSongRequest).count() == 4
 
 
@@ -661,14 +666,15 @@ def test_the_backfill_records_requests_settled_before_the_table(env):
         {"title": "Skipped", "artist": "Elise Trouw"},  # never decided
     ], folder="processed")
     decisions = {
-        "song:" + sr.song_key(None, "[1-01] Cave Story (Main Theme)"):
-            {"decision": sr.ADD, "added_as": {"artist": "Daisuke Amaya", "title": "Cave Story"}},
-        "song:" + sr.song_key("Бумбокс", "Вахтёрам Live"):
-            {"decision": sr.ADD, "added_as": {"artist": "Бумбокс", "title": "Вахтёрам (Live)", "song_id": 2}},
-        "song:" + sr.song_key("Elise Trouw", "Unwanted"): {"decision": sr.REJECT},
+        "song:" + rc.song_key(None, "[1-01] Cave Story (Main Theme)"):
+            {"decision": rc.ADD, "added_as": {"artist": "Daisuke Amaya", "title": "Cave Story"}},
+        "song:" + rc.song_key("Бумбокс", "Вахтёрам Live"):
+            {"decision": rc.ADD, "added_as": {"artist": "Бумбокс", "title": "Вахтёрам (Live)", "song_id": 2}},
+        "song:" + rc.song_key("Elise Trouw", "Unwanted"): {"decision": rc.REJECT},
     }
 
-    assert sr.backfill_settled_requests(session, [pr.read_request_file(path)], decisions, env["matcher"]) == 3
+    assert sr.backfill_settled_requests(session, [pr.read_request_file(path)], decisions,
+                                        sr.RequestLookups(env["session"], env["matcher"])) == 3
     session.commit()
 
     assert sorted((r.title, r.song_id) for r in session.query(SettledSongRequest)) == [
@@ -707,8 +713,8 @@ def _added_on_2026_11_22(env, session) -> dict:
     for (artist, title, video), song in zip((NIZZA, CURE), songs.values()):
         session.add(SettledSongRequest(artist=artist, title=title, youtube_video_id=video, song_id=song.id,
                                        settled_at="2026-11-22T15:05:37+01:00"))
-        decisions[f"song:{sr.song_key(artist, title)}"] = {
-            "decision": sr.ADD, "artist": artist, "title": title, "decided_at": "2026-11-22T15:05:37+01:00",
+        decisions[f"song:{rc.song_key(artist, title)}"] = {
+            "decision": rc.ADD, "artist": artist, "title": title, "decided_at": "2026-11-22T15:05:37+01:00",
             "files": [REAL_FILE], "added_as": {"artist": artist, "title": song.title, "song_id": song.id}}
     session.commit()
     _request(env["inbox"], REAL_FILE, [
@@ -732,7 +738,7 @@ def test_deleting_a_requested_song_can_reject_its_requests(env):
     songs = _added_on_2026_11_22(env, session)
 
     for song_id in (6969, 6970):
-        assert sr.reject_settled_requests(session, song_id) == 1
+        assert rj.reject_settled_requests(session, song_id) == 1
         session.delete(songs[song_id])
     session.commit()
 
@@ -742,15 +748,15 @@ def test_deleting_a_requested_song_can_reject_its_requests(env):
     assert sorted((c.old_song_id, c.new_song_id) for c in session.query(SongIdChange)) == \
         [(6969, None), (6970, None)]
     decisions = pr.load_decisions()
-    nizza = decisions[f"song:{sr.song_key(*NIZZA[:2])}"]
-    assert (nizza["decision"], nizza["files"], nizza["deleted_song_id"]) == (sr.REJECT, [REAL_FILE], 6969)
+    nizza = decisions[f"song:{rc.song_key(*NIZZA[:2])}"]
+    assert (nizza["decision"], nizza["files"], nizza["deleted_song_id"]) == (rc.REJECT, [REAL_FILE], 6969)
     assert nizza["was_added_as"] == {"artist": NIZZA[0], "title": "5'NIZZA. Анонс", "song_id": 6969}
     # Nothing left to list as deleted, and the video asked for again is rejected before
-    assert sr.deleted_song_requests(session) == []
+    assert rj.deleted_song_requests(session) == []
     _request(env["inbox"], "2026-11-25_10-00-00_001.db",
              [{"title": "5'NIZZA. Анонс", "artist": "Зе Інтервʼюер", "youtube_video_id": NIZZA[2]}])
     _, [case] = _cases(env)
-    assert case.status == sr.REJECTED_BEFORE
+    assert case.status == rc.REJECTED_BEFORE
     session.close()
 
 
@@ -765,17 +771,17 @@ def test_requests_of_songs_deleted_earlier_are_found_and_can_be_rejected(env):
     # Not listed: one merged into a song still there, an older answer without the song id,
     # one rejected since
     decisions = pr.load_decisions()
-    decisions["song:" + sr.song_key("Elise Trouw", "Chromatic (Live)")] = {
-        "decision": sr.ADD, "added_as": {"artist": "Elise Trouw", "title": "Chromatic (Live)", "song_id": 77}}
-    decisions["song:" + sr.song_key("Elise Trouw", "Old")] = {
-        "decision": sr.ADD, "added_as": {"artist": "Elise Trouw", "title": "Old"}}
-    decisions["song:" + sr.song_key("Elise Trouw", "Unwanted")] = {
-        "decision": sr.ADD, "artist": "Elise Trouw", "title": "Unwanted", "added_as": {"song_id": 78}}
+    decisions["song:" + rc.song_key("Elise Trouw", "Chromatic (Live)")] = {
+        "decision": rc.ADD, "added_as": {"artist": "Elise Trouw", "title": "Chromatic (Live)", "song_id": 77}}
+    decisions["song:" + rc.song_key("Elise Trouw", "Old")] = {
+        "decision": rc.ADD, "added_as": {"artist": "Elise Trouw", "title": "Old"}}
+    decisions["song:" + rc.song_key("Elise Trouw", "Unwanted")] = {
+        "decision": rc.ADD, "artist": "Elise Trouw", "title": "Unwanted", "added_as": {"song_id": 78}}
     session.add_all([SongIdChange(old_song_id=77, new_song_id=1), SongIdChange(old_song_id=78, new_song_id=None),
                      RejectedSongRequest(artist="Elise Trouw", title="Unwanted", rejected_at="x")])
     session.commit()
 
-    items = sr.deleted_song_requests(session, decisions)
+    items = rj.deleted_song_requests(session, decisions)
 
     assert [(i.song_id, i.case.latest.artist, i.case.latest.title, i.case.youtube_video_ids) for i in items] == [
         (6969, NIZZA[0], NIZZA[1], [NIZZA[2]]), (6970, CURE[0], CURE[1], [CURE[2]])]
@@ -783,22 +789,22 @@ def test_requests_of_songs_deleted_earlier_are_found_and_can_be_rejected(env):
     assert {r.file_name for i in items for r in i.case.reports} == {REAL_FILE}
 
     for item in items:
-        sr.reject_deleted_song_request(session, item)
+        rj.reject_deleted_song_request(session, item)
     session.commit()
 
     assert _rejected(session)[1:] == [NIZZA, CURE]
-    assert pr.load_decisions()[items[1].case.key]["decision"] == sr.REJECT
+    assert pr.load_decisions()[items[1].case.key]["decision"] == rc.REJECT
     assert pr.load_decisions()[items[1].case.key]["files"] == [REAL_FILE]
-    assert sr.deleted_song_requests(session) == []
+    assert rj.deleted_song_requests(session) == []
     session.close()
 
 
 def test_a_deleted_songs_request_without_its_file_is_listed_by_its_names(env):
-    decisions = {"song:" + sr.song_key(*CURE[:2]): {
-        "decision": sr.ADD, "artist": CURE[0], "title": CURE[1], "decided_at": "2026-11-22T15:05:37+01:00",
+    decisions = {"song:" + rc.song_key(*CURE[:2]): {
+        "decision": rc.ADD, "artist": CURE[0], "title": CURE[1], "decided_at": "2026-11-22T15:05:37+01:00",
         "files": ["gone_2026-11-22_12-26-15_013.db"], "added_as": {"song_id": 6970}}}
 
-    [item] = sr.deleted_song_requests(env["session"], decisions)
+    [item] = rj.deleted_song_requests(env["session"], decisions)
 
     assert (item.case.latest.artist, item.case.latest.title, item.case.youtube_video_ids) == (CURE[0], CURE[1], [])
 
@@ -830,7 +836,7 @@ def test_the_automatic_pass_adds_no_song_without_a_rule_of_the_owners(env):
     assert _names(env["inbox"], "processed") == ["2026-10-18_10-00-01_002.db"]
     assert env["session"].query(Song).count() == songs_before
     [request] = pr.read_review_requests()
-    [case] = sr.collect_song_request_cases(env["session"], [request], matcher=env["matcher"])
+    [case] = sr.collect_song_request_cases(env["session"], [request], lookups=sr.RequestLookups(env["session"], env["matcher"]))
     pr.load_case_checks([case], 24)
     assert case.auto_note.startswith("adding a song waits for your approval")
 
@@ -867,10 +873,10 @@ def test_a_rule_of_the_owners_adds_a_requested_song_unattended(env, monkeypatch,
     if added:
         assert 'your rule "MusicBrainz agrees"' in result.changes[0]["text"]
         assert result.changes[0]["song_id"] == 4700
-        assert pr.load_decisions()["song:" + sr.song_key("Elise Trouw", "Unseen")]["by"] == "auto"
+        assert pr.load_decisions()["song:" + rc.song_key("Elise Trouw", "Unseen")]["by"] == "auto"
     else:
         [request] = pr.read_review_requests()
-        [case] = sr.collect_song_request_cases(env["session"], [request], matcher=env["matcher"])
+        [case] = sr.collect_song_request_cases(env["session"], [request], lookups=sr.RequestLookups(env["session"], env["matcher"]))
         pr.load_case_checks([case], 24)
         assert ("no rule of yours" if imports else "the import left it out") in case.auto_note
     automation_settings.CONFIG_PATH.unlink()
@@ -884,7 +890,7 @@ def test_closest_song_of_artist_score_compares_only_the_artists_own_songs(env, m
                                                          {"title": "Chromatic", "artist": "Okean Elzy"},
                                                          {"title": "Chromatic", "artist": "Nobody Known"}])
     _, cases = _cases(env)
-    scores = {(c.latest.artist, c.latest.title): sr.song_request_facts(
+    scores = {(c.latest.artist, c.latest.title): rf.song_request_facts(
         c, c.latest.artist, c.latest.title, {}, env["matcher"], False)["closest_song_of_artist_score"]
         for c in cases}
 
@@ -915,12 +921,12 @@ def _review_cases(env, rows, channel_first=False):
     `channel_first`, the channel spelling reading before it, as the review
     does (suggest_from_channel_spelling())."""
     _request(env["inbox"], "2026-11-25_10-00-00_001.db", rows)
-    cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), matcher=env["matcher"],
+    cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), lookups=sr.RequestLookups(env["session"], env["matcher"]),
                                           fetch=False)
-    lookups = sr.MusicBrainzLookups()
+    lookups = rm.MusicBrainzLookups()
     for case in cases:
-        (channel_first and sr.suggest_from_channel_spelling(case, env["matcher"])) or \
-            sr.suggest_from_musicbrainz(case, env["matcher"], lookups)
+        (channel_first and rd.suggest_from_channel_spelling(case, env["matcher"])) or \
+            rm.suggest_from_musicbrainz(case, env["matcher"], lookups)
     return cases
 
 
@@ -934,7 +940,7 @@ def test_musicbrainz_suggests_a_swap_of_artists_the_database_doesnt_know(env, mo
                                   "youtube_video_id": "gybeMoya001"}])
 
     assert case.suggested == ("Godspeed You! Black Emperor", "Moya")
-    assert case.suggested_from == sr.SUGGESTED_FROM_MUSICBRAINZ_SWAP
+    assert case.suggested_from == rm.SUGGESTED_FROM_MUSICBRAINZ_SWAP
     assert case.pending  # a suggestion only, nothing settled by it
 
 
@@ -955,7 +961,7 @@ def test_musicbrainz_suggests_the_artist_a_title_starts_with(env, monkeypatch, c
     [case] = _review_cases(env, [{"title": title, "artist": "Behnam37"}])
 
     assert case.suggested == ("Sylvie Vartan", "L'amour c'est comme une cigarette")
-    assert case.suggested_from == sr.SUGGESTED_FROM_MUSICBRAINZ_TITLE
+    assert case.suggested_from == rm.SUGGESTED_FROM_MUSICBRAINZ_TITLE
     if cached_recording:  # no lookup but the request's own (and the swap's)
         assert ("Sylvie Vartan", "L'amour c'est comme une cigarette") not in asked
 
@@ -983,7 +989,7 @@ def test_a_stylised_spelling_of_the_channel_name_is_offered_as_the_artist(env, m
         {"OVN0qDpWof0": "Šventinis bankuchenas"})
 
     assert case.suggested == ("Šventinis bankuchenas", "Vãsaraš atostogaš")
-    assert case.suggested_from == sr.SUGGESTED_FROM_CHANNEL_SPELLING
+    assert case.suggested_from == rd.SUGGESTED_FROM_CHANNEL_SPELLING
     assert case.pending  # a suggestion only, nothing settled by it
     assert rr.song_case_json(case)["looks_like"] == [{"artist": "Šventinis bankuchenas",
                                                       "title": "Vãsaraš atostogaš"}]
@@ -1003,12 +1009,12 @@ def test_the_channel_name_isnt_offered_for_an_unrelated_or_the_same_name(env, mo
     [case] = _channel_review_cases(env, monkeypatch, [
         {"title": "Some Song", "artist": artist, "youtube_video_id": "vidChannel1"}], {"vidChannel1": channel})
 
-    assert case.suggested_from != sr.SUGGESTED_FROM_CHANNEL_SPELLING
-    assert not sr.channel_spelling_reading(artist, channel, env["matcher"])
+    assert case.suggested_from != rd.SUGGESTED_FROM_CHANNEL_SPELLING
+    assert not rd.channel_spelling_reading(artist, channel, env["matcher"])
 
 
 def test_the_channel_spelling_reading_without_a_topic_suffix(env):
-    assert sr.channel_spelling_reading("Šventinão bankuchenão", "Šventinis bankuchenas - Topic",
+    assert rd.channel_spelling_reading("Šventinão bankuchenão", "Šventinis bankuchenas - Topic",
                                        env["matcher"]) == "Šventinis bankuchenas"
 
 
@@ -1030,7 +1036,7 @@ def test_only_the_review_asks_musicbrainz_for_a_suggestion(env, monkeypatch):
     asked = _musicbrainz_knows(monkeypatch, {})
     _request(env["inbox"], "2026-11-25_10-00-00_001.db", [{"title": "Godspeed You! Black Emperor", "artist": "Moya"}])
 
-    [case] = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), matcher=env["matcher"], fetch=False)
+    [case] = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), lookups=sr.RequestLookups(env["session"], env["matcher"]), fetch=False)
 
     assert case.suggested is None and asked == []
 
@@ -1065,8 +1071,8 @@ def test_musicbrainz_not_answering_leaves_its_facts_unknown(env, monkeypatch):
     result = ia.auto_resolve(env["session"], pr.read_new_requests())
 
     assert result.to_review == 1
-    [case] = sr.collect_song_request_cases(env["session"], pr.read_review_requests(), matcher=env["matcher"])
-    facts = sr.song_request_facts(case, "AURORA", "Forgotten Love", {}, env["matcher"], False)
+    [case] = sr.collect_song_request_cases(env["session"], pr.read_review_requests(), lookups=sr.RequestLookups(env["session"], env["matcher"]))
+    facts = rf.song_request_facts(case, "AURORA", "Forgotten Love", {}, env["matcher"], False)
     assert [facts[f] for f in ("musicbrainz_found", "musicbrainz_title_similarity",
                                "musicbrainz_artist_similarity", "musicbrainz_score")] == [None] * 4
     pr.load_case_checks([case], 24)
@@ -1152,9 +1158,9 @@ def test_a_title_with_request_junk_is_found_in_the_database(env, artist, title, 
     _request(env["inbox"], "2026-11-22_12-26-15_013.db", [{"title": title, "artist": artist}])
 
     [case] = sr.collect_song_request_cases(session, pr.read_new_requests(),
-                                           matcher=RealLocalSongMatcher(session), fetch=False)
+                                           lookups=sr.RequestLookups(session, RealLocalSongMatcher(session)), fetch=False)
 
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song_id
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song_id
 
 
 @pytest.mark.parametrize("title, expected", [
@@ -1168,7 +1174,7 @@ def test_a_title_with_request_junk_is_found_in_the_database(env, artist, title, 
     ("Lyrics", "Lyrics"),
 ])
 def test_title_without_request_junk(title, expected):
-    assert sr.title_without_request_junk(title, "Someone") == expected
+    assert rd.title_without_request_junk(title, "Someone") == expected
 
 
 def _song_rule(env, monkeypatch, spellings):
@@ -1234,8 +1240,8 @@ def test_a_title_musicbrainz_has_without_its_symbols_waits_for_the_owner(env, mo
     result = ia.auto_resolve(env["session"], pr.read_new_requests())
 
     assert imported == [] and result.to_review == 1
-    [case] = sr.collect_song_request_cases(env["session"], pr.read_review_requests(), matcher=env["matcher"])
-    facts = sr.song_request_facts(case, "alt-J", "(∆) Breezeblocks", {}, env["matcher"], False)
+    [case] = sr.collect_song_request_cases(env["session"], pr.read_review_requests(), lookups=sr.RequestLookups(env["session"], env["matcher"]))
+    facts = rf.song_request_facts(case, "alt-J", "(∆) Breezeblocks", {}, env["matcher"], False)
     assert facts["musicbrainz_title_similarity"] < 0.9
     automation_settings.CONFIG_PATH.unlink()
 
@@ -1276,9 +1282,9 @@ def test_the_automatic_pass_keeps_a_file_whose_other_songs_it_added_for_the_one_
 
 def _reject(env, name, rows, when="2026-11-25T18:41:04+01:00"):
     requests = [pr.read_request_file(_request(env["inbox"], name, rows, folder="valid"))]
-    cases = sr.collect_song_request_cases(env["session"], requests, matcher=env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(env["session"], requests, lookups=sr.RequestLookups(env["session"], env["matcher"]), fetch=False)
     for case in cases:
-        sr.reject_song_request(env["session"], case)
+        rj.reject_song_request(env["session"], case)
     env["session"].commit()
     pr.finish_request_files(requests, cases)
     decisions = json.loads((env["inbox"] / pr.DECISIONS_FILE).read_text())
@@ -1302,7 +1308,7 @@ def test_a_rejection_reopened_is_asked_about_again(env):
                                     rejected_at="2026-11-01T10:00:00+01:00"))
     session.commit()
 
-    items = sr.rejected_requests(session)
+    items = rj.rejected_requests(session)
 
     assert [(i.artist, i.title, i.youtube_video_ids) for i in items] == [
         ("RRR", "Cigarettes & Materia", ["rIm8UvzdDHk"]),
@@ -1310,22 +1316,22 @@ def test_a_rejection_reopened_is_asked_about_again(env):
         ("Nobody", "Lone Row", ["lone0000001"])]
     assert items[0].rejected_at.startswith("2026-11-25T18:41:10")
 
-    moved = sr.reopen_rejected_requests(session, [items[1], items[2]], today="2026-11-26")
+    moved = rj.reopen_rejected_requests(session, [items[1], items[2]], today="2026-11-26")
 
     assert moved == ["shianman_2026-11-23_17-16-56_213.db"]
     assert [(r.artist, r.title) for r in session.query(RejectedSongRequest)] == [("RRR", "Cigarettes & Materia")]
     decisions = pr.load_decisions()
     assert "song:babotokki|masayoshi takanaka mix" not in decisions
-    assert decisions["song:rrr|cigarettes materia"]["decision"] == sr.REJECT
+    assert decisions["song:rrr|cigarettes materia"]["decision"] == rc.REJECT
     reopened = json.loads((env["inbox"] / "decisions_reopened_2026-11-26.json").read_text())
-    assert reopened["song:babotokki|masayoshi takanaka mix"]["decision"] == sr.REJECT
+    assert reopened["song:babotokki|masayoshi takanaka mix"]["decision"] == rc.REJECT
     assert reopened["song:babotokki|masayoshi takanaka mix"]["reopened_at"]
     assert _names(env["inbox"], "review") == ["shianman_2026-11-23_17-16-56_213.db"]
     assert _names(env["inbox"], "processed") == ["shianman_2026-11-23_18-19-37_214.db"]
 
     # The next review asks about it; nothing settles it as rejected before -
     # nor a later request of its video the automatic pass reads
-    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
     assert case.pending
     _request(env["inbox"], "2026-11-26_12-00-00_300.db",
              [{"title": "takanaka mix", "artist": "babotokki", "youtube_video_id": "ldzbvjLbz3Y"}])
@@ -1344,7 +1350,7 @@ def test_full_album_offer_for_a_request_as_long_as_a_mix(env):
     ])
     _, cases = _cases(env)
 
-    assert [sr.full_album_offer(c) for c in cases] == [True, None, False, False, False]
+    assert [rc.full_album_offer(c) for c in cases] == [True, None, False, False, False]
     metadata = cases[1].metadata(full_album=True)
     assert metadata["full_album"] is True and metadata.title == "Masayoshi Takanaka mix"
     assert "full_album" not in cases[1].metadata()
@@ -1372,7 +1378,7 @@ def test_a_work_title_with_a_colon_under_real_artists_is_not_split(env, monkeypa
     assert case.suggested is None
     assert ("Sandfall Interactive and Lorien Testard", "Clair Obscur: Expedition 33") in asked
     # A label's or a channel's name still has the colon read: "Travie McCoy: Billionaire"
-    assert sr.suggested_artist_title("Fueled By Ramen", "Travie McCoy: Billionaire", env["matcher"]) == (
+    assert rd.suggested_artist_title("Fueled By Ramen", "Travie McCoy: Billionaire", env["matcher"]) == (
         "Travie McCoy", "Billionaire")
 
 
@@ -1384,7 +1390,7 @@ def test_a_colon_split_under_real_artists_needs_musicbrainz_to_have_the_recordin
     [case] = _review_cases(env, [{"title": "Lorien Testardo: Lumière", "artist": "Sandfall Interactive and Friends"}])
 
     assert case.suggested == ("Lorien Testardo", "Lumière")
-    assert case.suggested_from == sr.SUGGESTED_FROM_MUSICBRAINZ_TITLE
+    assert case.suggested_from == rm.SUGGESTED_FROM_MUSICBRAINZ_TITLE
 
 
 def test_a_dash_prefix_and_a_label_suffix_dont_make_a_suggestion(env, monkeypatch):
@@ -1393,8 +1399,8 @@ def test_a_dash_prefix_and_a_label_suffix_dont_make_a_suggestion(env, monkeypatc
     # title "DEL Records 2023"; it is the two artists' "Ella Baila Sola"
     session = env["session"]
     request = {"title": "- Eslabon Armado y Peso Pluma - DEL Records 2023", "artist": "Ella Baila Sola"}
-    assert sr.without_label_parts(request["title"]) == "Eslabon Armado y Peso Pluma"
-    assert sr.without_label_parts("APT.") == "APT."
+    assert rd.without_label_parts(request["title"]) == "Eslabon Armado y Peso Pluma"
+    assert rd.without_label_parts("APT.") == "APT."
 
     # music.db knowing neither: MusicBrainz has the swap
     _musicbrainz_knows(monkeypatch, {("Eslabon Armado y Peso Pluma", "Ella Baila Sola"): {
@@ -1402,7 +1408,7 @@ def test_a_dash_prefix_and_a_label_suffix_dont_make_a_suggestion(env, monkeypatc
     _mb_artists(monkeypatch, set())
     [case] = _review_cases(env, [request])
     assert case.suggested == ("Eslabon Armado y Peso Pluma", "Ella Baila Sola")
-    assert case.suggested_from == sr.SUGGESTED_FROM_MUSICBRAINZ_SWAP
+    assert case.suggested_from == rm.SUGGESTED_FROM_MUSICBRAINZ_SWAP
 
     # Knowing both artists, the swap comes from music.db, joined by "&"
     for artist_id, name in ((5080, "Eslabon Armado"), (5081, "Peso Pluma")):
@@ -1410,7 +1416,7 @@ def test_a_dash_prefix_and_a_label_suffix_dont_make_a_suggestion(env, monkeypatc
         session.add(artist)
         env["matcher"].artists.append(artist)
     session.commit()
-    assert sr.suggested_artist_title(request["artist"], request["title"], env["matcher"]) == (
+    assert rd.suggested_artist_title(request["artist"], request["title"], env["matcher"]) == (
         "Eslabon Armado & Peso Pluma", "Ella Baila Sola")
 
 
@@ -1419,7 +1425,7 @@ def test_a_dash_prefix_and_a_label_suffix_dont_make_a_suggestion(env, monkeypatc
     ("Official Clutch", "Clutch"), ("AdeleVEVO", "Adele"), ("Pomplamoose Music", "Pomplamoose"),
     ("Clutch", None), ("Musician", None), ("Officially", None), ("Music", None), ("TV", None)])
 def test_channel_base_name(channel, base):
-    assert sr.channel_base_name(channel) == base
+    assert rd.channel_base_name(channel) == base
 
 
 def test_a_known_artists_channel_with_an_affix_suggests_the_artist(env, monkeypatch):
@@ -1431,15 +1437,15 @@ def test_a_known_artists_channel_with_an_affix_suggests_the_artist(env, monkeypa
         env["matcher"].artists.append(artist)
     session.commit()
 
-    assert sr.suggested_artist_title("PomplamooseMusic", "Mister Sandman", env["matcher"]) == (
+    assert rd.suggested_artist_title("PomplamooseMusic", "Mister Sandman", env["matcher"]) == (
         "Pomplamoose", "Mister Sandman")
-    assert sr.suggested_artist_title("OfficialClutch", "Electric Worry", env["matcher"]) == ("Clutch", "Electric Worry")
+    assert rd.suggested_artist_title("OfficialClutch", "Electric Worry", env["matcher"]) == ("Clutch", "Electric Worry")
     # A channel of no known artist: only MusicBrainz (the review) may tell
     asked = _mb_artists(monkeypatch, {"Vulfpeck"})
     _musicbrainz_knows(monkeypatch, {})
     [case] = _review_cases(env, [{"title": "Dean Town", "artist": "VulfpeckMusic"}])
     assert case.suggested == ("Vulfpeck", "Dean Town")
-    assert case.suggested_from == sr.SUGGESTED_FROM_MUSICBRAINZ_CHANNEL
+    assert case.suggested_from == rm.SUGGESTED_FROM_MUSICBRAINZ_CHANNEL
     assert asked == ["Vulfpeck"]
 
 
@@ -1453,15 +1459,15 @@ def test_musicbrainz_lookups_are_capped_per_case_and_stop_when_it_doesnt_answer(
 
     cases = _review_cases(env, [{"title": title, "artist": "SomeChannel1"}])
 
-    assert cases[0].suggested is None and len(asked) == sr.SONG_REQUEST_MUSICBRAINZ_MAX_LOOKUPS
+    assert cases[0].suggested is None and len(asked) == rm.SONG_REQUEST_MUSICBRAINZ_MAX_LOOKUPS
 
     asked.clear()
     monkeypatch.setattr("utils.common.text_utils.check_spelling", lambda artist, title: asked.append(
         (artist, title)) or {"found": None, "error": MUSICBRAINZ_UNREACHABLE})
-    lookups = sr.MusicBrainzLookups()
+    lookups = rm.MusicBrainzLookups()
     for case in cases * 3:
         case.suggested = None
-        sr.suggest_from_musicbrainz(case, env["matcher"], lookups)
+        rm.suggest_from_musicbrainz(case, env["matcher"], lookups)
     assert len(asked) == 1 and lookups.unreachable
 
 
@@ -1506,7 +1512,7 @@ def test_one_pass_doesnt_add_a_song_twice_under_a_bands_two_names(env, monkeypat
 
     assert [(e.artist, e.title) for e in imported] == [("Bajaga i Instruktori", "Moji drugovi")]
     assert result.to_review == 1 and _names(env["inbox"], "review") == ["shianman_2026-11-25_23-02-17_250.db"]
-    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
     pr.load_case_checks([case], 24)
     assert "another request of this run" in case.auto_note
     automation_settings.CONFIG_PATH.unlink()
@@ -1549,7 +1555,7 @@ def test_the_pass_doesnt_add_a_title_an_artist_ending_the_requested_name_has(env
 
     assert [(e.artist, e.title) for e in imported] == [("Carlos Santana", "Oye Como Va")]
     assert result.to_review == 1
-    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
     [case] = [c for c in cases if c.latest.title == "Bella"]
     pr.load_case_checks([case], 24)
     assert '"Santana" (#675) has "Bella" already' in case.auto_note
@@ -1591,7 +1597,7 @@ def test_the_pass_leaves_a_request_by_a_name_several_artists_go_by(env, monkeypa
 
     assert [(e.artist, e.title) for e in imported] == [("Bajaga", "Moji drugovi")]
     assert result.to_review == 1
-    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
     [case] = [c for c in cases if c.latest.title == "Margarita"]
     pr.load_case_checks([case], 24)
     assert case.auto_note == 'several artists go by "Rondo": Рондо (#307), Rondo (#5113)'
@@ -1599,19 +1605,19 @@ def test_the_pass_leaves_a_request_by_a_name_several_artists_go_by(env, monkeypa
 
 
 def test_related_artist_names():
-    assert sr.related_artist_names("Bajaga", "Bajaga i Instruktori")
-    assert sr.related_artist_names("BAJAGA I INSTRUKTORI", "bajaga")
-    assert not sr.related_artist_names("Bajaga", "Bajagan")
-    assert not sr.related_artist_names("Air", "Air Supply")  # too short to tell
-    assert not sr.related_artist_names("Bajaga", "Ruski voz")
-    assert not sr.related_artist_names("Carlos Santana", "Santana")  # only for an unknown artist
-    assert sr._related_keys("carlos santana", "santana", ending=True)
-    assert not sr._related_keys("the air", "air", ending=True)  # too short to tell
+    assert rs.related_artist_names("Bajaga", "Bajaga i Instruktori")
+    assert rs.related_artist_names("BAJAGA I INSTRUKTORI", "bajaga")
+    assert not rs.related_artist_names("Bajaga", "Bajagan")
+    assert not rs.related_artist_names("Air", "Air Supply")  # too short to tell
+    assert not rs.related_artist_names("Bajaga", "Ruski voz")
+    assert not rs.related_artist_names("Carlos Santana", "Santana")  # only for an unknown artist
+    assert rs.related_keys("carlos santana", "santana", ending=True)
+    assert not rs.related_keys("the air", "air", ending=True)  # too short to tell
 
 
 def test_a_label_part_needs_its_year():
-    assert sr.without_label_parts("Jimmy Eat World - Broken Records") == "Jimmy Eat World - Broken Records"
-    assert sr.without_label_parts("Song - Fueled By Ramen Records (2008)") == "Song"
+    assert rd.without_label_parts("Jimmy Eat World - Broken Records") == "Jimmy Eat World - Broken Records"
+    assert rd.without_label_parts("Song - Fueled By Ramen Records (2008)") == "Song"
 
 
 # ==================== Leina Radio's 59 songs, 2026-12-02 ====================
@@ -1619,7 +1625,7 @@ def test_a_label_part_needs_its_year():
 def _real_cases(env, rows, fetch=False, name="shianman_2026-12-02_10-00-00_001.db"):
     _request(env["inbox"], name, rows)
     session = env["session"]
-    return sr.collect_song_request_cases(session, pr.read_new_requests(), matcher=RealLocalSongMatcher(session),
+    return sr.collect_song_request_cases(session, pr.read_new_requests(), lookups=sr.RequestLookups(session, RealLocalSongMatcher(session)),
                                          fetch=fetch)
 
 
@@ -1649,7 +1655,7 @@ def test_a_title_differing_in_spaces_or_censored_is_the_artists_song(env, artist
 
     [case] = _real_cases(env, [{"title": title, "artist": artist}])
 
-    assert (case.status == sr.ALREADY_IN_DATABASE) == settled
+    assert (case.status == rc.ALREADY_IN_DATABASE) == settled
     if settled:
         assert case.existing.id in (orgazam.id, porno.id)
         assert case.existing.artist.name == artist
@@ -1662,19 +1668,19 @@ def test_a_channel_starting_with_a_known_artists_latin_form_settles_the_request(
     [case] = _real_cases(env, [{"title": "真夜中のドア〜stay with me", "artist": 'Miki Matsubara Official "stay with me"',
                                 "youtube_video_id": "mayonaka01"}])
 
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
     assert case.suggested == ("松原みき", "真夜中のドア〜stay with me")
-    assert case.suggested_from == sr.SUGGESTED_FROM_CHANNEL_START
+    assert case.suggested_from == rd.SUGGESTED_FROM_CHANNEL_START
 
 
 def test_known_at_channel_start_needs_an_affix_or_a_quoted_title(env):
     session = env["session"]
     _add(session, "松原みき", "真夜中のドア/Stay With Me", name_latin="Miki Matsubara")
     matcher = RealLocalSongMatcher(session)
-    assert sr.known_at_channel_start('Miki Matsubara Official "stay with me"', matcher).name == "松原みき"
-    assert sr.known_at_channel_start("Miki Matsubara (cover)", matcher).name == "松原みき"
-    assert sr.known_at_channel_start("Miki Matsubara Fans", matcher) is None
-    assert sr.known_at_channel_start("Miki Matsubara", matcher) is None
+    assert rd.known_at_channel_start('Miki Matsubara Official "stay with me"', matcher).name == "松原みき"
+    assert rd.known_at_channel_start("Miki Matsubara (cover)", matcher).name == "松原みき"
+    assert rd.known_at_channel_start("Miki Matsubara Fans", matcher) is None
+    assert rd.known_at_channel_start("Miki Matsubara", matcher) is None
 
 
 def test_an_artist_and_title_halves_of_one_title_settle_as_that_song(env):
@@ -1683,8 +1689,8 @@ def test_an_artist_and_title_halves_of_one_title_settle_as_that_song(env):
 
     [case] = _real_cases(env, [{"title": "пить", "artist": "В Питере", "youtube_video_id": "qUnF9oPMFSU"}])
 
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
-    assert case.suggested_from == sr.SUGGESTED_FROM_JOINED
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.suggested_from == rd.SUGGESTED_FROM_JOINED
 
 
 @pytest.mark.parametrize("artist, title, titles", [
@@ -1773,7 +1779,7 @@ def test_the_automatic_pass_leaves_a_request_that_may_be_a_song(env, monkeypatch
     ia.auto_resolve(session, pr.read_new_requests())
 
     assert imported == []
-    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=RealLocalSongMatcher(session),
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, RealLocalSongMatcher(session)),
                                            fetch=False)
     pr.load_case_checks([case], 24)
     assert f"#{song.id}" in case.auto_note
@@ -1797,11 +1803,11 @@ def test_a_title_of_junk_only_neither_crashes_nor_is_added(env, monkeypatch):
     ia.auto_resolve(session, pr.read_new_requests())
 
     assert imported == []
-    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=RealLocalSongMatcher(session),
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, RealLocalSongMatcher(session)),
                                            fetch=False)
     pr.load_case_checks([case], 24)
     assert case.pending and case.auto_note == "it has no artist or no title to be added as"
-    sr.offer_named_song(case, sr.ArtistNames(session), sr.TitleIndex(session))
+    rs.offer_named_song(case, rs.ArtistNames(session), rs.TitleIndex(session))
     values = [choice.value for choice in rr._song_request_choices(case)]
     assert rr._ADD not in values and rr._ADD_FULL_ALBUM not in values  # nothing to add it as
     automation_settings.CONFIG_PATH.unlink()
@@ -1826,7 +1832,7 @@ def test_a_request_naming_a_live_version_isnt_the_studio_song_pre_selected(env, 
     assert imported == []  # nor settled as the studio song
     studio = session.query(Song).filter_by(title="Chyba ją znałem").one()
     assert studio.youtube_video_id is None
-    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=RealLocalSongMatcher(session),
+    [case] = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, RealLocalSongMatcher(session)),
                                            fetch=False)
     assert case.pending and case.possible[0] is studio
     assert case.possible_doubt == 'the request names a live version, "Live Session"; this is the studio song'
@@ -1889,7 +1895,7 @@ def test_the_same_title_under_another_artist_isnt_added_unasked(env, monkeypatch
 
     assert [(e.artist, e.title) for e in imported] == added
     if not extra:
-        cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"],
+        cases = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]),
                                               fetch=False)
         # (the fake import's song ids aren't songs, so the added one isn't settled here)
         [case] = [c for c in cases if c.latest.title == "Группа Крови"]
@@ -1902,11 +1908,11 @@ def test_same_title_other_artist_leaves_the_requests_own_artist_out(env):
     session = env["session"]
     _add(session, "Кино", "Группа крови")
     _request(env["inbox"], "2026-12-02_10-00-00_001.db", [{"title": "Группа крови", "artist": "Кино (fan)"}])
-    [case] = sr.collect_song_request_cases(session, pr.read_new_requests(), matcher=env["matcher"], fetch=False)
-    titles = sr.TitleIndex(session)
+    [case] = sr.collect_song_request_cases(session, pr.read_new_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
+    titles = rs.TitleIndex(session)
     env["matcher"].artists.append(session.query(Artist).filter_by(name="Кино").one())
-    assert sr.same_title_other_artist(case, "Кино", "Группа крови", env["matcher"], titles) == []
-    assert [s.title for s in sr.same_title_other_artist(case, "Виктор Цой", "Группа Крови", env["matcher"], titles)] \
+    assert rf.same_title_other_artist(case, "Кино", "Группа крови", env["matcher"], titles) == []
+    assert [s.title for s in rf.same_title_other_artist(case, "Виктор Цой", "Группа Крови", env["matcher"], titles)] \
         == ["Группа крови"]
 
 
@@ -1921,7 +1927,7 @@ def test_a_reading_whose_title_is_a_version_word_isnt_offered(env):
     env["videos"]["cebulka01"] = {"title": "[REMIX] SIEKAM CEBULKĘ - GOTHIC REMIX", "channel": "Kistru"}
     [case] = _real_cases(env, [row], fetch=True, name="shianman_2026-12-02_10-00-00_002.db")
     assert case.suggested == ("Kistru", "Siekam cebulkę (Gothic Remix)")
-    assert case.suggested_from == sr.SUGGESTED_FROM_TAGGED
+    assert case.suggested_from == rd.SUGGESTED_FROM_TAGGED
 
 
 @pytest.mark.parametrize("title, only", [
@@ -1930,7 +1936,7 @@ def test_a_reading_whose_title_is_a_version_word_isnt_offered(env):
     ("Siekam cebulkę", False), ("Live Forever", False), ("Mix Tape Blues Forever", False), ("Cover Me Up", False),
 ])
 def test_is_version_only(title, only):
-    assert sr.is_version_only(title) == only
+    assert rd.is_version_only(title) == only
 
 
 @pytest.mark.parametrize("artist, tag", [
@@ -1940,7 +1946,7 @@ def test_is_version_only(title, only):
     ("Kult", None),
 ])
 def test_leading_tag(artist, tag):
-    assert sr.leading_tag(artist) == tag
+    assert rd.leading_tag(artist) == tag
 
 
 @pytest.mark.parametrize("artist, title, expected", [
@@ -1956,7 +1962,7 @@ def test_a_title_only_describing_the_song_suggests_it_swapped_under_the_channel(
     [case] = _real_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "folk01"}], fetch=True)
     assert case.suggested == expected
     if expected:
-        assert case.suggested_from == sr.SUGGESTED_FROM_DESCRIBED
+        assert case.suggested_from == rd.SUGGESTED_FROM_DESCRIBED
 
 
 @pytest.mark.parametrize("title, kind", [
@@ -1966,7 +1972,7 @@ def test_a_title_only_describing_the_song_suggests_it_swapped_under_the_channel(
     ("Love Song", None), ("The Song", None), ("Song", None), ("Barbie Girl", None),
 ])
 def test_describes_song(title, kind):
-    assert sr.describes_song(title) == kind
+    assert rd.describes_song(title) == kind
 
 
 @pytest.mark.parametrize("artist, title, expected", [
@@ -1981,7 +1987,7 @@ def test_junk_in_a_requests_title_is_offered_cleaned(env, artist, title, expecte
     [case] = _real_cases(env, [{"title": title, "artist": artist}])
     assert case.suggested == expected
     if expected:
-        assert case.suggested_from == sr.SUGGESTED_FROM_CLEANED
+        assert case.suggested_from == rd.SUGGESTED_FROM_CLEANED
 
 
 def test_a_title_heading_another_known_artist_by_surname_is_read_as_a_duet(env):
@@ -1992,7 +1998,7 @@ def test_a_title_heading_another_known_artist_by_surname_is_read_as_a_duet(env):
     [case] = _real_cases(env, [{"title": "Bregovic -Byłam Różą", "artist": "Kayah"}])
 
     assert case.suggested == ("Kayah & Goran Bregović", "Byłam Różą")
-    assert case.suggested_from == sr.SUGGESTED_FROM_CO_ARTIST
+    assert case.suggested_from == rd.SUGGESTED_FROM_CO_ARTIST
 
 
 def test_a_surname_several_artists_end_with_is_no_duet(env):
@@ -2017,7 +2023,7 @@ def test_a_surname_several_artists_end_with_is_no_duet(env):
 def test_a_long_mix_is_offered_as_a_full_album(env, title, duration_s, offer):
     row = {"title": title, "artist": "JACU97_Skibidi", **({"duration_s": duration_s} if duration_s else {})}
     [case] = _real_cases(env, [row])
-    assert sr.full_album_offer(case) is offer
+    assert rc.full_album_offer(case) is offer
 
 
 def test_block_letters_are_cut_from_a_requests_title(env):
@@ -2040,7 +2046,7 @@ def test_a_plain_version_isnt_settled_as_the_original(env):
     assert love.pending and love.existing is None
     assert original.youtube_video_id is None
     # The original itself is still settled
-    assert plain.status == sr.ALREADY_IN_DATABASE and plain.existing.id == original.id
+    assert plain.status == rc.ALREADY_IN_DATABASE and plain.existing.id == original.id
 
 
 def test_a_swapped_request_with_a_dropped_g_is_the_song_already_there(env):
@@ -2050,7 +2056,7 @@ def test_a_swapped_request_with_a_dropped_g_is_the_song_already_there(env):
     [case] = _real_cases(env, [{"title": "Led Zeppelin", "artist": "Since I've Been Lovin' You"}])
 
     assert case.suggested == ("Led Zeppelin", "Since I've Been Lovin' You")
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
 
 
 def test_a_slashed_subtitle_with_lyrics_junk_is_the_bracketed_song(env):
@@ -2059,7 +2065,7 @@ def test_a_slashed_subtitle_with_lyrics_junk_is_the_bracketed_song(env):
 
     [case] = _real_cases(env, [{"title": "Losing Time / Grande Finale + Lyrics", "artist": "Dream Theater"}])
 
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
 
 
 def test_a_starred_quality_tag_leaves_no_title_and_the_request_reads_swapped(env):
@@ -2080,7 +2086,7 @@ def test_a_starred_quality_tag_leaves_no_title_and_the_request_reads_swapped(env
     ("Bullets", False), ("Audio", False),
 ])
 def test_no_title_left_counts_upload_junk_as_none(title, none_left):
-    assert sr._no_title_left(title) == none_left
+    assert rd._no_title_left(title) == none_left
 
 
 # ==================== Leina Radio's requests, 2026-12-09 ====================
@@ -2089,12 +2095,12 @@ def test_a_dash_inside_a_bracket_never_splits_the_title(env):
     # A YouTube uploader's channel; the dash is inside the bracket
     title = "Need for speed Underground 2 (Snoop dogg feat. the doors - Riders on the Storm)"
 
-    assert sr._split_title(title) is None
-    assert sr.suggested_artist_title("Portgas D Ace", title, env["matcher"]) is None
+    assert rd._split_title(title) is None
+    assert rd.suggested_artist_title("Portgas D Ace", title, env["matcher"]) is None
     [case] = _real_cases(env, [{"title": title, "artist": "Portgas D Ace", "youtube_video_id": "nfsu2"}],
                          name="shianman_2026-12-09_10-00-00_001.db")
     assert not any("(Snoop dogg" in (s[0] or "") or s[1].endswith("Storm)") for s in case.suggestions)
-    assert case.suggested is None or sr._brackets_balanced(case.suggested[0])
+    assert case.suggested is None or rd._brackets_balanced(case.suggested[0])
 
 
 @pytest.mark.parametrize("title, split", [
@@ -2108,13 +2114,13 @@ def test_a_dash_inside_a_bracket_never_splits_the_title(env):
     ("Snoop Dogg) - Riders on the Storm", None),
 ])
 def test_split_title_skips_dashes_inside_brackets(title, split):
-    assert sr._split_title(title) == split
+    assert rd._split_title(title) == split
 
 
 def test_a_title_of_subtitle_and_lyrics_words_is_no_reading(env):
     artist, title = "[ Fatal Frame 2 ] Chou", "Amano Tsukiko - English Sub & Singable Lyrics"
 
-    assert sr.suggested_artist_title(artist, title, env["matcher"]) is None
+    assert rd.suggested_artist_title(artist, title, env["matcher"]) is None
     [case] = _real_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "chou01"}],
                          name="shianman_2026-12-09_10-00-00_002.db")
     assert ("Amano Tsukiko", "English Sub & Singable Lyrics") not in case.suggestions
@@ -2129,11 +2135,11 @@ def test_a_title_of_subtitle_and_lyrics_words_is_no_reading(env):
     ("Yellow Submarine", False), ("Sub Rosa", False),
 ])
 def test_no_title_left_counts_subtitled_lyrics_uploads_as_none(title, none_left):
-    assert sr._no_title_left(title) == none_left
+    assert rd._no_title_left(title) == none_left
 
 
 def test_a_real_title_with_lyrics_words_still_splits(env):
-    assert sr.suggested_artist_title("SomeUploader", "Amano Tsukiko - Lyrics of Love", env["matcher"]) == (
+    assert rd.suggested_artist_title("SomeUploader", "Amano Tsukiko - Lyrics of Love", env["matcher"]) == (
         "Amano Tsukiko", "Lyrics of Love")
 
 
@@ -2212,7 +2218,7 @@ def test_no_youtube_lookups_read_only_music_db(env, monkeypatch):
         {"title": "Legends", "artist": "Komak The Maid", "youtube_video_id": "xLtIlfvTEfg"},
         {"title": "Stored", "artist": "Somebody New", "youtube_video_id": "storedvid01"},
     ])
-    cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(env["session"], pr.read_new_requests(), lookups=sr.RequestLookups(env["session"], env["matcher"]), fetch=False)
     assert {c.latest.title: c.duration_s for c in cases} == {"Legends": None, "Stored": 250}
 
 
@@ -2275,7 +2281,7 @@ def test_a_channel_named_artist_or_a_raw_title_is_held_not_added(env, monkeypatc
     ia.auto_resolve(session, pr.read_new_requests())
 
     assert [(e.artist, e.title) for e in imported] == [("Janet Jackson", "Rhythm Nation")]
-    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
     pr.load_case_checks(cases, 24)
     # (the fake import's song ids aren't songs, so the added one isn't settled here)
     notes = {c.latest.artist: c.auto_note for c in cases}
@@ -2294,9 +2300,9 @@ def test_the_raw_request_facts(env, monkeypatch):
     env["matcher"].artists.append(nina)
     _nowy_artysta_rule(monkeypatch, env)
     _send(env, RAW_REQUESTS_2026_12_09)
-    cases = sr.collect_song_request_cases(session, pr.read_new_requests(), matcher=env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(session, pr.read_new_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
 
-    facts = {c.latest.artist: sr.song_request_facts(c, c.latest.artist, c.latest.title, {}, env["matcher"], False)
+    facts = {c.latest.artist: rf.song_request_facts(c, c.latest.artist, c.latest.title, {}, env["matcher"], False)
              for c in cases}
 
     assert {a: (f["artist_is_channel"], f["title_looks_raw"]) for a, f in facts.items()} == {
@@ -2316,7 +2322,7 @@ def test_the_raw_request_facts(env, monkeypatch):
 def test_a_title_reading_as_a_videos(env, title, raw):
     nina = Artist(name="Nina Simone")
     env["matcher"].artists.append(nina)
-    assert sr.title_looks_raw(title, env["matcher"]) is raw
+    assert rf.title_looks_raw(title, env["matcher"]) is raw
 
 
 def test_a_joined_artist_name_isnt_added_as_one_artist(env, monkeypatch):
@@ -2335,7 +2341,7 @@ def test_a_joined_artist_name_isnt_added_as_one_artist(env, monkeypatch):
 
     assert sorted((e.artist, e.title) for e in imported) == [("Hall & Oates", "Maneater"),
                                                              ("Sonny & Cher", "I Got You Babe")]
-    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), matcher=env["matcher"], fetch=False)
+    cases = sr.collect_song_request_cases(session, pr.read_review_requests(), lookups=sr.RequestLookups(session, env["matcher"]), fetch=False)
     [case] = [c for c in cases if c.latest.title == "Conga"]
     pr.load_case_checks([case], 24)
     assert "looks like several artists (Gloria Estefan + Miami Sound Machine)" in case.auto_note
@@ -2394,7 +2400,7 @@ def test_the_pipe_reading_settles_a_song_the_database_has(env):
     [case] = _real_cases(env, [{"title": "Madonna", "artist": MADONNA_CHANNEL, "youtube_video_id": "1CWXjk40yWE"}],
                          fetch=True)
 
-    assert case.status == sr.ALREADY_IN_DATABASE and case.existing.id == song.id
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
 
 
 def test_split_artist_pipe():
@@ -2452,7 +2458,7 @@ def test_the_review_offers_the_song_the_database_has(env, artist, title, fields,
     assert case.possible[1]
     from utils.ui import inbox_request_review as review
     values = [choice.value for choice in review._song_request_choices(case)]
-    live = sr.read_version(asked_title) is not None
+    live = rs.read_version(asked_title) is not None
     assert (values[0] == (review._SAME_SONG, song)) != live and (review._SAME_SONG, song) in values
     assert bool(case.possible_doubt) == live
 
@@ -2489,10 +2495,10 @@ def test_an_unknown_uploader_is_offered_no_song_for_a_common_title(env, asked_ar
 def _real_review_cases(env, rows, fetch=False):
     """_real_cases() as the review shows them: suggest_from_musicbrainz() right before each."""
     cases = _real_cases(env, rows, fetch=fetch)
-    lookups = sr.MusicBrainzLookups()
+    lookups = rm.MusicBrainzLookups()
     matcher = RealLocalSongMatcher(env["session"])
     for case in cases:
-        sr.suggest_from_musicbrainz(case, matcher, lookups)
+        rm.suggest_from_musicbrainz(case, matcher, lookups)
     return cases
 
 
@@ -2569,9 +2575,9 @@ def _reviewed_cases(env, rows):
     """The cases as the review shows them: collected, then each one's video
     asked right before it's shown (offer_named_song())."""
     cases = _real_cases(env, rows, fetch=True)
-    names, titles = sr.ArtistNames(env["session"]), sr.TitleIndex(env["session"])
+    names, titles = rs.ArtistNames(env["session"]), rs.TitleIndex(env["session"])
     for case in cases:
-        sr.offer_named_song(case, names, titles)
+        rs.offer_named_song(case, names, titles)
     return cases
 
 @pytest.mark.parametrize("artist, title, video_title, channel, stored", [
@@ -2677,13 +2683,13 @@ def test_a_song_of_another_performer_named_in_the_video_isnt_pre_selected(env):
 def test_a_long_record_titled_ep_is_offered_as_a_full_album(env, title, duration_s, offer):
     row = {"title": title, "artist": "Feng Suave", **({"duration_s": duration_s} if duration_s else {})}
     [case] = _real_cases(env, [row])
-    assert sr.full_album_offer(case) is offer
+    assert rc.full_album_offer(case) is offer
 
 
 def test_collecting_asks_no_video_for_a_named_song(env, monkeypatch):
     # The video only right before the case is shown (offer_named_song()), as a
     # real title needs no video data; the request's own names are read first
-    monkeypatch.setattr(sr, "fetch_video_info", lambda video_id: pytest.fail("fetched"))
+    monkeypatch.setattr(rc, "fetch_video_info", lambda video_id: pytest.fail("fetched"))
     song = _add(env["session"], "Little Richard", "Lucille")
     [case] = _real_cases(env, [{"title": "Mafia 2: Lucille", "artist": "Little Richard", "youtube_video_id": "v1"}],
                          fetch=True)
@@ -2728,7 +2734,7 @@ def test_mdcli_keeps_an_explicit_full_album_answer_the_review_doesnt_offer(env):
     # was added as a plain song (#26989): the answer was dropped unsaid
     from agent_cli import request_review as rr
     [case] = _real_cases(env, [{"title": "EP", "artist": "Feng Suave", "duration_s": 300}])
-    assert sr.full_album_offer(case) is False
+    assert rc.full_album_offer(case) is False
     answer = {"option": "correct", "artist": "Feng Suave", "title": "Feng Suave EP", "full_album": True}
     assert rr._song_answer(case, answer) == ("Feng Suave", "Feng Suave EP", True)
     assert rr._song_answer(case, {**answer, "full_album": False})[2] is False
@@ -2830,7 +2836,7 @@ def test_a_request_without_an_artist_is_the_song_its_topic_description_credits(e
 
 def test_collecting_reads_no_description_for_a_request_without_an_artist(env, monkeypatch):
     # The automatic pass asks yt-dlp nothing for it: only the review, right before the case
-    monkeypatch.setattr(sr, "fetch_video_description", lambda video_id: pytest.fail("fetched"))
+    monkeypatch.setattr(rc, "fetch_video_description", lambda video_id: pytest.fail("fetched"))
     _add(env["session"], "Wojtek Mazolewski", "Melancholia")
     [case] = _real_cases(env, [{"title": "Melancholia", "artist": "", "youtube_video_id": "v1"}], fetch=True)
     assert case.pending and case.possible is None
@@ -2917,7 +2923,7 @@ def test_a_title_artist_swap_with_a_cover_and_guest_credit_is_the_channels_song(
 def test_a_reading_titled_only_with_credits_is_never_offered(env):
     [case] = _real_cases(env, [{"title": "Unrelated", "artist": "Nobody Known"}])
     case.suggested, case.also_suggested = ("Walk off the Earth", "(Lady Gaga Cover) Ft. Roomie"), [("A", "Song")]
-    sr.drop_implausible_readings(case)
+    rs.drop_implausible_readings(case)
     assert case.suggestions == [("A", "Song")]
 
 
@@ -3171,7 +3177,7 @@ def test_a_subtitled_upload_with_a_cut_bracket_is_the_song(env):
     assert not case.pending and case.existing.id == song.id
     for title, cut in [("Song (napisy PL)", "Song"), ("Song PL napisy", "Song"), ("Song (English", "Song"),
                        ("Fall In", "Fall In"), ("English", "English"), ("Hold Me With", "Hold Me With")]:
-        assert sr.title_without_request_junk(title, "Sabaton") == cut
+        assert rd.title_without_request_junk(title, "Sabaton") == cut
 
 
 def test_a_cover_named_after_its_original_artist_is_the_performers_song(env):

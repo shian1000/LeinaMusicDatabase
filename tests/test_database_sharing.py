@@ -19,6 +19,7 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
 import settings as sharing_settings
+from musicdatabase_core import server_rules
 from utils.database import sharing, sharing_server
 
 SQLITE_HEADER = b"SQLite format 3\x00"
@@ -1824,7 +1825,7 @@ def test_bad_or_unavailable_folder_requests(playlist_server, tmp_path):
     assert _call("PUT", f"{url}/k3x", token, raw=b"not json")[0] == 400
     assert _call("PUT", f"{url}/bad_uid", token, _folder_body())[0] == 400
     assert _call("PUT", f"{url}/{'x' * 65}", token, _folder_body())[0] == 400
-    assert _status_of_oversized_body("PUT", f"{url}/k3x", token, sharing_server.FOLDER_MAX_BODY_BYTES) == 413
+    assert _status_of_oversized_body("PUT", f"{url}/k3x", token, server_rules.FOLDER_MAX_BODY_BYTES) == 413
     assert _call("DELETE", f"{url}/k3x?deleted_at=5", token)[0] == 400
     assert _call("GET", f"{url}/k3x", token)[0] == 404
     assert _call("GET", f"{base}/users/bob/folders", tokens["bob"])[0] == 503  # no user.db
@@ -1909,7 +1910,7 @@ def test_bad_or_unavailable_saved_requests(playlist_server, tmp_path):
     assert _call("PUT", f"{url}/k3x", token, raw=b"not json")[0] == 400
     assert _call("PUT", f"{url}/bad_uid", token, _saved_song_body())[0] == 400
     assert _call("PUT", f"{url}/{'x' * 65}", token, _saved_song_body())[0] == 400
-    assert _status_of_oversized_body("PUT", f"{url}/k3x", token, sharing_server.SAVED_MAX_BODY_BYTES) == 413
+    assert _status_of_oversized_body("PUT", f"{url}/k3x", token, server_rules.SAVED_MAX_BODY_BYTES) == 413
     assert _call("DELETE", f"{url}/k3x?deleted_at=5", token)[0] == 400
     assert _call("GET", f"{url}/k3x", token)[0] == 404
     assert _call("GET", f"{base}/users/ola_k/saved-songs-x", token)[0] == 404
@@ -1972,7 +1973,7 @@ def test_bad_or_unavailable_listen_requests(playlist_server, tmp_path):
     assert _call("GET", url, token) == (200, {"revision": 0, "listens": [], "more": False})
     assert _call("POST", url, token, {"plays": []})[0] == 400
     assert _call("POST", url, token, raw=b"not json")[0] == 400
-    assert _status_of_oversized_body("POST", url, token, sharing_server.LISTEN_MAX_BODY_BYTES) == 413
+    assert _status_of_oversized_body("POST", url, token, server_rules.LISTEN_MAX_BODY_BYTES) == 413
     assert _call("GET", f"{url}?since=x", token)[0] == 400
     assert _call("GET", f"{url}?limit=0", token)[0] == 400
     assert _call("GET", f"{url}/a", token)[0] == 404

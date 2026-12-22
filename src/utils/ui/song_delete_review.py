@@ -9,7 +9,7 @@ playlists showed them as not in the database; on 2026-11-18 two duplicates
 song requests had added went the same way on Leina Radio.
 
 A song Leina Radio asked for can also be deleted with its requests rejected
-(inbox_song_requests.reject_settled_requests()): Leina Radio asks for a song
+(song_request_rejections.reject_settled_requests()): Leina Radio asks for a song
 only once, so deleted plainly its track stays outside the database and can't
 be rejected any more (2026-11-24). The rejection is made only once the
 deletion is confirmed (reject_requests_before_deleting())."""
@@ -20,7 +20,7 @@ from questionary import Choice
 from utils.common.output import say, warn
 from utils.database.database_sessions import require_global_database_sessions
 from utils.database.inbox_requests import InboxFileError
-from utils.database.inbox_song_requests import reject_settled_requests
+from utils.database.song_request_rejections import reject_settled_requests
 from utils.database.datatables import Song
 from utils.database.song_artists import song_artist_label
 from utils.database.song_duplicates import merge_candidates, merge_songs

@@ -11,7 +11,8 @@ and migrated with the others, never copied for Leina Radio nor published): which
 done with which song / artist / album, so it never looks at it again - Run all, its menu entry
 and the timer alike (owner, 2026-12-02: a lookup that found nothing is done too). A step reads
 `done_ids(step, kind)` before its scan and calls `mark_done()` for what it looked at once nothing
-about it waits for an answer (a proposal nobody answered unattended stays unmarked). Its
+about it waits for an answer (a proposal nobody answered unattended stays unmarked); a step that
+scanned every song marks the ones it has no question about with `mark_nothing_to_ask()`. Its
 `pending_questions` (migration 0002, `ask_later()` / `Question`) hold what a step asked about an
 item that the owner left unanswered - "no", an empty answer, an unticked item, a cancelled list,
 the timer / `run-all` with no rule or answer taking it (owner, 2026-12-03): kept with the label,

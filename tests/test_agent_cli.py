@@ -31,10 +31,10 @@ sys.path.insert(0, str(repo_root / "src"))
 import menu.main_menu  # noqa: F401 - imported first, as main.py does
 from agent_cli import editing
 from agent_cli import main as cli
-from agent_cli import request_review as rr
 from utils.database import app_lock, database_sessions
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as pr
+from utils.database import inbox_song_requests as sr
 from utils.database.additional_videos import additional_video_ids
 from utils.database.albums import register_album_sync
 from utils.database.datatables import Album, Artist, Base, RejectedSongRequest, Song
@@ -111,7 +111,7 @@ def env(tmp_path, monkeypatch):
     def suggest(case, matcher, lookups=None):
         if case.latest.title in suggestions:
             case.suggested, case.suggested_from = suggestions[case.latest.title], "MusicBrainz (test)"
-    monkeypatch.setattr(rr, "suggest_from_musicbrainz", suggest)
+    monkeypatch.setattr(sr, "suggest_from_musicbrainz", suggest)
 
     imported = []
 

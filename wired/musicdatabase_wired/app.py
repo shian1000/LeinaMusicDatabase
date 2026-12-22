@@ -124,7 +124,7 @@ def create_app(config: Config) -> FastAPI:
             limiter.failed(keys)
             print(f"Failed login from {address}", flush=True)
             raise Refuse(HTTPStatus.UNAUTHORIZED, "wrong username or password")
-        return _json(HTTPStatus.OK, answer)
+        return _json(request, HTTPStatus.OK, answer)
 
     async def logout(request: Request):
         token = bearer_token(request)

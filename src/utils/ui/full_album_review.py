@@ -12,7 +12,7 @@ from utils.database.full_album_candidates import FullAlbumCandidate, find_full_a
 from utils.database.song_artists import song_artist_label
 from utils.database.song_kinds import set_song_kind
 from utils.database.datatables import Song
-from utils.database.done_checks import Question, done_ids, mark_done
+from utils.database.done_checks import Question, done_ids, mark_done, mark_nothing_to_ask
 from utils.database.video_durations import video_durations
 from utils.common.output import escape, review_header, show
 
@@ -38,8 +38,7 @@ def review_full_albums() -> int:
     # YouTube told how long their videos are
     if video_durations_by_id is not None:
         asked = {c.song.id for c in candidates}
-        mark_done("full_albums", [song_id for (song_id,) in music_session.query(Song.id).filter(Song.kind.is_(None))
-                                  if song_id not in checked and song_id not in asked])
+        mark_nothing_to_ask("full_albums", music_session, checked, asked, Song.kind.is_(None))
     if not candidates:
         submit_global_database_session()
         show("No songs look like full albums.")

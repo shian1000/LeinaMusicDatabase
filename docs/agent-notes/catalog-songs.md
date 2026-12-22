@@ -11,8 +11,7 @@ file under `local_library_dir` (path relative to it), its `songs.id` matched wit
 Server → "Index music library", and once a day at startup after the backup, right before the
 databases are copied for the phone (which downloads `files.db` too). Only new/changed files are
 re-read, and old unmatched ones are rematched only when the catalog fingerprint changes — the
-shared artist search is slow (~90 ms per lookup), so the scan's matcher loads the artists once
-(`LocalSongMatcher(load_artists_once=True)` → `database_getter.ArtistPool`). "Import data from
+artist search's fallback goes through the matcher's `database_getter.ArtistPool`. "Import data from
 YouTube playlist" ends by offering that scan for its songs without a file
 (`utils/ui/library_link_prompt.py`). Schema only from `migrations/files/`;
 merges/deletions reach it through `song_references.apply_song_id_changes()`. Details:

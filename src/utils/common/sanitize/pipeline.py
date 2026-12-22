@@ -237,7 +237,6 @@ def _step(name, switch, stages, fields, func, mode=MODE_AUTO) -> Step:
     return Step(name, frozenset(stages), frozenset(fields), func, mode, switch)
 
 
-_RAW = (STAGE_RAW,)
 _FIELD = (STAGE_FIELD,)
 _BOTH = (STAGE_RAW, STAGE_FIELD)
 

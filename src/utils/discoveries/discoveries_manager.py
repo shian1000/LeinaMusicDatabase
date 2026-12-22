@@ -429,6 +429,39 @@ def _latin_search_title(song, title: str) -> str | None:
     return suggest_latin(title, getattr(song, "language", None), getattr(song.artist, "origin", None))
 
 
+def _unbracketed(name: str) -> str:
+    return name.split("(")[0].strip()
+
+
+def _short_name(name: str) -> str:
+    """A name as it's searched for first: no trailing "feat. X" / "& X"
+    credit, nothing from its first bracket on."""
+    return _unbracketed(truncate_at_word(name))
+
+
+def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: str | None = None,
+                    other_scripts=()) -> dict[tuple[str, str], str]:
+    """The (artist, title) pairs to ask a module about, in order, until one
+    is answered, each with what it's by (for the log). Shortening the names
+    can cut into them - "Bang, Bang" -> "Bang", "Merk & Kremont" -> "Merk",
+    "Sad Story (Out of Luck)" - so the whole ones follow, then each of the
+    artist's synonyms, all main artists (`multi_label`) and the title in
+    `other_scripts` (None = no such form) by the artist's every name."""
+    short_artist, short, whole = _short_name(artist), _short_name(title), _unbracketed(title)
+    tries = [(short_artist, short, "short names"), (_unbracketed(artist), whole, "untruncated names"),
+             (artist, title, "full names including parentheses")]
+    for synonym in synonyms:
+        tries += [(synonym, short, f"synonym {synonym}"), (synonym, whole, f"synonym {synonym}")]
+    if multi_label:
+        tries.append((multi_label, short, "all main artists"))
+    tries += [(name, form, "the title in another script")
+              for form in other_scripts if form for name in (short_artist, *synonyms)]
+    queries = {}
+    for name, text, how in tries:
+        queries.setdefault((name, text), how)
+    return queries
+
+
 def discover_album_name(song, modules):
     """The album discover_album() finds, as text."""
     match = discover_album(song, modules)
@@ -447,82 +480,24 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
     art_full, son_full, alb = song.artist.name, song.title, song.album
     credited, multi_label = _multi_artist_query(song)
     slog(f"{art_full} - {son_full} ({alb})")
-    art_cln_full = art_full.split("(")[0].strip()
-    son_cln_full = son_full.split("(")[0].strip()
-    art = truncate_at_word(art_full)
-    son = truncate_at_word(son_full)
-    art_cln = art.split("(")[0].strip()
-    son_cln = son.split("(")[0].strip()
-    truncated = art_cln != art_cln_full or son_cln != son_cln_full
-
-    # The "_cln" variants above always drop anything in parentheses, on the
-    # assumption it's disposable (a "(feat. X)" credit, a "(Radio Edit)"
-    # annotation). That assumption doesn't hold for a title/artist where the
-    # parenthesised part is the actual name, e.g. "Sad Story (Out of Luck)"
-    # or "Merk & Kremont" being truncated by "&" to just "Merk" — both
-    # "_cln" attempts above end up querying with essential words missing,
-    # and no fetcher can find the song. `raw_differs` catches that: it's
-    # True whenever splitting on "(" (or truncate_at_word) actually removed
-    # something, and triggers one last retry with the fully original,
-    # nothing-stripped artist/title.
-    raw_differs = art_cln_full != art_full or son_cln_full != son_full
-
+    son_cln = _short_name(son_full)
     synonyms = split_synonyms(artist_match_synonyms(song.artist))
     # A Latin-transliterated title the sources only know in Cyrillic ("V Krayu
     # Magnoliy" -> "В краю магнолий"). A Cyrillic artist synonym ("Ариэль")
     # counts as context, see script_utils.cyrillic_search_variant()
     alt_script_title = cyrillic_search_variant(son_cln, [art_full, alb or "", *synonyms])
-    latin_title = _latin_search_title(song, son_cln)
+    queries = _search_queries(art_full, son_full, synonyms, multi_label,
+                              [alt_script_title, _latin_search_title(song, son_cln)])
     unsure = None  # the first needs_review find, used only if nothing better turns up
 
     for module_id, module_name, module in modules:
         print(f"Looking in {module_name} module")
-        match = _call_module_match(module, module_id, module_name, art_cln, son_cln, credited)
-
-        # truncate_at_word() strips trailing "feat. X" / "& X" credits, but it
-        # can also cut into a legitimate title/artist (e.g. "Bang, Bang").
-        # If the truncated search came up empty, retry with the untruncated
-        # strings before giving up on this module.
-        if not match and truncated:
-            mlog(f"Looking in {module_name} using untruncated title/artist")
-            match = _call_module_match(module, module_id, module_name, art_cln_full, son_cln_full, credited)
-
-        # Both attempts above still strip parentheses from title/artist. If
-        # that stripping actually removed something, retry once more with
-        # the fully raw strings before giving up on this module.
-        if not match and raw_differs:
-            mlog(f"Looking in {module_name} using full title/artist including parentheses")
-            match = _call_module_match(module, module_id, module_name, art_full, son_full, credited)
-
-        #Repeat the searching with each of the artist's synonyms
-        for synonym in ([] if match else synonyms):
-            mlog(f"Looking for it in {module_name} using synonym {synonym}")
-            match = _call_module_match(module, module_id, module_name, synonym, son_cln, credited)
-            # The truncated title alone, as in the first attempt, may be a stub
-            # ("Bang, Bang" -> "Bang"); retry it whole with the synonym too
-            if not match and son_cln != son_cln_full:
-                match = _call_module_match(module, module_id, module_name, synonym, son_cln_full, credited)
+        match = None
+        for (artist, title), how in queries.items():
+            mlog(f"Looking in {module_name} by {how}")
+            match = _call_module_match(module, module_id, module_name, artist, title, credited)
             if match:
                 break
-
-        if not match and multi_label:
-            mlog(f"Looking in {module_name} using all main artists")
-            match = _call_module_match(module, module_id, module_name, multi_label, son_cln, credited)
-
-        if not match and alt_script_title:
-            mlog(f"Looking in {module_name} using the title in its own script")
-            for alt_artist in [art_cln, *synonyms]:
-                match = _call_module_match(module, module_id, module_name, alt_artist, alt_script_title, credited)
-                if match:
-                    break
-
-        if not match and latin_title:
-            mlog(f"Looking in {module_name} using the title in Latin letters")
-            for alt_artist in [art_cln, *synonyms]:
-                match = _call_module_match(module, module_id, module_name, alt_artist, latin_title, credited)
-                if match:
-                    break
-
         if match and match.needs_review:
             unsure = unsure or match
         elif match:
@@ -566,12 +541,9 @@ def discover_album_after_swap(song, modules) -> AlbumMatch | None:
     one is a guess the owner confirms, see utils/ui/album_swap_review.py. No
     fallbacks here: a YouTube link or a "cover" in a name says nothing about
     which way round the names are."""
-    def clean(name: str) -> str:
-        return name.split("(")[0].strip()
-
     # As in discover_album(): the truncated names first, then whole ones
-    queries = dict.fromkeys([(clean(truncate_at_word(song.title)), clean(truncate_at_word(song.artist.name))),
-                             (clean(song.title), clean(song.artist.name))])
+    queries = dict.fromkeys([(_short_name(song.title), _short_name(song.artist.name)),
+                             (_unbracketed(song.title), _unbracketed(song.artist.name))])
     for module_id, module_name, module in modules:
         print(f"Looking in {module_name} module with the artist and title swapped")
         for artist, title in queries:
@@ -715,56 +687,20 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
     # The song a year is held against (year_after_the_song()): an album's first
     song_title = None if not held else songs[0].title if songs else (query if is_single else None)
     synonyms = split_synonyms(artist_synonyms)
-    art_full, qry_full = artist, query
-    art_cln_full = art_full.split("(")[0].strip()
-    qry_cln_full = qry_full.split("(")[0].strip()
-    art = truncate_at_word(art_full)
-    qry = truncate_at_word(qry_full)
-    art_cln = art.split("(")[0].strip()
-    qry_cln = qry.split("(")[0].strip()
-    truncated = art_cln != art_cln_full or qry_cln != qry_cln_full
-    raw_differs = art_cln_full != art_full or qry_cln_full != qry_full
+    # The alternative query: a Latin-transliterated one the sources only know in
+    # its own script ("Neformat" -> "Неформат"), see script_utils.cyrillic_search_variant()
+    queries = _search_queries(artist, query, synonyms, multi_label, [alt_script_query])
 
     for module_id, module_name, module in modules:
         print(f"Looking for release year in {module_name} module")
-        result = _call_year_module(module, module_id, module_name, art_cln, qry_cln, is_single, credited, songs)
-
-        if not result and truncated:
-            mlog(f"Looking for release year in {module_name} using untruncated artist/query")
-            result = _call_year_module(module, module_id, module_name, art_cln_full, qry_cln_full, is_single, credited, songs)
-
-        if not result and raw_differs:
-            mlog(f"Looking for release year in {module_name} using full artist/query including parentheses")
-            result = _call_year_module(module, module_id, module_name, art_full, qry_full, is_single, credited, songs)
-
-        # Each synonym on its own - the column is a comma-separated list, and
-        # sending it whole ("Taras Chubai, Тарас Чубай") matches nothing
-        for synonym in ([] if result else synonyms):
-            mlog(f"Looking for release year in {module_name} using synonym {synonym}")
-            result = _call_year_module(module, module_id, module_name, synonym, qry_cln, is_single, credited, songs)
-            # The truncated query is only a stub for a title with a comma
-            # ("Там, де ти є" -> "Там"); retry it whole with the synonym too
-            if not result and qry_cln != qry_cln_full:
-                result = _call_year_module(module, module_id, module_name, synonym, qry_cln_full, is_single,
-                                           credited, songs)
+        result = None
+        for (name, text), how in queries.items():
+            mlog(f"Looking for release year in {module_name} by {how}")
+            result = _call_year_module(module, module_id, module_name, name, text, is_single, credited, songs)
             if result:
                 break
 
-        if not result and multi_label:
-            mlog(f"Looking for release year in {module_name} using all main artists")
-            result = _call_year_module(module, module_id, module_name, multi_label, qry_cln, is_single, credited, songs)
-
-        # A Latin-transliterated query the sources only know in its own script
-        # ("Neformat" -> "Неформат"), see script_utils.cyrillic_search_variant()
-        if not result and alt_script_query:
-            mlog(f"Looking for release year in {module_name} using the query in its own script")
-            for alt_artist in [art_cln, *synonyms]:
-                result = _call_year_module(module, module_id, module_name, alt_artist, alt_script_query, is_single,
-                                           credited, songs)
-                if result:
-                    break
-
-        if result and year_after_the_song(result.year, art_cln, song_title, modules,
+        if result and year_after_the_song(result.year, _short_name(artist), song_title, modules,
                                           source=module_id if is_single else None):
             result = None
         if result:
@@ -813,14 +749,61 @@ class LyricsMatch:
 
 
 @dataclass
-class LyricsSearch:
-    """What discover_lyrics() found: the best match (None = nothing), the
-    modules that answered without a fitting text (`missed`, worth
-    remembering) and those that couldn't be asked (`failed`: no network,
-    rate limited - asked again next time)."""
-    match: LyricsMatch | None = None
+class SongSearch:
+    """What discover_lyrics() / _language() / _genre() found: the best match
+    (None = nothing), the modules that answered without a fitting one
+    (`missed`, worth remembering) and those that couldn't be asked (`failed`:
+    no network, rate limited - asked again next time)."""
+    match: "LyricsMatch | LanguageMatch | GenreMatch | None" = None
     missed: list = field(default_factory=list)
     failed: list = field(default_factory=list)
+
+
+def _search_song(song, modules, kind: str, function: str, queries: list, check, once: tuple) -> SongSearch:
+    """Ask the modules' `function` (get_language / get_genre) about `song`, in
+    their order: the first sure match wins; an unsure one is kept while the
+    next modules may still be sure. Each is asked the `queries` until
+    `check(result, song, artist, module id, module name, credited)` takes an
+    answer - only one of them when it asks about the song itself, whatever
+    its names (it has one of the flags `once`). A module raising (no network)
+    is asked again next time."""
+    credited, _ = _multi_artist_query(song)
+    search = SongSearch()
+    for module_id, module_name, module in modules:
+        if search.match is not None and kind == GENRES and getattr(module, "GENRE_NEVER_SURE", False):
+            continue
+        found, failed = None, False
+        for artist, title in queries:
+            record_invocation(module_id, kind)
+            try:
+                result = getattr(module, function)(composed(artist), composed(title), songs=[song])
+            except Exception as e:
+                flog(f"[{module_name}] {function}() failed for '{artist} - {title}': {e}")
+                failed = True
+                break
+            found = check(result, song, artist, module_id, module_name, credited)
+            if found is not None or any(getattr(module, flag, False) for flag in once):
+                break
+        if found is None:
+            (search.failed if failed else search.missed).append(module_id)
+            continue
+        record_success(module_id, kind)
+        if search.match is None or (found.sure and not search.match.sure):
+            search.match = found
+        if search.match.sure:
+            break
+    return search
+
+
+def _is_of_song(result, song, queried_artist: str, module_name: str, credited: list[str] | None, what: str) -> bool:
+    """Whether the song a module read its `what` from is `song`."""
+    if result.matched_title and not any(title_resembles(title, result.matched_title) for title in song_titles(song)):
+        slog(f"[{module_name}] the {what} of '{result.matched_title}' isn't '{song.title}'s")
+        return False
+    if not _matched_artist_resembles(queried_artist, result.matched_artist, credited):
+        slog(f"[{module_name}] the {what} of a song by '{result.matched_artist}' isn't '{queried_artist}'s")
+        return False
+    return True
 
 
 def _has_text(result) -> bool:
@@ -958,7 +941,7 @@ def _medley_parts(title: str) -> list[str]:
     return parts if len(parts) > 1 and all(parts) else []
 
 
-def discover_lyrics(song, modules, duration_s: float | None = None) -> LyricsSearch:
+def discover_lyrics(song, modules, duration_s: float | None = None) -> SongSearch:
     """The best lyrics the given get_lyrics() modules find for `song`, in
     their order: the first sure match with words wins; one that isn't sure, or
     a source's "instrumental", is kept while the next modules may still find a
@@ -968,7 +951,7 @@ def discover_lyrics(song, modules, duration_s: float | None = None) -> LyricsSea
     unknown)."""
     credited, _ = _multi_artist_query(song)
     queries = _lyrics_queries(song)
-    search = LyricsSearch()
+    search = SongSearch()
     for module_id, module_name, module in modules:
         print(f"Looking for lyrics in {module_name} module")
         found = None
@@ -1007,15 +990,6 @@ class LanguageMatch:
     sure: bool
 
 
-@dataclass
-class LanguageSearch:
-    """What discover_language() found: the best match (None = nothing), the
-    modules that answered without one and those that couldn't be asked."""
-    match: LanguageMatch | None = None
-    missed: list = field(default_factory=list)
-    failed: list = field(default_factory=list)
-
-
 def _language_match(result, song, queried_artist: str, module_id: str, module_name: str,
                     credited: list[str] | None) -> LanguageMatch | None:
     """The answer checked against the song, or None when it's another song's."""
@@ -1028,45 +1002,15 @@ def _language_match(result, song, queried_artist: str, module_id: str, module_na
     if not (result.matched_title and result.matched_artist):
         flog(f"[{module_name}] a language without the title/artist it belongs to, discarding")
         return None
-    if not any(title_resembles(title, result.matched_title) for title in song_titles(song)):
-        slog(f"[{module_name}] the language of '{result.matched_title}' isn't '{song.title}'s")
-        return None
-    if not _matched_artist_resembles(queried_artist, result.matched_artist, credited):
-        slog(f"[{module_name}] the language of a song by '{result.matched_artist}' isn't '{queried_artist}'s")
-        return None
-    return LanguageMatch(result, module_id, sure)
+    return (LanguageMatch(result, module_id, sure)
+            if _is_of_song(result, song, queried_artist, module_name, credited, "language") else None)
 
 
-def discover_language(song, modules) -> LanguageSearch:
-    """The language the given get_language() modules find for `song`, in
-    their order: the first sure one wins, an unsure one is kept while the
-    next modules may still be sure. Each module is asked the song's first
-    LANGUAGE_MAX_QUERIES (artist, title) of _lyrics_queries() until it answers
-    - a module raising (no network) is asked again next time."""
-    credited, _ = _multi_artist_query(song)
-    search = LanguageSearch()
-    for module_id, module_name, module in modules:
-        found, failed = None, False
-        for artist, title in _lyrics_queries(song)[:LANGUAGE_MAX_QUERIES]:
-            record_invocation(module_id, LANGUAGES)
-            try:
-                result = module.get_language(composed(artist), composed(title), songs=[song])
-            except Exception as e:
-                flog(f"[{module_name}] failed while looking up the language of '{artist} - {title}': {e}")
-                failed = True
-                break
-            found = _language_match(result, song, artist, module_id, module_name, credited)
-            if found is not None or getattr(module, "LOCAL", False) or getattr(module, "BY_SONG", False):
-                break  # a local module reads the song itself, whatever its names
-        if found is None:
-            (search.failed if failed else search.missed).append(module_id)
-            continue
-        record_success(module_id, LANGUAGES)
-        if search.match is None or (found.sure and not search.match.sure):
-            search.match = found
-        if search.match.sure:
-            return search
-    return search
+def discover_language(song, modules) -> SongSearch:
+    """The language the given get_language() modules find for `song`
+    (_search_song()), by its first LANGUAGE_MAX_QUERIES of _lyrics_queries()."""
+    return _search_song(song, modules, LANGUAGES, "get_language", _lyrics_queries(song)[:LANGUAGE_MAX_QUERIES],
+                        _language_match, once=("LOCAL", "BY_SONG"))
 
 
 @dataclass
@@ -1079,15 +1023,6 @@ class GenreMatch:
     genres: str
     module_id: str
     sure: bool
-
-
-@dataclass
-class GenreSearch:
-    """What discover_genre() found: the best match (None = nothing), the
-    modules that answered without one and those that couldn't be asked."""
-    match: GenreMatch | None = None
-    missed: list = field(default_factory=list)
-    failed: list = field(default_factory=list)
 
 
 def _genre_match(result, song, queried_artist: str, module_id: str, module_name: str,
@@ -1107,51 +1042,19 @@ def _genre_match(result, song, queried_artist: str, module_id: str, module_name:
     if not result.matched_artist:
         flog(f"[{module_name}] genres without the artist they belong to, discarding")
         return None
-    if result.matched_title and not any(title_resembles(title, result.matched_title) for title in song_titles(song)):
-        slog(f"[{module_name}] the genres of '{result.matched_title}' aren't '{song.title}'s")
-        return None
-    if not _matched_artist_resembles(queried_artist, result.matched_artist, credited):
-        slog(f"[{module_name}] the genres of a song by '{result.matched_artist}' aren't '{queried_artist}'s")
-        return None
-    return GenreMatch(result, genres, module_id, sure)
+    return (GenreMatch(result, genres, module_id, sure)
+            if _is_of_song(result, song, queried_artist, module_name, credited, "genre") else None)
 
 
-def discover_genre(song, modules) -> GenreSearch:
-    """The genres the given get_genre() modules find for `song`, in their
-    order: the first sure match wins; an unsure one is kept, and after it
-    only the modules that may be sure (no GENRE_NEVER_SURE) are asked. Each
-    module is asked the song's first GENRE_MAX_QUERIES (artist, title) of
-    _lyrics_queries() - not a cover's original's: a cover's genre is its own
-    - until it answers; one asking about the song itself (GENRE_BY_SONG) once. A
-    module raising (no network) is asked again next time."""
-    credited, _ = _multi_artist_query(song)
+def discover_genre(song, modules) -> SongSearch:
+    """The genres the given get_genre() modules find for `song`
+    (_search_song(); after an unsure match the GENRE_NEVER_SURE ones aren't
+    asked), by its first GENRE_MAX_QUERIES of _lyrics_queries() - not a
+    cover's original's: a cover's genre is its own."""
     covered = getattr(song, "covered_artist", None)
     queries = [(artist, title) for artist, title in _lyrics_queries(song)
                if covered is None or artist != covered.name][:GENRE_MAX_QUERIES]
-    search = GenreSearch()
-    for module_id, module_name, module in modules:
-        if search.match is not None and getattr(module, "GENRE_NEVER_SURE", False):
-            continue
-        found, failed = None, False
-        for artist, title in queries:
-            record_invocation(module_id, GENRES)
-            try:
-                result = module.get_genre(composed(artist), composed(title), songs=[song])
-            except Exception as e:
-                flog(f"[{module_name}] failed while looking up the genre of '{artist} - {title}': {e}")
-                failed = True
-                break
-            found = _genre_match(result, song, artist, module_id, module_name, credited)
-            if found is not None or getattr(module, "GENRE_BY_SONG", False):
-                break
-        if found is None:
-            (search.failed if failed else search.missed).append(module_id)
-            continue
-        record_success(module_id, GENRES)
-        if search.match is None or (found.sure and not search.match.sure):
-            search.match = found
-        if search.match.sure:
-            return search
+    search = _search_song(song, modules, GENRES, "get_genre", queries, _genre_match, once=("GENRE_BY_SONG",))
     if search.match is None:
         flog(f"No module found a genre for '{song.artist.name} - {song.title}'")
     return search

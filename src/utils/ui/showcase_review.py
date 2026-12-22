@@ -8,9 +8,8 @@ from utils.common.output import review_header, say
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.showcase import (
     ShowcaseCandidate, find_showcase_candidates, hidden_artists, load_words, set_showcase_hidden)
-from utils.database.datatables import Song
 from utils.common.decision_log import plain
-from utils.database.done_checks import Question, done_ids, fingerprint, forget_when_changed, mark_done
+from utils.database.done_checks import Question, done_ids, fingerprint, forget_when_changed, mark_done, mark_nothing_to_ask
 from utils.database.song_artists import song_artist_label
 from utils.ui.menu_utils import search_and_pick_db_object
 from utils.ui.prompts import ask_yes_no, choose, decided, tick_items, unattended_now
@@ -35,8 +34,7 @@ def review_showcase_artists() -> int:
     candidates = find_showcase_candidates(music_session, words, checked)
     # The songs with nothing to ask about are done
     asked = {song.id for candidate in candidates for song in candidate.songs}
-    mark_done("showcase_artists", [song_id for (song_id,) in music_session.query(Song.id)
-                                   if song_id not in checked and song_id not in asked])
+    mark_nothing_to_ask("showcase_artists", music_session, checked, asked)
     if not candidates:
         submit_global_database_session()
         say("No new artists with a swear word in a song title.")

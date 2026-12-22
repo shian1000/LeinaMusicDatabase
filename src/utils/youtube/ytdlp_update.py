@@ -60,10 +60,6 @@ def available_update() -> tuple[str, str] | None:
         return None
 
 
-def _normalized(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
 def repin_requirements(path: Path = REQUIREMENTS_FILE) -> list[str]:
     """Rewrite every `name==version` line whose package is now installed in
     another version. Returns "name old -> new" for each line changed."""
