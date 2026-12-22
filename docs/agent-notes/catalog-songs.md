@@ -172,6 +172,14 @@ with no rule, so nothing unattended takes it - the row may be right and the file
 album and year of a row marked so may be the original's: check them. checks.db's "version_files" says
 whose file names were read; a song is read again once "versions" isn't done with it ("again" in the
 pending questions). A marker that is the title itself ("Linkin Park - Session") doesn't count.
+Before marking one, compare the file with the row's own video (length, then sound). Of those 28, 22
+were marked, five of them then merged with a version row requests had added ("Big in Japan" extended:
+the row with the file is kept, marked first). When the row's video is another recording (Chromeo "Fancy
+Footwork": the studio clip, the file a remix), the row stays as it is: the version gets a row of its own
+and the file is pinned to it with `files_index.link_file_to_song()` (no menu or mdcli command does it),
+or a playlist's song plays one recording from the file and another from YouTube. The file's name may
+also be another song ("Heartless" held "Operator (DJ Koze Radio Edit)": wrong tags) or a "Live" that is
+the released recording itself (Granula Grace "Хмари").
 
 ## `song_kinds.py`
 
