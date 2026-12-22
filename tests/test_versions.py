@@ -291,6 +291,47 @@ def test_find_versions_looks_again_at_songs_new_words_read(session, monkeypatch)
     assert {original.id} <= done_checks.done_ids("versions", session=session)
 
 
+def test_a_library_files_name_offers_the_version_the_title_doesnt_name(session, monkeypatch):
+    # 2026-12-22: "KALEO - Backbone (LIVE at Breiðarmerkurjökull).mp3" was the studio "Backbone"
+    from utils.database import done_checks
+    from utils.ui import prompts
+    from utils.ui import version_review as review
+
+    monkeypatch.setattr(review, "require_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(review, "submit_global_database_session", session.commit)
+    live = _song(session, "Kaleo", "Backbone")
+    studio = _song(session, "The Pau", "Kretyni")
+    both = _song(session, "Yacht", "Psychic City")
+    marked = _song(session, "CocoRosie", "Werewolf", version_kind="live")
+    whole = _song(session, "Linkin Park", "Session")
+    names = {live.id: ["KALEO - Backbone (LIVE at Breiðarmerkurjökull)"], studio.id: ["The Pau - Kretyni"],
+             both.id: ["Yacht - Psychic City (Classixx Remix)", "Yacht - Psychic City"],  # its plain file too
+             marked.id: ["CocoRosie - Werewolf (live)"],
+             whole.id: ["Linkin Park - Session"]}  # the title itself
+    monkeypatch.setattr(review, "song_file_names", lambda: names)
+    done_checks.mark_done("versions", list(names), session=session)  # their titles looked at long ago
+    session.commit()
+
+    def run():
+        with prompts.unattended():
+            review.review_versions()
+        session.commit()
+        return [q.ids for q in done_checks.pending_questions("versions")]
+
+    assert run() == [[live.id]] and live.version_kind is None  # nothing unattended takes it
+    [question] = done_checks.pending_questions("versions")
+    assert question.rule is None
+    assert question.proposals[0][1] == {"kind": "live", "label": "LIVE at Breiðarmerkurjökull", "title": "Backbone",
+                                        "original": None}
+    assert run() == [[live.id]]  # asked once
+    done_checks.settle(question, session=session)
+    session.commit()
+    assert run() == []  # declined: not again
+    done_checks.forget([live.id], step="versions", session=session)  # "again" in the pending questions
+    session.commit()
+    assert run() == [[live.id]]
+
+
 @pytest.mark.parametrize("title, label", [
     ("Myslovitz - Wszystkie Narkotyki Świata - NOWOŚĆ 2021 -  Forty Kleparz 04.07.2021", "04.07.2021"),
     ("Song 2021-07-04 Warszawa", "2021-07-04"),

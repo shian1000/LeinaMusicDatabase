@@ -131,6 +131,18 @@ music.db's `bad_youtube_videos` (migration 0010, `inbox_requests.mark_bad_videos
 request naming one is turned down without asking YouTube again, and the phone, which reads the
 table, stops using them. A trigger on `song_id_changes` keeps its `song_id` current.
 
+**Library files** - `library_file_song()` (`song_request_songs.py`), after every other way of finding
+the song: the request is offered the song of a library file as long as it (1 s either way) whose name,
+tags or song are named in it word for word, or, for an uploader's request, whose title is the same.
+Many library mp3s are rips of the videos asked for: 17 of the 18 requests of 2026-12-22 were, 10 of
+them offered nothing ("Dante2Sparda" / "X/1999 eX dream (opening theme song)"). Over 666 past requests:
+228 right, 24 others - mostly a live / remix file stored as the plain song, which `possible_doubt()`
+keeps from being pre-selected. Only offered, never settled; it holds the automatic adding back
+(`case.possible`). `RequestLookups.files` reads files.db once per run.
+
+A title ending "ft. <known artist>" isn't read as "<title> <artist>" (`_artist_at_end()`): "Luis Fonsi" /
+"Despacito ft. Daddy Yankee" had "Daddy Yankee" / "Despacito ft." pre-selected (2026-12-22).
+
 ## `inbox_auto.py` - the automatic pass
 
 `inbox_auto.py` is the automatic pass: a

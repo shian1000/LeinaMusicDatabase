@@ -165,6 +165,14 @@ song's version the title doesn't name), offering such a video after the other.
 Merges move the versions (`move_versions()`), a deleted original is dropped from its versions
 (`song_references`' flush listener).
 
+A song whose title names no version although every library file of it does ("KALEO - Backbone (LIVE
+at Breiðarmerkurjökull).mp3", filed as the studio song; 28 such songs on 2026-12-22, the ID3 tags having
+lost the marker) is offered by Find versions in a second list, `find_file_versions()`: never ticked and
+with no rule, so nothing unattended takes it - the row may be right and the file another recording. The
+album and year of a row marked so may be the original's: check them. checks.db's "version_files" says
+whose file names were read; a song is read again once "versions" isn't done with it ("again" in the
+pending questions). A marker that is the title itself ("Linkin Park - Session") doesn't count.
+
 ## `song_kinds.py`
 
 `song_kinds.py` — `songs.kind` (migration 0014, `'full_album'` = a whole album in one recording),

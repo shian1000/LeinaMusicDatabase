@@ -187,6 +187,32 @@ def long_song_files(min_duration_s: int, db_path: Path = None) -> dict:
     return found
 
 
+def song_files_by_length(db_path: Path = None) -> dict:
+    """{duration_s: [(song id, path, tag artist, tag title), ...]} of the
+    indexed files matched to a song. Empty when files.db doesn't exist yet."""
+    db_path = Path(db_path or FILES_DB_PATH)
+    if not db_path.exists():
+        return {}
+    found = {}
+    with files_db_session(db_path) as session:
+        rows = (session.query(LibraryFile.duration_s, LibraryFile.song_id, LibraryFile.path, LibraryFile.artist,
+                              LibraryFile.title)
+                .filter(LibraryFile.song_id.isnot(None), LibraryFile.duration_s > 0))
+        for duration, *file in rows:
+            found.setdefault(duration, []).append(tuple(file))
+    return found
+
+
+def song_file_names(db_path: Path = None) -> dict:
+    """{song id: [file name without its extension, ...]} of the indexed files
+    matched to a song. Empty when files.db doesn't exist yet."""
+    found = {}
+    for files in song_files_by_length(db_path).values():
+        for song_id, path, *_ in files:
+            found.setdefault(song_id, []).append(Path(path).stem)
+    return found
+
+
 def link_file_to_song(rel_path: str, song_id: int, db_path: Path = None) -> None:
     """Pin a library file to a song by hand: match_source 'manual', which no
     scan rematches - for a file whose tags won't find its song again (a

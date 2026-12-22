@@ -263,6 +263,10 @@ def test_a_title_without_a_separator_starting_with_known_artists_suggests_them(e
     (None, "(Live) Бумбокс", None),
     (None, "Безодня Air", None),                # a short lone name ends many titles
     (None, "Безодня Бумбоксы", None),           # not exactly the name
+    # a guest's credit ends it: "Luis Fonsi" / "Despacito ft. Daddy Yankee" was read
+    # "Daddy Yankee" / "Despacito ft.", pre-selected (2026-12-22)
+    ("Some Uploads", "Безодня ft. Бумбокс", None),
+    ("Some Uploads", "Безодня feat Okean Elzy, Бумбокс", None),
 ])
 def test_a_title_with_no_artist_ending_with_a_known_artist_suggests_it(env, channel, title, expected):
     env["matcher"].artists.append(Artist(id=40, name="Air"))
@@ -1724,6 +1728,59 @@ def test_a_title_resembling_its_artist_offers_the_self_titled_song_first(env):
     assert song.youtube_video_id == "KoMQIcKIR7U"
     assert session.query(SettledSongRequest).filter_by(song_id=song.id).count() == 1
     assert pr.load_decisions()[case.key]["added_as"]["song_id"] == song.id
+
+
+def _library(monkeypatch, *files):
+    """files: (duration_s, song, path) or with (tag artist, tag title) after them."""
+    from utils.database import files_index
+    by_length = {}
+    for duration, song, path, *tags in files:
+        by_length.setdefault(duration, []).append((song.id, path, *(tags or (None, None))))
+    monkeypatch.setattr(files_index, "song_files_by_length", lambda db_path=None: by_length)
+
+
+@pytest.mark.parametrize("artist, title, length, offered, doubted", [
+    # The mp3 is the asked video's rip: named alike, as long to a second (2026-12-22)
+    ("Dante2Sparda", "X/1999 eX dream (opening theme song)", 295, "eX dream", False),
+    ("Dante2Sparda", "X/1999 eX dream (opening theme song)", 296, "eX dream", False),
+    ("Dante2Sparda", "X/1999 eX dream (opening theme song)", 300, None, False),   # another recording
+    ("Dante2Sparda", "X/1999 eX dream (opening theme song)", None, None, False),
+    ("Dante2Sparda", "X/1999 other theme", 295, None, False),
+    ("CalgryFlame", "Adiemus", 325, "Adiemus", False),            # an uploader, the same title
+    ("Okean Elzy", "Adiemus", 325, None, False),                  # a known artist's own song
+    ("CalgryFlame", "Adiemus II", 325, None, False),
+])
+def test_a_library_file_named_alike_and_as_long_offers_its_song(env, monkeypatch, artist, title, length, offered,
+                                                                doubted):
+    session = env["session"]
+    dream, adiemus = _add(session, "Myuji", "eX dream"), _add(session, "Karl Jenkins", "Adiemus")
+    _library(monkeypatch, (295, dream, "12. List/X - eX dream (opening theme song).mp3", "X", "eX dream"),
+             (325, adiemus, "12. List/Karl Jenkins - Adiemus.mp3"))
+    monkeypatch.setattr("utils.common.musicbrainz_artists.artist_on_musicbrainz", lambda name: False)
+
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "duration_s": length, "youtube_video_id": "v1"}])
+
+    assert case.pending  # only offered, never settled
+    assert (case.possible and case.possible[0].title) == offered
+    assert bool(case.possible_doubt) == doubted
+
+
+def test_two_songs_files_named_alike_and_as_long_offer_none(env, monkeypatch):
+    session = env["session"]
+    one, two = _add(session, "Myuji", "eX dream"), _add(session, "Someone Else", "eX dream")
+    _library(monkeypatch, (295, one, "X - eX dream.mp3"), (295, two, "other/X - eX dream.mp3"))
+    [case] = _real_cases(env, [{"title": "X/1999 eX dream", "artist": "Dante2Sparda", "duration_s": 295}])
+    assert case.possible is None
+
+
+def test_an_unreadable_library_index_offers_none(env, monkeypatch):
+    from utils.database import files_index
+
+    def broken(db_path=None):
+        raise sqlite3.OperationalError("no such table: files")
+    monkeypatch.setattr(files_index, "song_files_by_length", broken)
+    [case] = _real_cases(env, [{"title": "X/1999 eX dream", "artist": "Dante2Sparda", "duration_s": 295}])
+    assert case.pending and case.possible is None
 
 
 @pytest.mark.parametrize("title", ["Zupełnie inna piosenka", "Defekt"])

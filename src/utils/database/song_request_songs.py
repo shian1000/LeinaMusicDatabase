@@ -6,15 +6,19 @@ song_in_database(), the sure match that settles a request
 """
 
 import re
+from pathlib import Path
 
 from config.constants import (
     ARTIST_JOINING_WORDS,
     GENERIC_TOPIC_CHANNELS,
     SONG_REQUEST_JOINED_TITLE_MIN_CHARS,
+    SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S,
+    SONG_REQUEST_LIBRARY_FILE_MIN_CHARS,
     SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS,
     SONG_REQUEST_RESEMBLING_TITLE_MIN_RATIO,
     SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY,
 )
+from utils.common.debug import flog
 from utils.common.normalizer import name_key, normalize
 from utils.common.text_utils import remove_brackets, strip_track_number_prefix
 from utils.common.title_patterns import FEAT_WORD
@@ -175,6 +179,81 @@ class TitleIndex:
                                 score_cutoff=SONG_REQUEST_RESEMBLING_TITLE_MIN_RATIO)
         return list({song.id: song for found, _, _ in close if found != key for song in self._by_title[found]
                      if title_spelling_variant(title, song.title)}.values())
+
+
+class LibraryFiles:
+    """The music library's files by length (files_index.song_files_by_length()),
+    read at the first lookup - for one run's requests."""
+
+    def __init__(self, session):
+        self.session = session
+        self._by_length = None
+
+    def as_long_as(self, duration_s: int | None) -> list[tuple]:
+        """(song id, path, tag artist, tag title) of the files as long as that,
+        give or take SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S."""
+        if not duration_s:
+            return []
+        if self._by_length is None:
+            from utils.database.files_index import song_files_by_length
+            try:
+                self._by_length = song_files_by_length()
+            except Exception as exc:
+                flog(f"Song requests: the library's file lengths couldn't be read: {exc!r}")
+                self._by_length = {}
+        margin = SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S
+        return [file for length in range(duration_s - margin, duration_s + margin + 1)
+                for file in self._by_length.get(length, ())]
+
+
+def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names: "ArtistNames",
+                      fetch: bool = True) -> tuple | None:
+    """(song, why) when the owner's library has a file as long as the request
+    and named alike: every word of the file's name, of its tags or of the
+    song's artist and title is in the request's texts (_request_texts()), or
+    - the request's artist being none the database knows - the titles are the
+    same without brackets. 2026-12-22: 17 of a playlist's 18 requests were
+    songs imported from mp3s ripped from the very videos asked for (lengths
+    equal to the second), 10 of them offered nothing: "Dante2Sparda" /
+    "X/1999 eX dream (opening theme song)", "CalgryFlame" / "Adiemus". None
+    for none or several songs."""
+    near = files.as_long_as(case.duration_s)
+    if not near:
+        return None
+    texts = _request_texts(case, fetch, names)
+    asked_words = set(_plain_words(" ".join(texts)))
+    asked_title = _core_title(case.latest.title)
+    uploader = not case.latest.artist or matcher.artist(case.latest.artist) is None
+    by_name, by_title = {}, {}
+    for song_id, path, artist, title in near:
+        song = files.session.get(Song, song_id)
+        if song is None or not _kind_fits(case, [song]):
+            continue
+        for name in (Path(path).stem, f"{artist or ''} {title or ''}" if artist and title else "",
+                     f"{song_artist_name(song)} {song.title}"):
+            words = _plain_words(name)
+            if len(set(words)) > 1 and len("".join(words)) >= SONG_REQUEST_LIBRARY_FILE_MIN_CHARS \
+                    and set(words) <= asked_words:
+                by_name[song.id] = song
+        if uploader and len(asked_title.replace(" ", "")) >= 4 and asked_title in {_core_title(song.title),
+                                                                                   _core_title(title)}:
+            by_title[song.id] = song
+    found = by_name or by_title
+    if len(found) != 1:
+        return None
+    song = next(iter(found.values()))
+    why = f'{song_artist_name(song)}\'s "{song.title}" - your library\'s file of it is named alike and as long'
+    return song, why if by_name else f'{why}; the request\'s artist "{case.latest.artist}" {_UPLOADER_READING}'
+
+
+def _plain_words(text: str) -> list[str]:
+    """`text`'s words, normalize()d, less those only joining artists."""
+    return [w for w in re.sub(r"[/_|]", " ", normalize(re.sub(r"[/_|]", " ", text))).split()
+            if w not in _CO_CREDIT_WORDS]
+
+
+def _core_title(title: str | None) -> str:
+    return normalize(remove_brackets(title or "") or title or "")
 
 
 def _kind_fits(case: SongRequestCase, songs: list) -> list:
@@ -492,7 +571,7 @@ def _performer_named(case: SongRequestCase, fetch: bool) -> str | None:
 # performer for (they're an upload's words, whatever artist bears the name)
 _NAMED_ARTIST_STOP_WORDS = {"official", "video", "audio", "lyrics", "lyric", "live", "remix", "music", "topic",
                             "version", "original", "soundtrack", "radio", "cover", "intro", "outro", "edit",
-                            "full", "album", "single", "remastered", "remaster", "hd", "hq", "feat", "with"}
+                            "full", "album", "single", "remastered", "remaster", "hd", "hq", "feat", "with", "film"}
 # Connecting two performers credited together ("Bing Crosby and The Andrews Sisters")
 _CO_CREDIT_WORDS = {*ARTIST_JOINING_WORDS, "with", "feat", "ft", "featuring", "x", "vs"}
 _NAMED_ARTIST_MAX_WORDS = 6
@@ -903,17 +982,21 @@ def _artist_descriptor(case: SongRequestCase, song: Song, spans: list, words: li
     return found
 
 
-def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIndex") -> bool:
+def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIndex", matcher=None,
+                     files: LibraryFiles | None = None) -> bool:
     """For the owner's review, right before an open case with no song it may
     be is shown (as suggest_from_channel_spelling(), never the automatic
     pass): its YouTube video's title and channel asked of yt-dlp (once per
     video per run) and named_artist_song() tried with them - "Dusk" on
     "Gidge - Topic", "Cuphead - Die House [...]" on The Musical Ghost's
-    channel -, else described_song(). Whether it found one."""
+    channel -, else described_song(), else library_file_song() given
+    `files`. Whether it found one."""
     if not case.pending or case.possible is not None or not case.youtube_video_ids \
             or case.latest.source == SOURCE_SPOTIFY or video_info(case) is None:
         return False
     found = described_song(case, titles) or named_artist_song(case, names, titles, fetch=True)
+    if found is None and files is not None:
+        found = library_file_song(case, matcher, files, names)
     if found is None:
         return False
     case.possible = found

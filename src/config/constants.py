@@ -1449,6 +1449,10 @@ SONG_REQUEST_SURNAME_MIN_CHARS = 5
 # the joined title (normalized) is at least this long and 3 words or more,
 # and only one song has it; shorter, it's only offered
 SONG_REQUEST_JOINED_TITLE_MIN_CHARS = 12
+# A request is offered the song of a library file this close to its length (a
+# video's rip: 0-1 s off for 17 of 17, 2026-12-22) and named alike, in this many letters at least
+SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S = 1
+SONG_REQUEST_LIBRARY_FILE_MIN_CHARS = 7
 # A request whose title is about as alike as this to its own (known)
 # artist's name, that artist having one song titled its own name ("Defekt
 # Muzgó" / "Defekt mózgu", the stored song titled like the band): offered

@@ -1,6 +1,6 @@
 """Manage database -> "Find versions": the stored songs whose titles say they're
-versions (utils/database/versions.py) in one checkbox list, and Song actions ->
-"Set version". The list goes through songs not looked at yet ("versions" in checks.db
+versions (utils/database/versions.py) in one checkbox list, those only their library
+file's name says it of in another, and Song actions -> "Set version". The list goes through songs not looked at yet ("versions" in checks.db
 in tag.db)."""
 import questionary
 
@@ -10,8 +10,24 @@ from utils.common.version_names import READING_RULES, read_version, title_with_v
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
 from utils.common.decision_log import plain
-from utils.database.done_checks import Question, done_ids, fingerprint, forget, forget_when_changed, mark_done, mark_nothing_to_ask
-from utils.database.versions import apply_version_proposal, find_versions, original_of, set_version
+from utils.database.done_checks import (
+    Question,
+    done_ids,
+    fingerprint,
+    forget,
+    forget_when_changed,
+    mark_done,
+    mark_nothing_to_ask,
+    pending_questions,
+)
+from utils.database.files_index import song_file_names
+from utils.database.versions import (
+    apply_version_proposal,
+    find_file_versions,
+    find_versions,
+    original_of,
+    set_version,
+)
 from utils.ui.display_utils import display_songs
 from utils.ui.prompts import ask_yes_no, decided, tick_items
 from utils.ui.song_colors import song_tokens
@@ -53,7 +69,51 @@ def review_versions() -> None:
     if not proposals:
         submit_global_database_session()
         say("No new versions found by their titles.")
-        return
+    else:
+        _review_titled(session, proposals)
+    _review_file_versions(session, checked)
+
+
+def _later(proposal) -> Question:
+    return Question("versions", [proposal.song.id], plain(_proposal_title(proposal)), "Mark it as this version?",
+                    saves="version", proposals=[(plain(_proposal_title(proposal)),
+                                                 {"kind": proposal.kind, "label": proposal.label,
+                                                  "title": proposal.title,
+                                                  "original": proposal.original.id if proposal.original else None})])
+
+
+def _review_file_versions(session, checked: set[int]) -> None:
+    """The songs only their library file's name says are versions
+    (find_file_versions()), in a list of their own, none ticked and with no
+    rule: nothing unattended takes them. "version_files" in checks.db: whose
+    files were read; one is read again once "versions" isn't done with it
+    ("again" in the pending questions). `checked`: done before this run."""
+    file_names = song_file_names()
+    read = done_ids("version_files")
+    proposals = find_file_versions(session, file_names, (read & checked) | {
+        song_id for q in pending_questions("versions") for song_id in q.ids})
+    picked = []
+    if proposals:
+        review_header(f"{len(proposals)} song(s) whose library file is named as a version (live, remix, acoustic...)",
+                      "The song's title doesn't say so: the file is another recording than the song, or the song is it.",
+                      "Ticked ones are marked as that version; their album and year may be the original's.",
+                      "Songs left unticked wait in Manage database -> \"Pending questions\".")
+        picked = tick_items("Which songs do you want to mark?", proposals, _proposal_title,
+                            checked=lambda proposal: False, later=_later)
+        if picked is None:
+            submit_global_database_session()
+            say("Cancelled, the songs listed aren't marked as checked.")
+            return
+        for proposal in picked:
+            apply_version_proposal(session, proposal)
+        mark_done("versions", [proposal.song.id for proposal in decided(proposals, picked)])
+        say(f"Marked {len(picked)} song(s)." if picked else "Nothing picked.")
+    known = {song_id for (song_id,) in session.query(Song.id)}
+    mark_done("version_files", (set(file_names) & known) - read)
+    submit_global_database_session()
+
+
+def _review_titled(session, proposals: list) -> None:
     review_header(f"{len(proposals)} song(s) are versions of a song (live, remix, acoustic...)",
                   "Ticked ones are marked, and renamed as shown after the arrow - shown with the marker.",
                   "Unticked: the title only says \"version\" - which one is a guess.",
@@ -62,11 +122,7 @@ def review_versions() -> None:
     picked = tick_items("Which songs do you want to mark?", proposals, _proposal_title,
                         checked=lambda proposal: proposal.certain, rule="versions",
                         facts=lambda p: {"certain": p.certain, "kind": p.kind, "has_original": p.original is not None},
-                        later=lambda p: Question("versions", [p.song.id], plain(_proposal_title(p)),
-                                                 "Mark it as this version?", saves="version", proposals=[(
-                                                     plain(_proposal_title(p)),
-                                                     {"kind": p.kind, "label": p.label, "title": p.title,
-                                                      "original": p.original.id if p.original else None})]))
+                        later=_later)
     if picked is None:
         submit_global_database_session()
         say("Cancelled, the songs listed aren't marked as checked.")

@@ -78,6 +78,7 @@ from config.constants import (
 )
 from utils.common.normalizer import name_key, normalize
 from utils.common.sanitize import strip_producer_credit, strip_trailing_junk_suffix
+from utils.common.title_patterns import FEAT_WORD
 from utils.common.version_names import read_version
 from utils.database.datatables import AdditionalSongArtist, Song
 from utils.database.latin_names import artist_synonyms
@@ -113,6 +114,8 @@ _TITLE_ARTIST_COLON = re.compile(r":\s+")
 TITLE_WORD = re.compile(r"[^\s,]+|,")
 BRACKETED = re.compile(r"\([^)]*\)?|\[[^\]]*\]?")
 _TITLE_ARTIST_JOINERS = {*ARTIST_JOINING_WORDS, "&", "x", ",", "+", "/", "vs", "vs."}
+# A guest credit begun and not closed by a bracket: "Despacito ft."
+_OPEN_FEAT_RE = re.compile(rf"(?:^|\s){FEAT_WORD}(?:\s|$)", re.IGNORECASE)
 # How Spotify joins a track's artists
 _SPOTIFY_ARTIST_SEPARATOR = ", "
 
@@ -471,6 +474,8 @@ def _artist_at_end(title: str, matcher) -> tuple | None:
             return None
         if words[i - 1].group().lower() in _TITLE_ARTIST_JOINERS - {","}:
             return None  # "Eslabon Armado y Peso Pluma": one of several artists, no title
+        if _OPEN_FEAT_RE.search(BRACKETED.sub(" ", rest)):
+            return None  # "Despacito ft. Daddy Yankee": the title's guest, not its artist (2026-12-22)
         return db_artist.name, rest
     return None
 

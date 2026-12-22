@@ -68,6 +68,32 @@ def find_versions(session, skip_ids=frozenset()) -> list[VersionProposal]:
     return sorted(proposals, key=lambda p: ((p.song.artist.name or "").lower(), p.title.lower()))
 
 
+def find_file_versions(session, file_names: dict, skip_ids=frozenset()) -> list[VersionProposal]:
+    """The stored songs, not in `skip_ids`, titled as no version although every
+    library file of them (`file_names`: files_index.song_file_names()) surely
+    names one kind: "KALEO - Backbone (LIVE at Breiðarmerkurjökull).mp3" was
+    filed as the studio "Backbone" (2026-12-22, 23 such songs). Which is
+    wrong, the row or the file's name, only the owner tells: never `certain`.
+    Full albums and a project's songs aren't looked at. Reads only."""
+    proposals = []
+    songs = session.query(Song).filter(Song.version_kind.is_(None), Song.kind.is_(None), Song.project_id.is_(None))
+    for song in songs.order_by(Song.id):
+        names = file_names.get(song.id)
+        if not names or song.id in skip_ids or read_version(song.title) is not None:
+            continue
+        readings = [read_version(name) for name in names]
+        if any(r is None or not sure_version(r) for r in readings) or len({r.kind for r in readings}) > 1:
+            continue
+        # The marker is the title itself ("Linkin Park - Session") or said in the
+        # names already ("[SD Remix] DuckTales")
+        label, title = normalize(readings[0].label or ""), normalize(song.title)
+        if label and (title in label or label in f"{normalize(song.artist.name)} {title}"):
+            continue
+        proposals.append(VersionProposal(song, song.title, readings[0].kind, readings[0].label,
+                                         original_of(session, song, song.title)))
+    return sorted(proposals, key=lambda p: ((p.song.artist.name or "").lower(), p.title.lower()))
+
+
 def set_version(songs: list[Song], kind: str | None, label: str | None = None, original: Song | None = None) -> None:
     """Mark the songs as versions of `kind` (None: not a version - label and
     original go too), shown with `label` (None: the kind's own), of `original`

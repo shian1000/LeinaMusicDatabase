@@ -88,9 +88,11 @@ from utils.database.song_request_readings import (
 from utils.database.song_request_rejections import request_keys, request_rows
 from utils.database.song_request_songs import (
     ArtistNames,
+    LibraryFiles,
     TitleIndex,
     drop_implausible_readings,
     joined_title_song,
+    library_file_song,
     named_artist_song,
     offer_named_song,
     performers_cover_inside,
@@ -163,7 +165,8 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
             continue
         # Last, with the video data the steps above fetched
         case.possible = ((performers_cover_inside(case, matcher, by_channel=True) if fetch else None)
-                         or case.possible or named_artist_song(case, names, titles, fetch))
+                         or case.possible or named_artist_song(case, names, titles, fetch)
+                         or library_file_song(case, matcher, lookups.files, names, fetch))
         if case.possible is not None:
             case.possible_doubt = possible_doubt(case, case.possible[0], names, fetch) or case.possible_doubt
         drop_implausible_readings(case)
@@ -233,7 +236,7 @@ def _suggestion_source(case: SongRequestCase, matcher) -> str:
 class RequestLookups:
     """What one run over song requests looks songs up with, each index read
     at its first use and shared by every step of the run: `matcher`
-    (LocalSongMatcher), `titles`, `names` and MusicBrainz's `musicbrainz`."""
+    (LocalSongMatcher), `titles`, `names`, the library's `files` and MusicBrainz's `musicbrainz`."""
 
     def __init__(self, session, matcher=None):
         from utils.discoveries.import_engine import LocalSongMatcher
@@ -241,6 +244,7 @@ class RequestLookups:
         self.matcher = matcher or LocalSongMatcher(session)
         self.titles = TitleIndex(session)
         self.names = ArtistNames(session)
+        self.files = LibraryFiles(session)
         self.musicbrainz = MusicBrainzLookups()
 
     def suggest(self, case: SongRequestCase) -> None:
@@ -248,7 +252,7 @@ class RequestLookups:
         time, never all of them before the first question: the song it names
         (offer_named_song()), then the channel's name for a stylised artist,
         else MusicBrainz's suggestion."""
-        offer_named_song(case, self.names, self.titles)
+        offer_named_song(case, self.names, self.titles, self.matcher, self.files)
         if not suggest_from_channel_spelling(case, self.matcher):
             suggest_from_musicbrainz(case, self.matcher, self.musicbrainz)
 
