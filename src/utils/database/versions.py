@@ -112,6 +112,21 @@ def set_version(songs: list[Song], kind: str | None, label: str | None = None, o
         song.version_of = original.id if kind and original is not None else None
 
 
+def correct_version_kind(session, song: Song, kind: str | None) -> None:
+    """The owner of a Leina Radio correction says which version the song is
+    (None: not one). A version keeps its label and original; a new one's are
+    read from its title, which loses the marker, and looked up among the
+    artist's songs. The caller commits."""
+    if kind is None or song.version_kind is not None:
+        set_version([song], kind, song.version_label, song.original)
+        return
+    reading = read_version(song.title)
+    title = reading.title if reading else song.title
+    label = reading.label if reading and reading.kind == kind else None
+    set_version([song], kind, label, original_of(session, song, title))
+    song.title = title
+
+
 def apply_version_proposal(session, proposal: VersionProposal) -> None:
     """Mark the song and cut the marker out of its title. The caller commits."""
     set_version([proposal.song], proposal.kind, proposal.label, proposal.original)

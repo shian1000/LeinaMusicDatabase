@@ -67,6 +67,13 @@ covers.set_covered_artist() - an existing artist of that name, else a new one
 (covers.set_covered_title()). The title is never touched; a song left with
 neither is no cover, and loses its translated-cover mark.
 
+A version (app handoff musicdatabase-song-versions.md): songs.version_kind is
+one of constants.VERSION_KINDS or empty = not a version, applied by
+versions.correct_version_kind(), which finds the original and cuts a marker
+left in the title. songs.version_label is plain text, only for a version
+(version_label_error()): a song's kind is settled before its label, and
+emptying the kind empties the label (settled_meanwhile()).
+
 An artists.name correction (a rename of the row, all its songs) whose new
 name doesn't resemble the old one ("Paramore" -> "David Byrne") is more
 likely meant as "this song is another artist's": the review then offers
@@ -82,7 +89,7 @@ offered on its own.
 
 from dataclasses import dataclass, field
 
-from config.constants import ALBUM_TYPE_SINGLE, ALBUM_TYPES, BAD_VIDEO_WRONG_FOR_SONG, SONG_KINDS
+from config.constants import ALBUM_TYPE_SINGLE, ALBUM_TYPES, BAD_VIDEO_WRONG_FOR_SONG, SONG_KINDS, VERSION_KINDS
 from utils.common.debug import mlog
 from utils.common.language_names import clean_language
 from utils.common.normalizer import normalize
@@ -111,6 +118,7 @@ from utils.database.latin_names import LATIN_COLUMNS, artist_own_names, latin_of
 from utils.database.song_artists import count_artist_songs, song_all_artists
 from utils.database.song_kinds import set_song_kind
 from utils.database.song_references import load_changes
+from utils.database.versions import correct_version_kind
 from config.constants import NO_VIDEO_SENTINEL
 from utils.youtube.manage_youtube_playlists import extract_video_id
 
@@ -123,6 +131,7 @@ YOUTUBE_LINK = "youtube link"  # a video id or NO_VIDEO_SENTINEL
 MUSIC_VIDEO = "music video"  # a video id
 GENRE = "genre"  # comma-separated genres, see utils/database/genres.py
 SONG_KIND = "song kind"  # constants.SONG_KINDS, empty = an ordinary song
+VERSION_KIND = "version kind"  # constants.VERSION_KINDS, empty = not a version
 ARTIST = "artist"  # an artist's name: the song is credited to that artist
 COVERED_ARTIST = "covered artist"  # an artist's name: the song is a cover of that artist
 VIDEO_KINDS = (YOUTUBE_LINK, MUSIC_VIDEO)
@@ -144,6 +153,8 @@ FIELDS = {
     ("songs", "artist_id"): (ARTIST, False),
     ("songs", "covered_artist_id"): (COVERED_ARTIST, True),
     ("songs", "covered_title"): (TEXT, True),
+    ("songs", "version_kind"): (VERSION_KIND, True),
+    ("songs", "version_label"): (TEXT, True),
     ("artists", "name"): (TEXT, False),
     ("artists", "name_latin"): (TEXT, True),
     ("artists", "origin"): (TEXT, True),
@@ -169,6 +180,8 @@ FIELD_LABELS = {
     ("songs", "artist_id"): "song's artist",
     ("songs", "covered_artist_id"): "covered artist",
     ("songs", "covered_title"): "original's title",
+    ("songs", "version_kind"): "kind of version",
+    ("songs", "version_label"): "version's marker",
     ("artists", "name"): "artist's name",
     ("artists", "name_latin"): "artist's name in Latin letters",
     ("artists", "origin"): "artist's origin",
@@ -234,6 +247,8 @@ def coerce_field_value(table: str, column: str, value):
         return None, f"{value!r} isn't one of {', '.join(ALBUM_TYPES)}"
     if kind == SONG_KIND and value not in SONG_KINDS:
         return None, f"{value!r} isn't one of {', '.join(SONG_KINDS)} (or empty for a song)"
+    if kind == VERSION_KIND and value not in VERSION_KINDS:
+        return None, f"{value!r} isn't one of {', '.join(VERSION_KINDS)} (or empty: not a version)"
     return value, None
 
 
@@ -302,7 +317,7 @@ class FieldCorrectionCase:
     def error(self) -> str | None:
         """The phone's value can't be stored as it is (only editing is offered)."""
         value, error = coerce_field_value(self.table_name, self.column_name, self.latest.new_value)
-        return error or covered_artist_error(self, value)
+        return error or covered_artist_error(self, value) or version_label_error(self, value)
 
     @property
     def is_video(self) -> bool:
@@ -420,7 +435,19 @@ def collect_field_correction_cases(session, requests: list[RequestFile]) -> list
             if bad_videos is None:
                 bad_videos = load_bad_videos(session)
             case.bad = bad_videos.why(case.video_id, case.row_id)
-    return list(cases.values())
+    return _kinds_before_labels(list(cases.values()))
+
+
+def _kinds_before_labels(cases: list[FieldCorrectionCase]) -> list[FieldCorrectionCase]:
+    """`cases` with each song's version_kind before its version_label, which
+    only a version can have."""
+    place = {id(case): float(i) for i, case in enumerate(cases)}
+    kinds = {c.row_id: c for c in cases if c.column_name == "version_kind" and c.row_id is not None}
+    for label in cases:
+        kind = kinds.get(label.row_id) if label.column_name == "version_label" else None
+        if kind is not None:
+            place[id(kind)] = min(place[id(kind)], place[id(label)] - 0.5)
+    return sorted(cases, key=lambda case: place[id(case)])
 
 
 def _called(artist: Artist | None, name) -> bool:
@@ -444,6 +471,22 @@ def covered_artist_error(case: FieldCorrectionCase, name) -> str | None:
     if not case.is_covered_artist or case.row is None or not _called(case.row.artist, name):
         return None
     return f'"{name}" is the song\'s own artist'
+
+
+def version_label_error(case: FieldCorrectionCase, label) -> str | None:
+    """Why the song can't have the version marker `label`: it's no version."""
+    if case.column_name != "version_label" or case.row is None or label is None or case.row.version_kind:
+        return None
+    return "the song isn't marked as a version"
+
+
+def settled_meanwhile(case: FieldCorrectionCase) -> bool:
+    """An open version_label case the answer to the song's version_kind has
+    settled: no version, no marker. Marked so, never asked about."""
+    if case.column_name != "version_label" or case.status != OPEN or case.error or not holds(case, case.new_value):
+        return False
+    case.status = ALREADY_SET
+    return True
 
 
 def _record_already_set(decisions: dict, case: FieldCorrectionCase) -> None:
@@ -662,6 +705,7 @@ def apply_field_correction(session, case: FieldCorrectionCase, decision: str, va
         if decision == RENAME_ALBUM and value is None:
             value = case.new_value
         value, error = coerce_field_value(case.table_name, case.column_name, value)
+        error = error or version_label_error(case, value)
         if error:
             raise ValueError(error)
     elif decision == MERGE_ARTIST:
@@ -706,6 +750,8 @@ def apply_field_correction(session, case: FieldCorrectionCase, decision: str, va
             set_covered_artist([case.row], None)
         elif case.column_name == "covered_title":
             set_covered_title([case.row], value)
+        elif case.column_name == "version_kind":
+            correct_version_kind(session, case.row, value)
         else:
             setattr(case.row, case.column_name, value)
         if case.column_name == "youtube_video_id":

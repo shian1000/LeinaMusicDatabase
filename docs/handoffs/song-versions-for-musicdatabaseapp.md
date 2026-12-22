@@ -46,3 +46,19 @@ The title is stored **without** the marker: "Boję się" with `version_kind` `li
 
 Before the app reads the columns it shows such rows without the marker ("Boję się" twice). Nothing
 breaks, but a live take looks like the studio song.
+
+## The way back: marking versions in Leina Player (2026-12-23)
+
+Answer to the app's `docs/handoffs/musicdatabase-song-versions.md`: accepted as written, nothing to
+change on the app side.
+
+- `("songs", "version_kind")` and `("songs", "version_label")` are correctable fields now
+  (`request_format.CORRECTABLE_FIELDS`, `inbox_field_corrections.FIELDS`), so such request files no
+  longer wait in the inbox.
+- `version_kind`: one of the kinds above, or NULL = not a version, which also clears the label and
+  `version_of`. A song that becomes a version gets `version_of` when the artist has exactly one
+  song of that title; a marker still in `songs.title` is cut and, when the kinds agree, becomes the
+  label. Changing one kind to another keeps the label and the original.
+- `version_label`: plain text, empty = NULL. The kind is settled first, whatever the order of the
+  rows or files. A label for a song that is no version can't be stored; the owner only rejects it.
+- Review and automatic saving follow the same rules as the other fields.

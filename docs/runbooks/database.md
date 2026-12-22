@@ -472,6 +472,13 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   with neither loses `cover_translated`; the title is never touched. The automatic pass saves a
   covered artist only when exactly one artist has that name, and leaves for review what would
   leave the old covered artist with no song nor cover.
+  A version (2026-12-23, app handoff `musicdatabase-song-versions.md`, answer in
+  [`docs/handoffs/song-versions-for-musicdatabaseapp.md`](../handoffs/song-versions-for-musicdatabaseapp.md)):
+  `songs.version_kind` is one of `VERSION_KINDS` or empty (not a version), applied through
+  `versions.correct_version_kind()`: a song new as a version gets its original looked up and loses a
+  marker left in its title; another kind keeps the label and the original; empty clears all three.
+  `songs.version_label` is plain text, only for a version (`version_label_error()`): the kind is
+  always settled first, and a label emptied with it isn't asked about (`settled_meanwhile()`).
   YouTube links set by hand (2026-10-15, app handoff `musicdatabase-youtube-links-by-hand.md`,
   answer [`docs/handoffs/youtube-links-by-hand-for-musicdatabaseapp.md`](../handoffs/youtube-links-by-hand-for-musicdatabaseapp.md)):
   `songs.youtube_video_id` (a video id, `"N/A"` or NULL = search again) and

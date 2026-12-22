@@ -117,6 +117,10 @@ def _covered(name, old=None):
     return ("songs", 1, "covered_artist_id", old, name, 1, "Chromatic")
 
 
+def _version(column, old, new):
+    return ("songs", 1, column, old, new, 1, "Chromatic")
+
+
 def _run(env):
     return ia.auto_resolve(env["session"], pr.read_new_requests())
 
@@ -319,6 +323,29 @@ def test_covered_artist_from_a_permitted_user_is_saved(env):
     assert env["songs"][0].covered_artist_id == 11 and env["songs"][0].artist_id == 10
     [change] = result.changes
     assert 'covered artist empty -> "Vulfpeck"' in change["text"]
+
+
+def test_a_version_from_a_permitted_user_is_saved_whole_and_taken_off_once(env):
+    _request(env["inbox"], "ania_2026-12-22_10-00-00_001.db", corrections=[
+        _version("version_label", None, "Ptaki Remix"), _version("version_kind", None, "remix")])
+    _run(env)
+    song = env["songs"][0]
+    assert (song.version_kind, song.version_label) == ("remix", "Ptaki Remix")
+
+    # Emptying the kind empties the label: one change, nothing left to review
+    env["inbox"].joinpath("decisions.json").unlink()
+    _request(env["inbox"], "ania_2026-12-22_10-00-00_002.db", corrections=[
+        _version("version_kind", "remix", None), _version("version_label", "Ptaki Remix", None)])
+    result = _run(env)
+    assert (song.version_kind, song.version_label) == (None, None)
+    assert len(result.changes) == 1 and _names(env["inbox"], "review") == []
+
+
+def test_a_marker_for_a_song_that_is_no_version_is_left_for_review(env):
+    name = "ania_2026-12-22_10-00-00_001.db"
+    _request(env["inbox"], name, corrections=[_version("version_label", None, "Ptaki Remix")])
+    assert _run(env).changes == [] and env["songs"][0].version_label is None
+    assert _names(env["inbox"], "review") == [name]
 
 
 def test_latin_form_correction_from_a_permitted_user_is_saved(env):

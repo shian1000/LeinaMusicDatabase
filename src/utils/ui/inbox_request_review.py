@@ -24,7 +24,7 @@ from utils.ui.trim_review import review_held_trims
 from utils.ui.prompts import ask_yes_no, choose, tick_items
 from utils.ui.song_colors import as_rich_markup, song_tokens
 
-from config.constants import INBOX_CHECK_MAX_AGE_HOURS, SONG_KIND_FULL_ALBUM, VERSION_KIND_LABELS, VERSION_OTHER
+from config.constants import INBOX_CHECK_MAX_AGE_HOURS, SONG_KIND_FULL_ALBUM, VERSION_KIND_LABELS, VERSION_KINDS, VERSION_OTHER
 from utils.database.database_sessions import open_and_set_global_database_sessions, submit_global_database_session
 from utils.database.inbox_auto import auto_resolve
 from utils.database.inbox_field_corrections import (
@@ -48,7 +48,9 @@ from utils.database.inbox_field_corrections import (
     rename_looks_like_other_artist,
     replaced_artist,
     replaced_video,
+    settled_meanwhile,
     song_album_to_rename,
+    version_label_error,
 )
 from utils.database.inbox_found_links import REJECTED, apply_found_link_decision, collect_found_link_cases
 from utils.database.inbox_album_requests import (
@@ -590,8 +592,9 @@ def _correction_choices(session, case) -> list:
                 f'Merge this artist into "{twin.name}" (#{twin.id}, which stays)', (MERGE_ARTIST, twin)))
     if not other_artist:
         choices += credit
+    if version_label_error(case, case.new_value) is None:  # else no marker can be saved
+        choices.append(questionary.Choice("Edit the value before saving", EDIT))
     choices += [
-        questionary.Choice("Edit the value before saving", EDIT),
         questionary.Choice(f"Keep the current value ({_plain(case.current)})", (REJECT, None)),
         questionary.Choice(_SKIP, _SKIP),
         questionary.Choice(_STOP, _STOP),
@@ -630,7 +633,8 @@ def _ask_correction(session, case):
         start = case.new_value if case.new_value is not None else (case.latest.new_value or "")
         hint = (f'link or id, "{NO_VIDEO_SENTINEL}" = not on YouTube, ' if case.column_name == "youtube_video_id"
                 else "link or id, " if case.is_video
-                else f'"{SONG_KIND_FULL_ALBUM}" = a whole album, ' if case.column_name == "kind" else "")
+                else f'"{SONG_KIND_FULL_ALBUM}" = a whole album, ' if case.column_name == "kind"
+                else f'{", ".join(VERSION_KINDS)}, ' if case.column_name == "version_kind" else "")
         typed = questionary.text(f"New {case.label} ({hint}empty = no value):", default=str(start)).ask()
         if typed is None:
             continue
@@ -679,6 +683,8 @@ def _review_field_corrections(session, cases: list) -> bool:
         check_corrections(open_cases)
         show(f"\n{len(open_cases)} field correction(s) to look at:")
     for i, case in enumerate(open_cases, 1):
+        if settled_meanwhile(case):
+            continue
         _show_correction(session, case, f"[{i}/{len(open_cases)}]")
         answer = _ask_correction(session, case)
         if answer == _STOP:

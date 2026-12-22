@@ -550,3 +550,74 @@ def test_covered_title_is_plain_text_and_emptying_it_ends_the_cover(env):
     assert [c.label for c in cases] == ["original's title", "original's title"]
     assert song.covered_title is None and song.cover_translated is None
     assert s.get(Song, 4602).covered_title == "Never Meant"
+
+
+# ==================== versions ====================
+
+def _version(column, old, new, row_id=4601, **extra):
+    return _row("songs", row_id, column, old, new, **extra)
+
+
+def test_a_version_gets_its_kind_label_and_original_kind_first(env):
+    s = env["session"]
+    s.get(Song, 4602).title = "Chromatic"
+    s.commit()
+    # The label is the older report: the kind still comes first
+    _request(env["inbox"], "2026-12-22_10-00-00_001.db", [
+        _version("version_label", None, " Ptaki Remix "), _row(), _version("version_kind", None, "remix")])
+    _, cases = _cases(env)
+
+    assert [c.column_name for c in cases] == ["version_kind", "version_label", "year"]
+    assert cases[0].error is None and cases[1].error  # no version yet
+    with pytest.raises(ValueError):
+        fc.apply_field_correction(s, cases[1], fc.EDIT, "Remix")
+    fc.apply_field_correction(s, cases[0], fc.ACCEPT)
+    assert cases[1].error is None and not fc.settled_meanwhile(cases[1])
+    fc.apply_field_correction(s, cases[1], fc.ACCEPT)
+    s.commit()
+
+    song = s.get(Song, 4601)
+    assert (song.title, song.version_kind, song.version_label, song.version_of) == (
+        "Chromatic", "remix", "Ptaki Remix", 4602)
+
+
+def test_marking_a_version_cuts_the_marker_left_in_the_title(env):
+    s = env["session"]
+    song = s.get(Song, 4601)
+    song.title = "Losing Sleep (Cid Rim Remix)"
+    s.commit()
+    _request(env["inbox"], "2026-12-22_10-00-00_001.db", [_version("version_kind", None, "remix")])
+    _, [case] = _cases(env)
+    fc.apply_field_correction(s, case, fc.ACCEPT)
+
+    assert (song.title, song.version_label, song.version_of) == ("Losing Sleep", "Cid Rim Remix", 4602)
+
+
+def test_no_version_any_more_settles_the_emptied_label_too(env):
+    s = env["session"]
+    song = s.get(Song, 4601)
+    song.version_kind, song.version_label, song.version_of = "live", "Live at KEXP", 4602
+    s.commit()
+    _request(env["inbox"], "2026-12-22_10-00-00_001.db", [
+        _version("version_kind", "live", None), _version("version_label", "Live at KEXP", None)])
+    _, [kind, label] = _cases(env)
+
+    assert label.status == fc.OPEN and not fc.settled_meanwhile(label)
+    fc.apply_field_correction(s, kind, fc.ACCEPT)
+    assert (song.version_kind, song.version_label, song.version_of) == (None, None, None)
+    assert fc.settled_meanwhile(label) and label.status == fc.ALREADY_SET
+
+
+def test_another_kind_keeps_the_label_and_the_original(env):
+    s = env["session"]
+    song = s.get(Song, 4601)
+    song.version_kind, song.version_label, song.version_of = "live", "KEXP", 4602
+    s.commit()
+    _request(env["inbox"], "2026-12-22_10-00-00_001.db", [
+        _version("version_kind", "live", "acoustic"),
+        _version("version_kind", None, "polka", 4602, song_id=4602, title="Losing Sleep")])
+    _, [case, unknown] = _cases(env)
+    fc.apply_field_correction(s, case, fc.ACCEPT)
+
+    assert (song.version_kind, song.version_label, song.version_of) == ("acoustic", "KEXP", 4602)
+    assert "polka" in unknown.error

@@ -69,6 +69,7 @@ from utils.database.inbox_field_corrections import (
     latin_form_to_check,
     rename_looks_like_other_artist,
     replaced_artist,
+    settled_meanwhile,
     song_album_to_rename,
 )
 from utils.database.inbox_found_links import (
@@ -443,6 +444,8 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
     if to_play:
         check_correction_videos(to_play)
     for case in open_fields:
+        if settled_meanwhile(case):
+            continue
         sender = senders.get(case.latest.file_name)
         permitted = may(sender, PERMISSION_APPLY_CORRECTIONS)
         blocker = field_correction_blocker(session, case)
