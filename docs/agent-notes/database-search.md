@@ -1,5 +1,11 @@
 # Database search / getter layer (`src/utils/database/`)
 
+**In this note:** the `database_getter` search API and
+category system: why `get_artists_from_db_session()` returns alphabetical order rather than best
+match (the "Sting" → "POLKADOT STINGRAY" bug), the shared `_normalized_python_filter` fallback,
+why `search_only_categories` must never reach artist search (`KeyError: None`), and the shared
+`search_and_pick_db_object()` flow.
+
 Scope: `database_getter.py` (the query API the menus call to turn a user's search
 string into `Song` / `Artist` rows) and the song/artist **category** system in
 `datatables.py`. Schema itself is just the SQLAlchemy models — `datatables.py`

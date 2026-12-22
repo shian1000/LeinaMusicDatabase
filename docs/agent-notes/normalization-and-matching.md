@@ -1,5 +1,14 @@
 # String normalization & fuzzy matching (`src/utils/common/`)
 
+**In this note:** the one
+canonical `normalizer`, the three ordered fallback stages of `split_artist_title()` (used for mp3
+filename parsing via `extract_unknown_data()`, and directly for YouTube video titles), the three
+distinct `text_utils` similarity functions (and the `TypeError` from
+confusing them), why artist-name matching uses `scaled_similarity_threshold()` for short
+strings, and why a typo inside an artist name defeats the local fuzzy lookup (substring-only
+candidates) and how `LocalSongMatcher.match_similar()` works around it, and why the duplicate-song
+key keeps non-junk brackets (remixes and covers are songs of their own).
+
 Scope: `normalizer.py` (canonicalising messy strings), `split_artist_title()` /
 `extract_unknown_data()` in the same file (splitting "Artist - Title" text -
 from a filename stem, or any other string), and the similarity helpers in

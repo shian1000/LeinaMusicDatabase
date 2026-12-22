@@ -23,6 +23,8 @@ touching nothing at all.
 1. **`AGENTS.md`** (repo root) — the curated, always-read source of truth. Short, skimmable,
    edited in place. It should read the same whether it was last touched yesterday or a year ago;
    it is never a log of "what happened," only a description of "how things currently are."
+   Every session loads all of it, so its size is a cost paid each time: it grew to 158 KB (its
+   Module map alone 111 KB) before the details were moved out in 2026-12.
 2. **`docs/agent-notes/<topic>.md`** — one file per subsystem (e.g. `discovery-modules.md`,
    `normalization.md`, `import-pipeline.md`, `performance.md`), for the kind of deeper
    rationale/history/tradeoff detail that matters to an agent working in that specific area but
@@ -81,12 +83,20 @@ For anything that does clear the bar:
    there, edit it — fix what's now wrong, extend what's now incomplete, or fold in the new detail
    where it naturally reads. Treat this like tightening a paragraph, not like adding a footnote.
 3. Only write a brand-new bullet/subsection when the subject genuinely isn't covered yet.
+   **Module map entries stay an index**: at most four lines each - what the module owns and the
+   rule that is expensive to break. How it works, dates, examples of songs that went wrong, function
+   lists and owner's decisions go into the module's section of the linked topic note, even when the
+   map already has an entry for that module. A new module gets one line in the map and a section in
+   the note.
 4. For `docs/agent-notes/`, check the "Topic notes" index in `AGENTS.md` before creating a file —
    if an existing topic file is a reasonable home for this (even if not a perfect match), amend
    that one rather than spinning up a narrower one. The value of the taxonomy comes from staying
    small; a topic file per session defeats the whole point. If you do create a new topic file, add
    its one-line pointer under "Topic notes" in `AGENTS.md` — that's the only case where
    `AGENTS.md` gets a new line rather than a revision.
+   When you edited `AGENTS.md`, run `wc -c AGENTS.md`: above 55,000 bytes, move detail into the
+   topic notes in the same pass until it is below, and say so in Step 4. Never raise the limit
+   yourself.
 5. Running this skill twice on the same underlying change should converge, not duplicate — the
    second pass should find its own earlier edit already covering the ground and leave it alone
    (or tighten it further), never add a second, near-identical bullet next to the first.

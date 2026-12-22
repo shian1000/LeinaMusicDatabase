@@ -1,5 +1,19 @@
 # Import pipeline — the MusicBrainz cost path
 
+**In this note:** the MusicBrainz cost path shared by
+every importer via `utils/discoveries/import_engine.py`'s `run_import_batch()` (mp3-tag import
+and YouTube-playlist import are both just metadata builders feeding the same engine now — see
+youtube-search-matching.md for the YouTube-side builder): why MusicBrainz `check_spelling()`
+dominates, the layered defenses (DB-first shortcut, disk-backed cache, process-wide rate limiter /
+timeout / split retry in `musicbrainz_client`), why the fielded query gets only one attempt, the
+`check_spelling()` return shape, the `MBStats` run summary, why ambiguous-artist and similar-song
+matches are both queued (`pending_artist_conflicts`, `deferred_entries`) and asked about in two
+end-of-batch passes — artists then songs — instead of interrupting the import per entry, and the
+`Song.youtube_video_id` backfill an import can silently apply to an existing (not newly-added) row.
+The "Spell check existing data" menu (`check_spelling_menu()`) batches its own artist/title
+correction prompts the same way, with a `song.artist.id`-keyed dict to dedupe the shared-`Artist`-
+object rename question.
+
 Scope: `utils/discoveries/import_engine.py` (the shared artist/song resolution +
 batch-conflict-review engine) and the `check_spelling()` path it (and the "Spell
 check existing data" menu, and `music_brainz_fetcher`) depends on. This note is

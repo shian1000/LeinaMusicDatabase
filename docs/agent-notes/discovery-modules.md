@@ -1,5 +1,25 @@
 # Discovery module fetchers (`src/utils/discoveries/`)
 
+**In this note:** the genre lookups (MusicBrainz sure, Wikipedia / iTunes / Google only reviewed, misses per module), the language lookups (langdetect on the stored lyrics, measured accuracy, what it confuses), why `discoveries_manager.py`
+re-validates every fetcher's result instead of trusting each module, the `DiscoveryResult`
+contract (with the track position and the lazy tracklist behind Albums' per-run
+`AlbumTrackCache`, which writes `songs.track_number`, and the year / album type / ids the same
+answer carries, saved by Albums into empty fields - the year only from a module on for Years), why the Settings menu reads `MODULE_NAME` by static parsing, the shared headless-Chrome
+lifecycle (including the snap-Chromium `DevToolsActivePort` gotcha and `ChromeDriverLaunchError`),
+why MusicBrainz takes the earliest release and never a reissue (a release years after the
+recording first appeared anywhere), why other modules' years are held against that first
+appearance (`year_after_the_song()`: a store's date is its reissue's) and stored years checked against it (Years'
+second step, `_check_stored_years()`, one request per album only when its songs share one stored year and it isn't a compilation (by type or name), else per song, `year_checked` marker), compilation words in every language and spans of years in
+`blacklist.txt` / `is_blacklisted_album()`, the last-resort fallbacks when every fetcher is empty (soundtrack-like artist "Tekken 5 OST" →
+artist name as album; a `SINGLES_MARKER` word like "cover"/"unplugged" → `SINGLES_ALBUM`), `google_search_fetcher.py`'s two look-alike failure modes (cookie consent vs. CAPTCHA — don't
+try to evade the latter), the three kinds of fetcher (Curl / Curl + API / Selenium), API modules off by default, how
+`discovery_stats.py` counts per-fetcher invocations/successes for the Statistics menu, and the
+separate `get_release_year()` contract/config/stats for "Fill missing data -> Years" (including
+why it batch-writes a year to every song sharing an album, unlike the per-song album fetchers,
+why a project's recording without an album is looked up by its project, never its title,
+why a stored `Song.spotify_url` (set by hand or from a Spotify song request) is read before any module,
+and why `youtube_fetcher.py`'s YouTube-date years are flagged `needs_review` and reviewed by the user).
+
 `discoveries_manager.py` dynamically loads the *enabled* files in `discovery_modules/` and tries
 each one in turn via `get_album_name(artist, title)`, in the user-configured order, until one
 returns an album for the song being looked up.

@@ -1,0 +1,148 @@
+# Leina Radio's requests (the inbox)
+
+Scope: `src/utils/database/inbox_*.py`: reading, checking, reviewing and automatically settling them.
+The short index of every module is `AGENTS.md` → Module map.
+
+## `inbox_requests.py` - the inbox and dead links
+
+`inbox_requests.py` reads that inbox and settles dead YouTube link reports (an answer reaches
+`decisions.json` only when the music session holding its change commits: `save_decision(...,
+session)`, so a failed commit leaves the case open; ids in a phone file are checked to be numbers;
+`check_link_cases()` keeps every checked video's YouTube title and channel - the snippet of its one
+`videos_exist_via_api(details=)` call - in the case's `videos` and `auto_checks.json`, shown next
+to every link in the review, and read by `link_facts()` for our search's video too, which Leina
+Radio sent nothing about; a search yt-dlp didn't answer is the case's `search_failed`, never
+"found nothing", and isn't saved, so the next pass searches again);
+
+## `inbox_field_corrections.py`, `inbox_found_links.py`, `inbox_song_requests.py`
+
+`inbox_field_corrections.py` does the same for the phone's field corrections (title, year, an
+artist's origin, an album's title, a YouTube link or music video set by hand, ...; the song's
+artist, `songs.artist_id`, comes as a name and credits only that song to the artist of that name
+via `set_primary_artist()`, never renaming the shared row; a cover's `covered_artist_id` comes the
+same way, by name, and `covered_title` as text, both through `covers.py`; an `artists.name` rename to a name not
+resembling the old one is offered as crediting only its song first, and never saved by the
+automatic pass), `inbox_found_links.py` for links the phone found for
+songs without one (grouped and decided with the dead links' `group_link_reports()` /
+`set_link_decision()` / `record_link_decision()` - a new kind of link report reuses them), and `inbox_song_requests.py` for songs the phone played that music.db doesn't
+have (`song_requests`): added automatically only by a rule of the owner's for
+`song_request` (owner's choice 2026-11-13, ending "never automatically";
+`song_request_facts()`, the import run unattended; MusicBrainz unreachable = its facts None) - else the owner adds them (the review
+may suggest a swap or split MusicBrainz knows, `musicbrainz_suggestion()` - before it the video's channel name for an artist only stylised from it, `suggest_from_channel_spelling()` -, asked per case right
+before it's shown, never the pass; a rejection is undone by its menu's "Reopen rejected
+requests", `reopen_rejected_requests()`; through
+`run_import_batch()`; a "ft. X" / "(feat. X)" in the title becomes the metadata's `feat_artists`, which
+`create_song_entry()` credits as feat - as for the mp3 / YouTube imports, see `sanitize`'s
+`feat_to_credits`, "ft. A and B" as two guests when they're known artists, `split_joined_feat_names()`;
+a request that may be a song nothing settled is offered as it first, `possible_song()` / `settle_as_song()`
+(also read loosely as the import's similar-song question reads it, `_loosely_named_song()`: a similar title,
+upload junk after it, a known artist named in the title, a bracket as a Latin title, a live performance's
+studio song - never an edit / remix / acoustic one's -, an uploader's distinctive title only one song has;
+last, `named_artist_song()`: a known artist and one of their titles named anywhere in the request,
+each title a whole piece between separators, `_title_chunk_keys()` - "Mafia 2: Held for Questioning -
+Farrell ''Rusty'' Draper", "Paulina by No Doubt", "Renegade Styx with lyrics", a soundtrack / radio artist's
+unique title; the video's title and an artist's "- Topic" / own-name channel only right before the case is
+shown, `offer_named_song()`, as a real title needs no video data. A song the video names another
+performer beside isn't pre-selected, `another_artist_named()` → `case.possible_doubt` (`_possible_doubt()`:
+also the studio song of a request naming a live version, and an uploader reading's song when the unknown
+artist looks real - its Topic / VEVO channel, a video title "<artist> - ", MusicBrainz, `_performer_named()`;
+Rick Astley got The Black Keys' song, 2026-12-18; never a known artist's name that is a whole " / " piece
+of a title another piece of which is the song's - "Štefan / Stephen / Штефан", `_slash_title_pieces()` -,
+nor one opening what the request's artist field adds after the song's artist with words naming nobody -
+"Held Gothic Hip Hop", a series, `_artist_descriptor()`; 2026-12-19); of songs it names equally well, the
+requested artist's cover of every other one's artist wins ("Daft Punk | Something About Us | Pomplamoose",
+`_requested_performers_cover()`), a cover credit's joined artists ("Daft Punk & Pharrell Williams Cover") each
+count as the original's; a cover request by a known artist is also offered that artist's one cover whose
+distinctive title stands in it ("If Pumped Up Kicks was an 80s song... (Synthwave Cover)",
+`_performers_cover_inside()`); `title_without_request_junk()` also cuts a subtitled upload's tail ("PL
+(polskie napisy)", a bracket Leina Radio cut: "PL (polskie", `_without_subtitle_tail()`)), and readings with a
+number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
+100-song playlist: 39 → 82 settled or offered; a request saying "cover" also names the artist's one cover
+of another artist named there. Also `_resembling_artist_song()`: the one song of the title whose artist
+the requested name starts / is started by ("Elijah N" / "Elijah"; never pre-selected, owner 2026-12-17: "Queen" / Queen Latifah), is one of its joined
+artists ("Vanic x K.Flay" / Zella Day's with K.Flay) or is a typo apart ("Meja" / "Maja", the title too,
+`TitleIndex.resembling()`), none of them pre-selected; and, right before the case is shown, a request
+with no artist (" - Topic") is the one song of its title crediting every artist of its video's
+"Provided to YouTube" line, by surname too, `described_song()` - 2026-12-16; `named_artist_song()`
+also reads yt-dlp's YouTube Music credit, `artists` / `track` - "Группа крови" on the band's own channel
+"Группа КИНО" -, artist names in Latin letters (`matching_key()`, "N.R.M." / "Н.Р.М."), without a leading
+"The" (6+ letters) and a joined name's parts in any order (`ArtistNames`), and a stored title by each part
+of "<title> - <translation>", bracketed when nothing else is left ("? (Fragezeichen)") or in the other
+alphabet ("Minsk-Mensk" / "Мінск-Менск"), `_title_phrases()` - 2026-12-18);
+a reading that cut a known artist out of a title MusicBrainz has as asked ("Mountain" / "Mississippi Queen")
+isn't pre-selected, `doubt_title_split()` → `case.reading_doubt`, and a record label's channel
+(`RECORD_LABEL_CHANNELS`, "... Records") is never read as the artist, `is_label_channel()`;
+the pass never adds an unknown artist's title another artist has unless the taking rule names
+`same_title_other_artist`; runbook → "Checked on a 59-song request of 2026-12-02" and "... of 2026-12-03";
+a request as long as a mix (or titled a mix and 10 min+) is offered "as a full album / mix", `full_album_offer()` → the entry's
+`full_album` → `songs.kind`; an artist "A feat. B" is looked up as A's song crediting B before any artist
+is made, `import_engine.find_song_of_main_artist()` - sanitize never splits an artist field,
+the split review does), skips or rejects them; a rejected one goes to music.db's
+`rejected_song_requests` (migration 0015), which the phone reads so it doesn't ask again; one
+found in the database or added goes to `settled_song_requests` (migration 0024, with the song's
+id, `record_settled_request()`; a trigger keeps `song_id` current), so the phone recognises its
+track as that song when nothing else connects them, and a later request matching a row (names,
+video or Spotify track as sent) is that song without matching ([handoff](../handoffs/settled-song-requests-for-musicdatabaseapp.md);
+backfilled once from `Inbox/processed/` at the start the migration lands). The trigger drops a
+deleted song's rows, and Leina Radio asks for a song only once, so a requested song deleted
+plainly is outside the database on the phone for good: the delete dialog offers rejecting its
+requests with it (`reject_settled_requests()`, through `reject_song_request()`). The pass saves a request's
+video on the song it already is only if yt-dlp doesn't find it unplayable (`collect_song_request_cases(...,
+video_check=VideoCheck())`, `_playable_links()`; one that doesn't play goes to `bad_youtube_videos`, the
+request still settled - PocketMonstersMusic's "UNPLAYABLE" uploads became six songs' links, 2026-12-11;
+tests answer "unknown", conftest's `no_request_video_playability`; the review's "It is #id already"
+and every import of a request - review or pass - check it too, `unplayable_videos()`: `metadata()` then
+carries no such link - bFeBa0ly4EA, "Video unavailable", became a song's link through the review,
+2026-12-18), and "Resolve new
+requests" ends with the requests `decisions.json` has as added whose song is gone since
+(`deleted_song_requests()`, only reject / skip, never the automatic pass; runbook → "Deleting a
+requested song"). Videos found bad (gone, unplayable, or wrong for a song) are remembered in
+music.db's `bad_youtube_videos` (migration 0010, `inbox_requests.mark_bad_videos()`), so a later
+request naming one is turned down without asking YouTube again, and the phone, which reads the
+table, stops using them. A trigger on `song_id_changes` keeps its `song_id` current.
+
+## `inbox_auto.py` - the automatic pass
+
+`inbox_auto.py` is the automatic pass: a
+systemd user timer (`musicdatabase-inbox`, `auto_resolve_requests.py` at the repo root, installed
+with the sharing service, waking every `INBOX_AUTO_TICK` and doing only what Settings →
+"Automation"'s intervals make due - `utils/common/automation_settings.py`, so an interval never
+needs a new unit) moves each readable file from `Inbox/new/` to `Inbox/valid/` (`read_new_requests()`, the only way on) and works from there. It replaces a dead link, or fills a missing one the phone
+found, only when the phone's and our search agree and the video plays. It saves a correction only from a user with the
+`apply_corrections` permission and when nothing conflicts. Each of those three is a built-in
+rule of Settings → "Automation" (`constants.AUTOMATION_RULE_LABELS`, all on; a new one gets a
+key there and a `_rule_off()` check at its place in the pass). The owner's own rules ("My
+rules", `constants.AUTOMATION_QUESTIONS`: the three plus `song_request`) take a case by its
+facts (`link_facts()`, `field_correction_facts()`, `song_request_facts()`, kept in
+`auto_checks.json` and logged with the owner's answer) - except what a blocker stops
+(`link_blocker()`, `field_correction_blocker()`: a value that can't be stored, a song or row
+gone, an artist that can't be told apart, a merge, a bad or unchecked video; for a song to add,
+an artist name several database artists go by, `import_engine.same_name_artists()` - which the
+import itself always asks about, never picking one unattended), which no rule
+overrides. A user's `add_songs` permission is only such a fact. The rest goes to `Inbox/review/` with
+a note why. Lyrics timing (`lyrics_offsets`) is never reviewed: taken into lyrics.db
+(`lyrics_offsets.py`, lyrics.db: [catalog-names-languages.md](catalog-names-languages.md)); recording trims are taken by the built-in rule
+`recording_trims` (`recording_trims.py`, [catalog-songs.md](catalog-songs.md)). Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
+same pass, then asks about `review/`. Otherwise a phone's value never lands without review or a
+rule the owner made. The
+pass never runs while the app is open (`app_lock.py`: `main.py` holds an flock shared, the pass
+needs it exclusive); an app starting during a run holds a second flock while it waits
+(`.musicdatabase.waiting`), and the run's steps stop at their next song (`prompts.stop_requested()`,
+`app_lock.app_waiting()`), as they do after Settings → "Automation"'s minutes per lookup step
+(`prompts.time_limit()`; a run of 106 songs a step took 13-15 min every 15 min and the app
+waited each time, 2026-11-13). A new long loop in a step asks `stop_requested()` per item. What it changed is printed at the next start (`Inbox/auto_report.json`), and
+each timer run with its changes goes into `Inbox/automation_log.db` for the owner's MDB Portable
+(`utils/database/automation_log.py` -> `musicdatabase_core/automation_log.py`, served by the
+sharing server only, permission `view_automation`): a list item a rule took is a `prompts.Taken`
+(step, text + rule, owner's rule, facts, item), its songs / album / artist read by
+`automation_log.subject_of()` once its step is done (`settle()`, so added songs have ids) - an
+item holding no Song / Album / Artist (directly, or as song / songs / album / artist / row) is
+logged with its text only; a yes/no question names it with `ask_yes_no(subject=)`. A request
+change's structured part rides in its `"log"` key, which `add_auto_report()` drops
+([handoff](../handoffs/automation-log-for-musicdatabaseportable.md)).
+Details: `docs/runbooks/database.md` → "Requests from the phone". The app also depends on the `songs` / `artists` /
+`additional_song_artists` schema and on `songs.youtube_video_id`'s values (video id = linked,
+`"N/A"` = confirmed no video, NULL/`""` = unknown, which the phone may search for itself) —
+coordinate schema or sentinel changes with the app
+([ADR-0003](../decisions/0003-phone-client-fills-gaps.md)). The service also lives outside
+the repo, so record changes to it in `~/system-docs/README.md` too. Details: `docs/runbooks/database.md`.

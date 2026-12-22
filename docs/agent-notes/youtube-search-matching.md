@@ -1,5 +1,42 @@
 # YouTube search matching & playlist import (`src/utils/youtube/`)
 
+**In this note:** covers both
+directions under `src/utils/youtube/`. **Import FROM a playlist** (`import_from_playlist.py`,
+"Import data from YouTube playlist" menu item): why playlist fetching must use yt-dlp's
+`--flat-playlist` (without it, a large playlist blows past the subprocess timeout and looks like
+a hang), the Topic-channel/channel-name artist-detection fallback, the three extensible title
+cleanup word lists (`YOUTUBE_TITLE_JUNK_PHRASES`, `YOUTUBE_TITLE_JUNK_MARKER_WORDS`,
+`YOUTUBE_TITLE_JUNK_MARKER_WORDS_ANYWHERE`, now in `sanitize`) and diacritic-insensitive `strip_artist_from_title()`,
+why album-name scraping was investigated but not implemented, `SPECIAL_DESCRIPTION_CHANNELS`'
+reverse-search resolution (`resolve_special_channel_metadata()`) for channels whose titles carry
+no "Artist - Title" structure at all, and a since-fixed debug video limiter. **Search matching**
+(DB → YouTube, the older
+half of the file): why
+`manage_youtube_playlists.score_result()` is built the way it is (title-only relevance,
+containment matching, dynamic thresholds, Topic-channel/official-release awareness via `track`
+metadata, popularity/tags signals, typo tolerance, the `artists.synonyms` column for real name
+changes, a `MIN_ARTIST_RELEVANCE` floor, and `Song.youtube_video_id` as both a manual escape
+hatch for a video excluded from search results entirely and a self-populating cache — written by
+`save_video_id_to_song()` after every fresh search hit, re-validated by `is_video_id_valid()`
+before reuse, and cleared back to `None` if a stale link fails both validation and a fallback
+re-search, both logged to `youtube_link_cache.log`; see also `NO_VIDEO_SENTINEL`, the separate
+`"N/A"` annotation for "confirmed no video exists at all," set via the songs menu's "Report no
+YouTube video" or the inbox's NO_VIDEO decision; playlists leave such a song out, never
+overwriting it, and Years' YouTube date lookup and the album lookup skip it too),
+`transliteration.py`'s alternate-script
+retry for a title only findable under the other alphabet (Cyrillic↔Lacinka only so far, triggered
+when the winning pick isn't a confirmed official release, not by a relevance floor), why a collab
+track credited in the DB solely to a featured/guest artist defeats matching entirely (no scoring
+fix can help — it's a `songs.artist_id` data problem), a regression checklist of real wrong-match
+bugs it fixes, and remaining open limitations (non-Cyrillic scripts). Regression tests in
+`tests/test_youtube_search.py` are pinned to the exact expected video per song via two mirrored
+parametrized suites over the same ~36 real cases —
+`test_regression_suite_resolves_via_fresh_search` (no DB involved at all) and
+`test_regression_suite_resolves_via_db_reference` (resolving via `Song.youtube_video_id`
+instead) — so a resolution change in either path is a test failure to review, not a silent
+update. Also: the MusicDatabaseApp phone app has its own, intentionally simpler matcher for
+songs with no link here — not a port, not kept in sync.
+
 Two directions live under `src/utils/youtube/`, covered in the two halves of this file:
 
 - **DB → YouTube** (`manage_youtube_playlists.py`): given a song already in the database, find the
