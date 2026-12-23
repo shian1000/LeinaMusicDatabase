@@ -189,13 +189,13 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
     primary_query = f'recording:{fuzzy_title} AND artist:{fuzzy_artist}'
     fallback_query = f'{artist} {title}'
 
-    def perform_search(q, retries=2):
+    def perform_search(q, **tries):
         """Run a single MusicBrainz recording search. Rate limiting, timeout and
         429/503 retry/backoff are handled centrally by mb_get(). None when
         MusicBrainz didn't answer (every attempt failed, or not JSON)."""
         params = {"query": q, "limit": MUSICBRAINZ_API_LIMIT, "fmt": "json"}
         slog(f"Attempting MB Query: {q}")
-        resp = mb_get(MUSICBRAINZ_API_BASE_URL, params, retries=retries)
+        resp = mb_get(MUSICBRAINZ_API_BASE_URL, params, **tries)
         if resp is None:
             return None
         try:
@@ -205,10 +205,10 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
             return None
 
     # The precise fielded query is the expensive one and, when MusicBrainz is
-    # under load, the first to be dropped. Give it a single attempt and fall
-    # straight through to the cheaper keyword query rather than burning two
-    # timeouts on it.
-    recordings = perform_search(primary_query, retries=1)
+    # under load, the first to be dropped. A timeout falls straight through
+    # to the cheaper keyword query rather than burning two on it; a quick 503
+    # is tried again like any other.
+    recordings = perform_search(primary_query, network_tries=1)
     failed = recordings is None
     slog(f"Primary results count: {len(recordings or [])}")
 

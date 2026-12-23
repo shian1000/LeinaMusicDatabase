@@ -11,7 +11,7 @@ are:
 * one shared :class:`requests.Session` with a real ``User-Agent``,
 * a global minimum interval between outgoing requests,
 * a hard ``(connect, read)`` timeout on every request,
-* retry with linear backoff on 429/503,
+* several quick retries on 429/503, after the ``Retry-After`` the answer names,
 * lightweight counters (:class:`MBStats`) so a run can report where the time went.
 """
 
@@ -26,6 +26,9 @@ from config.constants import (
     MUSICBRAINZ_API_USER_AGENT,
     MUSICBRAINZ_API_TIMEOUT,
     MUSICBRAINZ_API_MIN_INTERVAL,
+    MUSICBRAINZ_BUSY_BACKOFF,
+    MUSICBRAINZ_BUSY_TRIES,
+    MUSICBRAINZ_RETRY_AFTER_MAX,
 )
 
 _session = requests.Session()
@@ -102,16 +105,25 @@ def _log_request(url: str, params: dict, attempt: int, waited: float, started: f
          f"-> {outcome}: {url.rsplit('/', 1)[-1]} {query if query is not None else params}", 2)
 
 
-def mb_get(url: str, params: dict, retries: int = 2, backoff: float = 5.0) -> Optional[requests.Response]:
+def _busy_wait(response, attempt: int, backoff: float) -> float:
+    """Seconds to wait after a 429/503: its Retry-After, else ``backoff * attempt``."""
+    try:
+        return min(max(float(response.headers.get("Retry-After")), 0.0), MUSICBRAINZ_RETRY_AFTER_MAX)
+    except (TypeError, ValueError):  # none, or a date
+        return backoff * attempt
+
+
+def mb_get(url: str, params: dict, retries: int = MUSICBRAINZ_BUSY_TRIES, backoff: float = MUSICBRAINZ_BUSY_BACKOFF,
+           network_tries: int = 2) -> Optional[requests.Response]:
     """GET a MusicBrainz endpoint honoring the global rate limit and timeout.
 
-    Retries on 429/503 with linear backoff (``backoff * attempt`` seconds), and
-    retries plain connection/timeout errors once with a short pause (those
-    usually mean the network or the server hiccuped, not that we need to cool
-    off). Returns the successful :class:`requests.Response`, or ``None`` if every
+    Up to ``retries`` tries on 429/503 (_busy_wait() between them), of which
+    at most ``network_tries`` may end in a plain connection/timeout error,
+    with a short pause (each may cost the whole timeout). Returns the successful :class:`requests.Response`, or ``None`` if every
     attempt failed.
     """
     net_backoff = 2.0
+    network_errors = 0
     for attempt in range(1, retries + 1):
         waited = _throttle()
         started = time.monotonic()
@@ -133,7 +145,7 @@ def mb_get(url: str, params: dict, retries: int = 2, backoff: float = 5.0) -> Op
                 MBStats.other_errors += 1
 
             if status in (429, 503) and attempt < retries:
-                wait = backoff * attempt
+                wait = _busy_wait(e.response, attempt, backoff)
                 slog(f"[MB] HTTP {status} on attempt {attempt}/{retries}, retrying in {wait}s")
                 MBStats.total_wait_seconds += wait
                 time.sleep(wait)
@@ -147,7 +159,8 @@ def mb_get(url: str, params: dict, retries: int = 2, backoff: float = 5.0) -> Op
             MBStats.total_request_seconds += time.monotonic() - started
             _log_request(url, params, attempt, waited, started, type(e).__name__)
             slog(f"[MB] request failed on attempt {attempt}/{retries}: {e}")
-            if attempt < retries:
+            network_errors += 1
+            if attempt < retries and network_errors < network_tries:
                 MBStats.total_wait_seconds += net_backoff
                 time.sleep(net_backoff)
                 continue

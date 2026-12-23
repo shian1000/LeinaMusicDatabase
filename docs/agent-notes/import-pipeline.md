@@ -5,7 +5,7 @@ every importer via `utils/discoveries/import_engine.py`'s `run_import_batch()` (
 and YouTube-playlist import are both just metadata builders feeding the same engine now — see
 youtube-search-matching.md for the YouTube-side builder): why MusicBrainz `check_spelling()`
 dominates, the layered defenses (DB-first shortcut, disk-backed cache, process-wide rate limiter /
-timeout / split retry in `musicbrainz_client`), why the fielded query gets only one attempt, the
+timeout / split retry in `musicbrainz_client`), why the fielded query gets only one timeout, the
 `check_spelling()` return shape, the `MBStats` run summary, why ambiguous-artist and similar-song
 matches are both queued (`_ImportBatch.artist_conflicts` / `deferred`) and asked about in two
 end-of-batch passes — artists then songs — instead of interrupting the import per entry, and the
@@ -210,47 +210,36 @@ anonymous clients to roughly 1 request/second and answers 503 above that.
    traffic should route through this — a second call site doing its own
    `requests.get` would defeat the global rate limit.
 
-   **Known exception:** `music_brainz_fetcher.py`'s `get_album_name()` (the
-   "MusicBrainz fetcher" discovery module, used by manual album lookup — not the
-   import batch path above) never migrated to `mb_get()`. It calls
-   `musicbrainzngs.search_recordings()` directly, which issues its own HTTP
-   requests via `urllib` with **no per-call timeout** and no shared rate limiter.
-   Until 2026-10 this meant a stalled MusicBrainz connection could hang that call
-   — and the whole program, since it's synchronous — forever (confirmed live: a
-   process sat blocked for over a week with the TCP socket to MusicBrainz in
-   `CLOSE_WAIT`, unread). The fix applied was a local, scoped
-   `socket.setdefaulttimeout()` around just those two `search_recordings()` calls
-   (`_bounded_socket_timeout()`, 20s) — enough to turn a permanent hang into a
-   handled `musicbrainzngs.WebServiceError`/`NetworkError`, but it still doesn't
-   share `mb_get()`'s session, rate limiter, or `MBStats` counters. Migrating this
-   fetcher onto `mb_get()` properly is still outstanding (code review DSC-05,
-   deferred 2026-10-28): it means rewriting every parser and test fixture, since
-   `musicbrainzngs` reshapes the JSON (`recording-list`, `release-list`,
-   `secondary-type-list`, `artist-credit` with join strings between the credits).
-   The global timeout touches nothing else today only because `main.py` has no
-   threads and the sharing server never imports the fetcher — adding either
-   makes the migration urgent. `get_album_name()` searches as given first (5 hits,
+   `music_brainz_fetcher.py` still calls `musicbrainzngs` (it reshapes the XML answers its parsers
+   and fixtures expect: `recording-list`, `secondary-type-list`, join strings between credits), but
+   only for that: its private `musicbrainz._safe_read` is replaced at import by
+   `_read_through_mb_get()`, so its requests share this session, rate limit, timeout, retries and
+   `MBStats`, and its own limiter is off (2026-12-23). Its own reader tried a 503 eight times with
+   growing pauses, 56 s for each song that failed, unseen in the stats. Updating the
+   `musicbrainzngs` pin: check `_safe_read(opener, req, body)` is still what `_mb_request()` calls.
+   `get_album_name()` searches as given first (5 hits,
    then 25) and tries `check_spelling()`'s corrected names only when that finds
    nothing; until 2026-10-28 every hit was searched again after a spell check
    (≥3 requests per album found, at ~1 request/s).
-4. **Split retry policy** in `mb_get()` — 429/503 get linear backoff
-   (`5 * attempt` seconds) because they mean "cool off". Plain
-   connection/timeout errors (`RequestException` that isn't an `HTTPError`) get
-   *one* quick retry after 2s, because they usually mean a transient network or
-   server hiccup, not that we're over quota — retrying those three times with
-   escalating backoff was turning a single flaky lookup into a 60–70s stall.
+4. **Split retry policy** in `mb_get()` — 429/503 get up to `MUSICBRAINZ_BUSY_TRIES` (6) tries, each
+   after the answer's `Retry-After` (1 s in practice; without one `MUSICBRAINZ_BUSY_BACKOFF` * try):
+   MusicBrainz's 503 "currently busy" is its own load, not our rate - 65% of 1,527 requests on
+   2026-12-23, also of single ones 3 s apart - so two tries 5 s apart lost ~42% of the lookups.
+   Plain connection/timeout errors (`RequestException` that isn't an `HTTPError`) get *one* quick
+   retry after 2s (`network_tries`): each may cost the whole timeout.
 
-## Why the fielded primary query gets only one attempt
+A track added from MusicBrainz's own tracklist (`SongEntry.title_checked`, set by
+`album_tracks.new_song_entry()`) has no spelling looked up for its title: that cost 6-7 s a track,
+47 min on 2026-12-23. An artist the database lacks is still looked up.
+
+## Why the fielded primary query gets only one timeout
 
 `check_spelling()`'s `perform_search()` runs the precise query
-(`recording:<fuzzy title> AND artist:<fuzzy artist>`) with `retries=1`, then
-falls through to the broad keyword query (`<artist> <title>`) with the normal
-`retries=2`. Observed behaviour under load (and when another import is already
-consuming this IP's MusicBrainz allowance): the fielded query is the first thing
-MusicBrainz drops — it times out or resets — while the cheap keyword query still
-succeeds. Burning two full read-timeouts on the fielded query before even trying
-the fallback was the single biggest contributor to multi-second per-file times.
-Giving it one shot and moving on roughly halves the worst case.
+(`recording:<fuzzy title> AND artist:<fuzzy artist>`) with `network_tries=1`, then
+falls through to the broad keyword query (`<artist> <title>`). Under load the fielded query is the
+first thing MusicBrainz drops - it times out or resets - while the cheap keyword query still
+succeeds, and burning two full read-timeouts on it was the single biggest contributor to
+multi-second per-file times. A 503 comes back at once, so it is tried again like any other.
 
 The fallback query itself is toggleable via
 `MUSICBRAINZ_SPELLCHECK_USE_FALLBACK` (default `True`). It roughly doubles the

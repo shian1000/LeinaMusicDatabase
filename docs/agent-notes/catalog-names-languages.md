@@ -143,7 +143,10 @@ country. Filled by Fill missing data →
 answered for, however long ago - `lyrics_store.songs_missing_lyrics(..., songs=, retry=False)`;
 the rest wait for the Lyrics step unmarked, whether it runs or not (owner, 2026-12-15) -
 `_after_lyrics()`; then at most "Max songs to process per fetch" a run, local modules too, the
-rest unmarked for the next run; the `get_language()` kind: the stored lyrics read by langdetect with the
+rest unmarked for the next run - unattended, a run starts at a random place of the list, and a song
+is marked done once every module answered, found or not, but not when one couldn't be asked: until
+2026-12-23 the timer marked none it found nothing for and asked about the same ~60 songs every
+run, 299 of 315 runs saving nothing; the `get_language()` kind: the stored lyrics read by langdetect with the
 owner's rules in `language_names.song_language()` - alphabet and letters narrow the field, each
 line counts once, the stanzas vote, a text holding a translation isn't read, a few languages
 langdetect lacks come from their letters / words (`LANGUAGE_MARKS`), a reading where it puts

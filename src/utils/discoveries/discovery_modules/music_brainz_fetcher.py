@@ -1,7 +1,5 @@
-import socket
 import time
 from collections import defaultdict
-from contextlib import contextmanager
 
 import musicbrainzngs
 from utils.common.debug import flog, slog
@@ -43,23 +41,22 @@ from utils.database.song_kinds import sure_version
 # repo; see MUSICBRAINZ_API_USER_AGENT in config/constants.py.
 musicbrainzngs.set_useragent("MusicDatabase", "1.0", "https://github.com/shian1000/LeinaMusicDatabase")
 
+
+def _read_through_mb_get(_opener, request, _body=None) -> bytes:
+    """musicbrainzngs' requests sent by mb_get(): one rate limit, timeout,
+    retry policy and MBStats for all of them. Its own reader tried a 503 eight
+    times with growing pauses, almost a minute for each song that failed."""
+    response = mb_get(request.full_url, {})
+    if response is None:
+        raise musicbrainzngs.NetworkError("MusicBrainz didn't answer")
+    return response.content
+
+
+musicbrainzngs.musicbrainz._safe_read = _read_through_mb_get
+musicbrainzngs.set_rate_limit(False)  # mb_get() spaces the requests
+
 MODULE_NAME = "MusicBrainz fetcher (Curl)"
 
-# musicbrainzngs issues its HTTP requests via urllib with no per-call timeout,
-# so a stalled connection (server accepts then never answers) blocks forever
-# instead of raising. It retries internally on socket.timeout, so bounding the
-# socket here turns a permanent hang into a handled NetworkError.
-MUSICBRAINZ_SEARCH_TIMEOUT = 20
-
-
-@contextmanager
-def _bounded_socket_timeout(seconds: float):
-    previous = socket.getdefaulttimeout()
-    socket.setdefaulttimeout(seconds)
-    try:
-        yield
-    finally:
-        socket.setdefaulttimeout(previous)
 
 def _recording_title_artist(recording, artist: str) -> tuple[str, str]:
     """Best-effort extraction of what MusicBrainz recording a release came from.
@@ -228,8 +225,7 @@ def _tracks_loader(release):
 
     def load() -> list[AlbumTrack]:
         try:
-            with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-                response = musicbrainzngs.get_release_by_id(release_id, includes=["recordings", "artist-credits"])
+            response = musicbrainzngs.get_release_by_id(release_id, includes=["recordings", "artist-credits"])
         except musicbrainzngs.WebServiceError as e:
             flog(f"[{MODULE_NAME}] couldn't load the tracklist of release {release_id}: {e}")
             return []
@@ -532,8 +528,7 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
     slog(query, priority=1)
     found, found_rank = None, None
     for query, limit in ((query, 5), (query, 25), (query + _WITHOUT_LIVE_RECORDINGS, 25)):
-        with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-            response = musicbrainzngs.search_recordings(query=query, limit=limit)
+        response = musicbrainzngs.search_recordings(query=query, limit=limit)
         recordings = response.get("recording-list", [])
         result, result_recording, result_release = _pick_release_with_entry(recordings, artist, song)
         slog(result)
@@ -564,8 +559,7 @@ def first_appearance_year(artist: str, title: str, raise_errors: bool = False) -
     raises, so the song isn't taken as unknown). One request."""
     query = f'recording:{lucene_quote(title)} AND artist:{lucene_quote(artist)}'
     try:
-        with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-            response = musicbrainzngs.search_recordings(query=query, limit=25)
+        response = musicbrainzngs.search_recordings(query=query, limit=25)
     except musicbrainzngs.WebServiceError as e:
         flog(f"[MusicBrainz] error for the first release of '{artist} - {title}': {e}")
         if raise_errors:
@@ -658,8 +652,7 @@ def _original_album(release, recording, year: int | None) -> tuple | None:
     names = " OR ".join(f"releasegroup:{lucene_quote(t)}" for t in titles)
     query = f'{names if len(titles) == 1 else f"({names})"} AND ({" OR ".join(f"arid:{i}" for i in ids)})'
     try:
-        with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-            groups = musicbrainzngs.search_release_groups(query=query, limit=10).get("release-group-list", [])
+        groups = musicbrainzngs.search_release_groups(query=query, limit=10).get("release-group-list", [])
     except musicbrainzngs.WebServiceError as e:
         flog(f"[MusicBrainz] error for the first edition of '{title}': {e}")
         return None
@@ -693,8 +686,7 @@ def _release_year_from_artist_recordings(artist: str, album: str, delay: float) 
     of that name does, and also proves the artist really is on it - unlike
     accepting any same-named "Various Artists" release."""
     query_str = f'release:{lucene_quote(album)} AND artist:{lucene_quote(artist)}'
-    with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-        response = musicbrainzngs.search_recordings(query=query_str, limit=10)
+    response = musicbrainzngs.search_recordings(query=query_str, limit=10)
 
     pairs = [
         (recording, release)
@@ -742,8 +734,7 @@ def get_release_year(artist: str, query: str, is_single: bool, delay: float = 1.
     try:
         if is_single:
             query_str = f'recording:{lucene_quote(query)} AND artist:{lucene_quote(artist)}'
-            with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-                response = musicbrainzngs.search_recordings(query=query_str, limit=10)
+            response = musicbrainzngs.search_recordings(query=query_str, limit=10)
             recordings = response.get("recording-list", [])
             first_appearances = _first_appearances(recordings)
 
@@ -766,8 +757,7 @@ def get_release_year(artist: str, query: str, is_single: bool, delay: float = 1.
             return YearDiscoveryResult(year=year, matched_title=matched_title, matched_artist=matched_artist)
 
         query_str = f'releasegroup:{lucene_quote(query)} AND artist:{lucene_quote(artist)}'
-        with _bounded_socket_timeout(MUSICBRAINZ_SEARCH_TIMEOUT):
-            response = musicbrainzngs.search_release_groups(query=query_str, limit=10)
+        response = musicbrainzngs.search_release_groups(query=query_str, limit=10)
         release_groups = response.get("release-group-list", [])
 
         # Skip anything that isn't the album we already have stored - a

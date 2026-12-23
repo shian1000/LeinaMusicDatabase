@@ -18,7 +18,7 @@ A track credited to someone else entirely (a soundtrack's) is left out.
 from dataclasses import dataclass, field
 
 
-from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, ALBUM_TYPE_COMPILATION, LANGUAGE_UNKNOWN, SINGLES_ALBUM
+from config.constants import ALBUM_EXTERNAL_ID_COLUMNS, ALBUM_TYPE_COMPILATION, LANGUAGE_UNKNOWN, SINGLES_ALBUM, SPELL_CHECKED_TRACKLIST_MODULE
 from utils.common.artist_credits import split_synonyms
 from utils.common.sanitize import SOURCE_TRACKLIST, sanitize_metadata
 from utils.common.cover_names import title_with_cover
@@ -268,6 +268,7 @@ def new_song_entry(plan: AlbumPlan, track, covered: str | None = None) -> SongEn
     }, source=SOURCE_TRACKLIST), SOURCE_TRACKLIST)
     if covered and not entry.covered_artist:
         entry["covered_artist"] = covered
+    entry.title_checked = plan.match.source == SPELL_CHECKED_TRACKLIST_MODULE
     return entry
 
 

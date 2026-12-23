@@ -182,8 +182,8 @@ fetchers that still need a browser (Spotify, Genius, Google), started by the fir
 
 `src/utils/common/musicbrainz_client.py` — the single MusicBrainz HTTP entry point (`mb_get()`):
 shared session, process-wide ~1 req/s limiter, hard timeout, split retry policy. Don't call
-`requests.get` against `musicbrainz.org` from anywhere else. Known unmigrated exception:
-`music_brainz_fetcher.py` still goes through the raw `musicbrainzngs` library instead — see
+`requests.get` against `musicbrainz.org` from anywhere else. `music_brainz_fetcher.py`'s
+`musicbrainzngs` calls are sent by it too (`_read_through_mb_get()`) — see
 `docs/agent-notes/import-pipeline.md`.
 
 ## `musicbrainz_artists.py`

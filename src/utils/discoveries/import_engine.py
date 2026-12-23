@@ -78,7 +78,7 @@ def musicbrainz_accents(metadata: dict, field: str) -> str | None:
     the lookup is the one the import makes anyway (_spell_check())."""
     metadata = as_entry(metadata)
     name = metadata.title if field == "corrected_title" else metadata.artist
-    if not name or not metadata.artist:
+    if not name or not metadata.artist or (field == "corrected_title" and metadata.title_checked):
         return None
     spelling = _spell_check(metadata.artist, metadata.title)
     accented = with_diacritics_of(name, spelling.get(field) or "") if spelling.get("found") else None
@@ -211,6 +211,9 @@ def find_similar_song(metadata: dict, artist_obj: Artist) -> Song | None:
         if title_spelling_variant(new_title, ex_son.title):
             mlog(f"[Song] \"{new_title}\" may be {ex_son.title!r} (id {ex_son.id}) spelt otherwise", trace.DETAIL)
             return ex_son
+
+    if metadata.title_checked:
+        return None  # MusicBrainz's own spelling, already compared above
 
     mlog(f"[Song] \"{new_artist_name}\" - \"{new_title}\": nothing similar among the artist's "
          f"{len(existing_artists_songs)} song(s), spell check on MusicBrainz", trace.DETAIL)

@@ -208,7 +208,7 @@ def client(monkeypatch):
         answer = answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        response = SimpleNamespace(status_code=answer)
+        response = SimpleNamespace(status_code=answer, headers={})
 
         def raise_for_status():
             if answer >= 400:

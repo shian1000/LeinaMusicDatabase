@@ -27,6 +27,7 @@ module is asked, saved at once (languages.original_language(), owner's rule,
 year and artist (languages.words_basis()).
 """
 
+import random
 from dataclasses import dataclass, replace
 
 from config.constants import LANGUAGE_ARTIST_MIN_SHARE, LANGUAGE_ARTIST_MIN_SONGS
@@ -167,11 +168,13 @@ def _after_lyrics(session, songs: list) -> list:
     return [song for song in songs if song.id not in waiting]
 
 
-def _look_up(songs: list, modules: list, counts: dict, guesses: dict, asked: list, undecided: dict) -> list:
+def _look_up(songs: list, modules: list, counts: dict, guesses: dict, asked: list, undecided: dict,
+             unanswered: set) -> list:
     """Ask `modules` about `songs`, saving the sure answers; an unsure one
     goes into `guesses` (song id -> match, a later sure one replaces it), one
     needing the artist's origin into `undecided` (song id -> (song, match)),
-    each song asked into `asked`. Returns the songs still without a sure
+    each song asked into `asked`, the id of one a module couldn't be asked
+    about (no network, MusicBrainz busy) into `unanswered`. Returns the songs still without a sure
     language and not undecided (not those a stop left)."""
     for _, _, module in modules:
         if hasattr(module, "prepare"):  # asks about many songs at once (YouTube: 50 videos a request)
@@ -183,6 +186,8 @@ def _look_up(songs: list, modules: list, counts: dict, guesses: dict, asked: lis
             break
         asked.append(song)
         search = discover_language(song, modules)
+        if search.failed:
+            unanswered.add(song.id)
         match = search.match and _country_rule(song, search.match)
         if match is not None and match.result.needs_origin:
             undecided[song.id] = (song, match)
@@ -228,6 +233,12 @@ def fill_missing_languages() -> int:
     show(f"{len(pending)} song(s) without a language.")
     pending = _after_lyrics(session, pending)
     max_songs = load_max_songs_per_fetch()
+    if unattended_now() and pending:
+        # From another place each run: the songs that stay unmarked (a source
+        # didn't answer, an origin isn't known) would otherwise be the first
+        # of every run, the rest never reached
+        start = random.randrange(len(pending))
+        pending = pending[start:] + pending[:start]
     if len(pending) > max_songs:
         # The rest stay unmarked: the next run takes them
         show(f"Looking up the first {max_songs} (see Settings to change this).")
@@ -235,12 +246,12 @@ def fill_missing_languages() -> int:
     counts = artist_languages(session)
     local = [module for module in modules if getattr(module[2], "LOCAL", False)]
     online = [module for module in modules if module not in local]
-    guesses, undecided = {}, {}
+    guesses, undecided, unanswered = {}, {}, set()
     asked_locally, asked_online = [], []
     try:
-        left = _look_up(pending, local, counts, guesses, asked_locally, undecided) if local else pending
+        left = _look_up(pending, local, counts, guesses, asked_locally, undecided, unanswered) if local else pending
         if online and left:
-            _look_up(left, online, counts, guesses, asked_online, undecided)
+            _look_up(left, online, counts, guesses, asked_online, undecided, unanswered)
     except KeyboardInterrupt:
         show("\nStopped - what was found so far is kept.")
     asked = list({song.id: song for song in asked_locally + asked_online}.values())
@@ -248,13 +259,17 @@ def fill_missing_languages() -> int:
     show(f"Saved the language of {saved} song(s).")
     # Only a song every module was asked about is given its artist's language, or remembered
     asked_all = asked_online if online else asked_locally
-    saved += _review(_proposals(asked, guesses, counts, {song.id for song in asked_all}))
+    proposals = _proposals(asked, guesses, counts, {song.id for song in asked_all})
+    saved += _review(proposals)
     saved += _ask_undecided(list(undecided.values()))
-    # Done: every module asked, found or not - but a proposal nobody answered
-    # waits for the owner (in the pending questions), and a song waiting for
-    # its artist's origin too (looked up again then)
-    waiting = {song.id for song in asked_all if not has_language(song)} if unattended_now() else set()
-    waiting |= {song.id for song, _ in undecided.values() if not has_language(song)}
+    # Done: every module answered, found or not - but a proposal nobody
+    # answered waits for the owner (in the pending questions), a song waiting
+    # for its artist's origin is looked up again then, and one a module
+    # couldn't be asked about next time
+    waiting = unanswered | {song.id for song, _ in undecided.values()}
+    if unattended_now():
+        waiting |= {proposal.song.id for proposal in proposals}
+    waiting -= {song.id for song in asked if has_language(song)}
     mark_done("languages", [song.id for song in asked if (song in asked_all or has_language(song))
                             and song.id not in waiting], session=session)
     submit_global_database_session()

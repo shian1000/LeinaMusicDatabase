@@ -496,7 +496,7 @@ def test_a_cover_is_its_tracklist_title_with_the_credit(session):
 
 def test_a_tracklist_titles_cover_credit_goes_onto_the_entry():
     plan = SimpleNamespace(artist_name="Dawid Podsiadło", album_title="Lata dwudzieste",
-                           match=SimpleNamespace(year=2023), album=None)
+                           match=SimpleNamespace(year=2023, source="music_brainz_fetcher"), album=None)
 
     entry = at.new_song_entry(plan, AlbumTrack("Bóg (T.Love cover)", 3, None, "Dawid Podsiadło"))
 

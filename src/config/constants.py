@@ -1317,6 +1317,13 @@ MUSICBRAINZ_API_TIMEOUT = (5, 12)
 # anonymous rate limit is ~1 req/s; staying just above 1s avoids the 503 storms
 # and multi-second backoffs that otherwise dominate a slow import.
 MUSICBRAINZ_API_MIN_INTERVAL = 1.1
+# Tries of one request MusicBrainz answers 503 / 429: its "currently busy" is a
+# coin toss per request, whoever asks (65% of a day's, 2026-12-23), with
+# "Retry-After: 1" - so several quick tries, not two far apart
+MUSICBRAINZ_BUSY_TRIES = 6
+# Seconds times the try, for an answer naming no Retry-After; and the longest wait taken from one
+MUSICBRAINZ_BUSY_BACKOFF = 1.0
+MUSICBRAINZ_RETRY_AFTER_MAX = 15.0
 # Run the broad unfielded fallback query when the precise query finds nothing.
 # It roughly doubles the request count for every miss; set to False to trade a
 # little recall for speed.
