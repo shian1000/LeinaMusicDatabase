@@ -1773,6 +1773,101 @@ def test_two_songs_files_named_alike_and_as_long_offer_none(env, monkeypatch):
     assert case.possible is None
 
 
+@pytest.mark.parametrize("artist, title, length, offered", [
+    # A video title "<song> - <what it is from>": the request's artist is the song (2026-12-23)
+    ("World Of Sloth", "SMT if... (PSX OST)", 135, "World Of Sloth"),
+    ("World Of Sloth", "SMT if... (PSX OST)", 140, None),
+    ("World Of Sloth", "SMT if... (PSX OST)", None, None),
+    ("Okean Elzy", "SMT if... (PSX OST)", 135, None),   # a known artist, not the song's title
+    ("Sloth", "SMT if... (PSX OST)", 135, None),
+])
+def test_a_request_whose_artist_is_the_title_of_a_file_as_long_offers_its_song(env, monkeypatch, artist, title,
+                                                                                length, offered):
+    session = env["session"]
+    _add(session, "Okean Elzy", "Obijmy")
+    song = _add(session, "Shin Megami Tensei if OST", "World Of Sloth")
+    _library(monkeypatch, (134, song, "13. List/Shin Megami Tensei if OST - World Of Sloth.mp3"))
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "duration_s": length}])
+    assert case.pending
+    assert (case.possible and case.possible[0].title) == offered
+    assert not case.possible_doubt
+
+
+@pytest.mark.parametrize("path, stored", [
+    ("13. List/Janusz-Laskowski-Lato-72go.mp3", "Lato-72go"),
+    ("13. List/Janusz Laskowski - Lato 72-go.mp3", "Lato 72-go"),
+])
+def test_a_number_written_with_its_ending_or_apart_names_the_file(env, monkeypatch, path, stored):
+    # 2026-12-23: "LATO 72" / "go - 2005 r. Autor" was all the review offered
+    song = _add(env["session"], "Janusz Laskowski", stored)
+    env["videos"]["v1"] = {"title": "185 - LATO 72 - go - 2005 r. [ OFFICIAL Audio - 2013 r.] Autor - Janusz Laskowski",
+                           "channel": "Janusz Laskowski"}
+    _library(monkeypatch, (185, song, path))
+    [case] = _reviewed_cases(env, [{"title": "LATO 72 - go - 2005 r. Autor", "artist": "185", "duration_s": 185,
+                                    "youtube_video_id": "v1"}])
+    assert _first_choice_is(case, song)
+    assert case.suggestions == []
+
+
+@pytest.mark.parametrize("length, kind", [
+    (441, "extended"),
+    (300, None),     # no file as long: the song itself
+    (None, None),
+])
+def test_the_version_whose_file_is_as_long_is_offered_instead_of_the_song(env, monkeypatch, length, kind):
+    # 2026-12-23: the studio "Lost Again" was offered for its 12" mix
+    session = env["session"]
+    plain = _add(session, "Yello", "Lost Again", "Lost Again")
+    [extended] = [song for song in plain.artist.songs if song is not plain]
+    extended.version_kind, extended.version_label, extended.version_of = "extended", "extended version", plain.id
+    session.commit()
+    _library(monkeypatch, (440, extended, "13. List/Yello - Lost Again (extended version).mp3"))
+    [case] = _real_cases(env, [{"title": "Extended 12", "artist": "Yello ~ Lost Again", "duration_s": length}])
+    assert case.pending and case.possible[0].version_kind == kind
+
+
+@pytest.mark.parametrize("title, stored_as, offered", [
+    ("The Bay", None, None),                       # names no version: not the remix as long as it
+    ("The Bay (Erol Alkan Remix)", "plain", "remix"),  # the remix's file stored as the plain song
+])
+def test_a_file_as_long_never_changes_which_version_is_asked_for(env, monkeypatch, title, stored_as, offered):
+    session = env["session"]
+    plain = _add(session, "Metronomy", "The Bay", "The Bay")
+    [remix] = [song for song in plain.artist.songs if song is not plain]
+    remix.version_kind, remix.version_label, remix.version_of = "remix", "Erol Alkan Remix", plain.id
+    session.commit()
+    _library(monkeypatch, (232, plain if stored_as else remix, "Metronomy - The Bay.mp3"))
+    song = remix if offered else plain
+    [case] = _real_cases(env, [{"title": title, "artist": "Metronomy", "duration_s": 232}])
+    assert rs.recording_as_long(case, (song, "why"), rs.LibraryFiles(session)) == (song, "why")
+
+
+def test_a_song_whose_own_file_is_as_long_is_kept_beside_its_version(env, monkeypatch):
+    session = env["session"]
+    plain = _add(session, "Yello", "Lost Again", "Lost Again")
+    [live] = [song for song in plain.artist.songs if song is not plain]
+    live.version_kind = "live"
+    session.commit()
+    _library(monkeypatch, (300, plain, "Yello - Lost Again.mp3"), (301, live, "Yello - Lost Again (live).mp3"))
+    [case] = _real_cases(env, [{"title": "Extended live", "artist": "Yello ~ Lost Again", "duration_s": 300}])
+    assert rs.recording_as_long(case, (plain, "why"), rs.LibraryFiles(session)) == (plain, "why")
+
+
+@pytest.mark.parametrize("title, offered", [
+    ("Chillin' (Original Extended Mix)", True),   # 2026-12-23: only 3 s shorter than the stored one
+    ("Chillin' (Extended Version)", True),
+    ("Chillin' (Todd Terje Extended Mix)", False),
+    ("Chillin' (Club Mix)", False),
+])
+def test_the_songs_own_longer_mix_is_offered_not_pre_selected(env, title, offered):
+    song = _add(env["session"], "Modjo", "Chillin’")
+    [case] = _real_cases(env, [{"title": title, "artist": "Modjo", "duration_s": 291}])
+    assert case.pending
+    assert (case.possible is not None and case.possible[0].id == song.id) == offered
+    if offered:
+        assert case.possible_doubt and not _first_choice_is(case, song)
+
+
 def test_an_unreadable_library_index_offers_none(env, monkeypatch):
     from utils.database import files_index
 
@@ -2632,9 +2727,9 @@ def _reviewed_cases(env, rows):
     """The cases as the review shows them: collected, then each one's video
     asked right before it's shown (offer_named_song())."""
     cases = _real_cases(env, rows, fetch=True)
-    names, titles = rs.ArtistNames(env["session"]), rs.TitleIndex(env["session"])
+    names, titles, files = (index(env["session"]) for index in (rs.ArtistNames, rs.TitleIndex, rs.LibraryFiles))
     for case in cases:
-        rs.offer_named_song(case, names, titles)
+        rs.offer_named_song(case, names, titles, RealLocalSongMatcher(env["session"]), files)
     return cases
 
 @pytest.mark.parametrize("artist, title, video_title, channel, stored", [

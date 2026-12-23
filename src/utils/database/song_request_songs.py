@@ -212,7 +212,9 @@ def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names
     and named alike: every word of the file's name, of its tags or of the
     song's artist and title is in the request's texts (_request_texts()), or
     - the request's artist being none the database knows - the titles are the
-    same without brackets. 2026-12-22: 17 of a playlist's 18 requests were
+    same without brackets, or that artist is itself the song's title ("World
+    Of Sloth" / "SMT if... (PSX OST)", "Our Moment" / "Full Lyrics Video":
+    a video title "<song> - <what it is from>", 2026-12-23). 2026-12-22: 17 of a playlist's 18 requests were
     songs imported from mp3s ripped from the very videos asked for (lengths
     equal to the second), 10 of them offered nothing: "Dante2Sparda" /
     "X/1999 eX dream (opening theme song)", "CalgryFlame" / "Adiemus". None
@@ -224,7 +226,8 @@ def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names
     asked_words = set(_plain_words(" ".join(texts)))
     asked_title = _core_title(case.latest.title)
     uploader = not case.latest.artist or matcher.artist(case.latest.artist) is None
-    by_name, by_title = {}, {}
+    asked_artist = _core_title(case.latest.artist)
+    by_name, by_title, by_artist = {}, {}, {}
     for song_id, path, artist, title in near:
         song = files.session.get(Song, song_id)
         if song is None or not _kind_fits(case, [song]):
@@ -235,21 +238,66 @@ def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names
             if len(set(words)) > 1 and len("".join(words)) >= SONG_REQUEST_LIBRARY_FILE_MIN_CHARS \
                     and set(words) <= asked_words:
                 by_name[song.id] = song
-        if uploader and len(asked_title.replace(" ", "")) >= 4 and asked_title in {_core_title(song.title),
-                                                                                   _core_title(title)}:
+        stored_titles = {_core_title(song.title), _core_title(title)}
+        if uploader and len(asked_title.replace(" ", "")) >= 4 and asked_title in stored_titles:
             by_title[song.id] = song
-    found = by_name or by_title
+        if uploader and len(asked_artist.replace(" ", "")) >= SONG_REQUEST_LIBRARY_FILE_MIN_CHARS \
+                and asked_artist in stored_titles:
+            by_artist[song.id] = song
+    found = by_name or by_title or by_artist
     if len(found) != 1:
         return None
     song = next(iter(found.values()))
     why = f'{song_artist_name(song)}\'s "{song.title}" - your library\'s file of it is named alike and as long'
-    return song, why if by_name else f'{why}; the request\'s artist "{case.latest.artist}" {_UPLOADER_READING}'
+    if by_name:
+        return song, why
+    if by_title:
+        return song, f'{why}; the request\'s artist "{case.latest.artist}" {_UPLOADER_READING}'
+    return song, f'{why}; the request\'s artist "{case.latest.artist}" is its title'
+
+
+def recording_as_long(case: SongRequestCase, found: tuple | None, files: LibraryFiles) -> tuple | None:
+    """`found` ((song, why) a request may be), or instead of its song, a plain
+    one, the one other song of that artist and title whose library file is as
+    long as the request, when no file of `found`'s own is: "Yello ~ Lost
+    Again" / "Extended 12", 441 s, was offered the studio song, not the
+    extended version whose file lasts 440 s (2026-12-23). A version only when
+    the request says a word of its marker (Metronomy's "The Bay" isn't its
+    remix), and never instead of one: many a live or remix file is stored as
+    the plain song (both measured over 1067 past requests)."""
+    if found is None or getattr(found[0], "version_kind", None):
+        return found
+    near = {song_id for song_id, *_ in files.as_long_as(case.duration_s)}
+    song = found[0]
+    if not near or song.id in near:
+        return found
+    key, asked = _core_title(song.title), set(_plain_words(f"{case.latest.artist or ''} {case.latest.title or ''}"))
+    others = [other for other in _kind_fits(case, [s for s in map(lambda i: files.session.get(Song, i), near) if s])
+              if other.artist_id == song.artist_id and _core_title(other.title) == key
+              and (not other.version_kind or asked & _marker_words(other))]
+    if len(others) != 1:
+        return found
+    label = others[0].version_label or others[0].version_kind
+    why = (f'{song_artist_name(others[0])}\'s "{others[0].title}{f" ({label})" if label else ""}" - your '
+           "library's file of it is as long as the request")
+    if found[1].endswith(_UPLOADER_READING):  # possible_doubt() looks for it
+        why += f'; the request\'s artist "{case.latest.artist}" {_UPLOADER_READING}'
+    return others[0], why
+
+
+def _marker_words(song: Song) -> set[str]:
+    """The words saying which version `song` is: "extended" of "extended version"."""
+    return set(_plain_words(f"{song.version_kind or ''} {song.version_label or ''}")) - {"version", "mix", "other"}
+
+
+_DIGITS_EDGE_RE = re.compile(r"(?<=\d)(?=[^\W\d])|(?<=[^\W\d])(?=\d)")
 
 
 def _plain_words(text: str) -> list[str]:
-    """`text`'s words, normalize()d, less those only joining artists."""
-    return [w for w in re.sub(r"[/_|]", " ", normalize(re.sub(r"[/_|]", " ", text))).split()
-            if w not in _CO_CREDIT_WORDS]
+    """`text`'s words, normalize()d, less those only joining artists; a
+    number apart from the letters it's written with ("72go" is "72 - go")."""
+    text = re.sub(r"[/_|]", " ", normalize(re.sub(r"[/_|]", " ", text)))
+    return [w for w in _DIGITS_EDGE_RE.sub(" ", text).split() if w not in _CO_CREDIT_WORDS]
 
 
 def _core_title(title: str | None) -> str:
@@ -494,7 +542,8 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
     (_artist_with_quoted_title()), each title also read as _title_variants()
     gives it. A title naming a live performance (read_version(): "(Live
     session)", "- Eurovision 2009") is looked up without it - the same song,
-    maybe another recording, only offered -; one naming any other version
+    maybe another recording, only offered -, and so is one naming the song's
+    own longer mix (_is_own_long_mix()); one naming any other version
     (an edit, a remix, acoustic) isn't looked up: "Superstition (Todd Terje
     Edit)" is no "Superstition". Last, for a request whose artist the
     database doesn't know (an uploader: "KianLowes"), the one song titled so
@@ -515,9 +564,10 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
         if not entry.title:
             continue
         version = read_version(entry.title)
-        if version is not None and version.kind != VERSION_LIVE:
+        if version is not None and version.kind != VERSION_LIVE and not _is_own_long_mix(version):
             continue
-        live = f' - the request names a live performance ("{version.label or version.kind}"), maybe another ' \
+        named = "a live performance" if version is not None and version.kind == VERSION_LIVE else "a longer mix"
+        live = f' - the request names {named} ("{version.label or version.kind}"), maybe another ' \
                f"recording" if version is not None else ""
         title = version.title if version is not None else entry.title
         for variant, how in _title_variants(title, report.artist, entry.artist):
@@ -537,6 +587,18 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
     if song is None:
         return None
     return song, f'the only song titled "{song.title}" - the request\'s artist "{report.artist}" {_UPLOADER_READING}'
+
+
+_OWN_LONG_MIX_WORDS = {"original", "extended", "long", "full", "mix", "version", "12", "inch"}
+
+
+def _is_own_long_mix(version) -> bool:
+    """A version_names.VersionReading naming the song's longer mix with
+    nobody's name in it: "Chillin' (Original Extended Mix)", 291 s, is the
+    recording stored as Modjo's "Chillin'" (2026-12-23); "(Todd Terje
+    Extended Mix)" is a remixer's."""
+    words = set(normalize(version.label or "").split())
+    return bool(words & {"extended", "long"}) and words <= _OWN_LONG_MIX_WORDS
 
 
 # The end of the reason _loosely_named_song() gives for another artist's song
@@ -999,6 +1061,8 @@ def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIn
         found = library_file_song(case, matcher, files, names)
     if found is None:
         return False
+    if files is not None:
+        found = recording_as_long(case, found, files)
     case.possible = found
     case.possible_doubt = possible_doubt(case, found[0], names, fetch=True)
     drop_implausible_readings(case)
@@ -1034,11 +1098,13 @@ def drop_implausible_readings(case: SongRequestCase) -> None:
     (credits_only(): "Walk off the Earth" / "(Lady Gaga Cover) Ft. Roomie",
     2026-12-17); with a song the request may be
     (`possible`, not doubted) also none of that song's artist with another
-    title ("Rusty Draper" / "Farrell") nor one whose artist is a single word
-    of the request's title ("POLKA" / "Mafia 2: Vict'ry", "Journey" / "GTA
+    title ("Rusty Draper" / "Farrell"), nor one whose artist is only words
+    of that song's title ("LATO 72" / "go - 2005 r. Autor" for "Lato 72-go",
+    2026-12-23) or a single word of the request's title ("POLKA" / "Mafia 2: Vict'ry", "Journey" / "GTA
     4") - the song is offered first instead (2026-12-11)."""
     song = case.possible[0] if case.possible is not None and not case.possible_doubt else None
     title_words = set(normalize(case.latest.title or "").split())
+    song_title_words = set(_plain_words(song.title or "")) if song is not None else set()
     keep = []
     for artist, title in case.suggestions:
         key = normalize(artist or "")
@@ -1048,7 +1114,8 @@ def drop_implausible_readings(case: SongRequestCase) -> None:
             song_artist = normalize(song_artist_name(song))
             if key == song_artist and normalize(title or "") != normalize(song.title or ""):
                 continue
-            if key != song_artist and " " not in key and key in title_words:
+            if key != song_artist and (" " not in key and key in title_words
+                                       or set(_plain_words(key) or [key]) <= song_title_words):
                 continue
         keep.append((artist, title))
     if keep != case.suggestions:

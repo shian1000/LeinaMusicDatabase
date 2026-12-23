@@ -140,6 +140,13 @@ them offered nothing ("Dante2Sparda" / "X/1999 eX dream (opening theme song)"). 
 228 right, 24 others - mostly a live / remix file stored as the plain song, which `possible_doubt()`
 keeps from being pre-selected. Only offered, never settled; it holds the automatic adding back
 (`case.possible`). `RequestLookups.files` reads files.db once per run.
+Since 2026-12-23 also a file whose song is titled as the request's unknown *artist* ("World Of Sloth" /
+"SMT if... (PSX OST)"), and a number counts apart from its letters ("72go" = "72 - go"). `recording_as_long()`
+then swaps an offered plain song for the one of the same artist and title whose file is as long as the
+request - a version only when the request says a word of its marker, and never a version for the plain song:
+without those two rules it spoiled 10 right offers of 1067 past requests, with them none (4 better).
+A song's own longer mix ("Chillin' (Original Extended Mix)", `_is_own_long_mix()`, nobody's name in the
+marker) is offered as the plain song, never pre-selected.
 
 A title ending "ft. <known artist>" isn't read as "<title> <artist>" (`_artist_at_end()`): "Luis Fonsi" /
 "Despacito ft. Daddy Yankee" had "Daddy Yankee" / "Despacito ft." pre-selected (2026-12-22).

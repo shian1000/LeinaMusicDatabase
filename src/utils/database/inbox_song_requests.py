@@ -98,6 +98,7 @@ from utils.database.song_request_songs import (
     performers_cover_inside,
     possible_doubt,
     possible_song,
+    recording_as_long,
     song_in_database,
 )
 
@@ -167,6 +168,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
         case.possible = ((performers_cover_inside(case, matcher, by_channel=True) if fetch else None)
                          or case.possible or named_artist_song(case, names, titles, fetch)
                          or library_file_song(case, matcher, lookups.files, names, fetch))
+        case.possible = recording_as_long(case, case.possible, lookups.files)
         if case.possible is not None:
             case.possible_doubt = possible_doubt(case, case.possible[0], names, fetch) or case.possible_doubt
         drop_implausible_readings(case)
