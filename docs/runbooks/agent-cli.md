@@ -93,7 +93,7 @@ checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `pro
 | --- | --- |
 | `requests status` | The counts the screen starts with: `new_files` (new/ + valid/, not checked yet), `review_files`, `deleted_requested_songs`, `rejected_requests`, `automatic_changes_not_shown`, `menu_count` (the menu label's number). |
 | `requests auto` | The automatic pass over new/ (`inbox_auto.auto_resolve()`, what the review runs first and the timer runs), under the same lock. Returns its changes, the files moved / left for review, the unreadable ones. Its report shows at the app's next start. |
-| `requests list [--no-lookups]` | Every case in review/ the review would ask about, each with `case_id`, `kind`, its data, `auto_note` (the pass's "Left for you by the automatic check: ..."), `files` and `options` (a stable `key`, the menu's `label`, `preselected` - the first, questionary's default - and `params` it needs). Also `settled` (cases needing no answer), `unreadable` / `unsupported` files and `new_files_not_checked` (run `requests auto` first to include them). Runs the review's slow lookups (YouTube checks, MusicBrainz suggestions); the YouTube checks are kept in `auto_checks.json` (merged, the pass's facts kept) so `answer` reuses them. Changes nothing else. `--no-lookups` is fast but may offer fewer options than `answer` will. |
+| `requests list [--no-lookups]` | Every case in review/ the review would ask about, each with `case_id`, `kind`, its data, `auto_note` (the pass's "Left for you by the automatic check: ..."), `files` and `options` (a stable `key`, the menu's `label`, `preselected` - the first, questionary's default - and `params` it needs). Also `settled` (cases needing no answer), `unreadable` / `unsupported` files and `new_files_not_checked` (run `requests auto` first to include them). Runs the review's slow lookups (YouTube checks, MusicBrainz suggestions); the YouTube checks are kept in `auto_checks.json` (merged, the pass's facts kept) so `answer` reuses them. Changes nothing else. The lookups run one after another, ~5 s per song request, under the lock the whole time (113 cases: ~10 min), and `answer` asks again what YouTube didn't answer. `--no-lookups` is fast but may offer fewer options than `answer` will - enough when every answer is a `correct`, which every song request takes. |
 | `requests answer <answers.json> [--no-fill]` | Applies the answers in the review's order (dead links, found links, field corrections, whole albums to fetch, songs to add - the approved ones through one `run_import_batch()`, then the missing albums / years for them unless `--no-fill` - then the files with nothing open moved to processed/, last the requested songs deleted since). Unreadable files go to rejected/ as in the menu. A case not answered stays, with its file, in review/. |
 
 ### Case ids and kinds
@@ -146,7 +146,7 @@ open case now (answered, settled, its file gone, mistyped) is listed in `unknown
 }
 ```
 
-A bare list is read as `answers`. `fill_missing`: what to fill for the added songs, default both
+A bare list is read as `answers`. With many songs added and `run-all` coming next, pass `--no-fill`: its albums and years steps look them up anyway. `fill_missing`: what to fill for the added songs, default both
 (what the menu ticks at first), `false` = nothing.
 
 ### Follow-up questions
