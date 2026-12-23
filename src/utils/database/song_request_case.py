@@ -195,7 +195,7 @@ def description_credits(case: SongRequestCase, nameless: bool = False) -> list[s
     from utils.youtube.import_from_playlist import topic_description_credits
     for video_id in case.youtube_video_ids:
         if video_id not in _credits_by_video:
-            description = fetch_video_description(video_id)
+            description = (_api_infos.get(video_id) or {}).get("description") or fetch_video_description(video_id)
             _credits_by_video[video_id] = topic_description_credits(description) if description else None
         credits = _credits_by_video[video_id]
         if credits and normalize(credits[0]) == normalize(case.latest.title or ""):
@@ -213,13 +213,36 @@ def song_artist_name(song: Song) -> str:
     return song.artist.name if getattr(song, "artist", None) is not None else "?"
 
 
-# video id -> its yt-dlp metadata (None when it can't be had), for this run
+# video id -> its metadata (None when it can't be had), for this run
 _video_infos: dict = {}
+# ... and what the Data API told ask_api_about_videos(), used at the first
+# cached_video_info() of the video instead of a yt-dlp run (~3 s each)
+_api_infos: dict = {}
+
+
+def ask_api_about_videos(cases) -> None:
+    """Asks YouTube's Data API for the title, channel and description of all
+    the cases' videos at once (50 a call). A video it doesn't list, or all of
+    them without the API, is left to yt-dlp, one by one when it's needed."""
+    from utils.youtube.import_from_playlist import topic_description_credits
+    from utils.youtube.manage_youtube_playlists import videos_exist_via_api
+
+    ids = [v for case in cases for v in case.youtube_video_ids if v not in _video_infos and v not in _api_infos]
+    if not ids:
+        return
+    found: dict = {}
+    videos_exist_via_api(ids, details=found)
+    for video_id, info in found.items():
+        # What yt-dlp reads as "track" / "artists" of a YouTube Music upload
+        if (info["description"] or "").startswith("Provided to YouTube by"):
+            if credits := topic_description_credits(info["description"]):
+                info["track"], info["artists"] = credits
+        _api_infos[video_id] = info
 
 
 def cached_video_info(video_id: str) -> dict | None:
     if video_id not in _video_infos:
-        _video_infos[video_id] = fetch_video_info(video_id)
+        _video_infos[video_id] = _api_infos.get(video_id) or fetch_video_info(video_id)
     return _video_infos[video_id]
 
 
@@ -229,7 +252,7 @@ def fetched_video_infos(case: SongRequestCase) -> list[dict]:
 
 
 def video_info(case: SongRequestCase) -> dict | None:
-    """The yt-dlp metadata of the case's first YouTube video whose data can
+    """The metadata of the case's first YouTube video whose data can
     be had (once per video per run); None without one."""
     for video_id in case.youtube_video_ids:
         info = cached_video_info(video_id)

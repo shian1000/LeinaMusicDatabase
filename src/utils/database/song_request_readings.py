@@ -448,6 +448,30 @@ def _artists_at_start(artist: str | None, title: str, matcher) -> tuple | None:
     return " & ".join(names), rest
 
 
+def guessed_against_video(case: SongRequestCase, matcher) -> bool:
+    """Whether the case's reading (suggested_artist_title()) only guesses an
+    artist inside the title while its video's title says "<asked artist> - ..."
+    itself: "Gladys Knight & The Pips" / "Midnight Train to Georgia" was
+    offered as "The Midnight" / "Train to Georgia" first, "Basia
+    Trzetrzelewska" / "Piosenka zakochanie - Opole 76" as the artist
+    "Piosenka zakochanie" (2026-12-23). A guess: words at the start of a
+    title with no separator, or the part before a dash that no known artist
+    is named. Not for a game's or a soundtrack's name as the artist. The
+    video is asked about only when the reading is one."""
+    artist, title = case.latest.artist, without_label_parts(case.latest.title or "")
+    if not artist or COMPILATION_ARTIST_RE.search(normalize(artist)):
+        return False
+    parts = _split_title(title, colon=not credits_several_artists(artist))
+    if parts is None:
+        guess = case.suggested == _artists_at_start(artist, title, matcher)
+    else:
+        guess = case.suggested == parts and matcher.artist(parts[0]) is None
+    if not guess:
+        return False
+    named = TITLE_ARTIST_SEPARATOR.split((video_info(case) or {}).get("title") or "", maxsplit=1)
+    return len(named) == 2 and name_key(named[0]) == name_key(artist)
+
+
 def credits_only(title: str | None) -> bool:
     """Whether `title` is nothing but brackets (a cover's credit, a version)
     and a guest's credit: "(Lady Gaga Cover) Ft. Roomie" is no title."""

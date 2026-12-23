@@ -61,6 +61,7 @@ from utils.database.song_request_case import (
     REJECTED_BEFORE,
     SOURCE_SPOTIFY,
     SongRequestCase,
+    ask_api_about_videos,
     song_key,
     spotify_track_url,
     video_channel,
@@ -78,6 +79,7 @@ from utils.database.song_request_readings import (
     SUGGESTED_FROM_TITLE,
     cleaned_reading,
     co_artist_reading,
+    guessed_against_video,
     known_at_channel_start,
     spotify_credits,
     suggest_from_channel_spelling,
@@ -127,6 +129,8 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
     if not cases:
         return []
     fill_video_lengths(session, cases.values(), ask_youtube=fetch)
+    if fetch:
+        ask_api_about_videos(cases.values())
 
     lookups = lookups or RequestLookups(session)
     matcher, titles, names = lookups.matcher, lookups.titles, lookups.names
@@ -140,6 +144,8 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
             case.suggested_from = SUGGESTED_FROM_SPOTIFY if case.suggested else None
         else:
             case.suggested = suggested_artist_title(case.latest.artist, case.latest.title, matcher)
+            if case.suggested and fetch and guessed_against_video(case, matcher):
+                case.suggested = None
             if case.suggested:
                 case.suggested_from = _suggestion_source(case, matcher)
             elif (joined := joined_title_song(case, matcher, titles)) is not None:

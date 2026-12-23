@@ -95,7 +95,7 @@ artists ("Vanic x K.Flay" / Zella Day's with K.Flay) or is a typo apart ("Meja" 
 `TitleIndex.resembling()`), none of them pre-selected; and, right before the case is shown, a request
 with no artist (" - Topic") is the one song of its title crediting every artist of its video's
 "Provided to YouTube" line, by surname too, `described_song()` - 2026-12-16; `named_artist_song()`
-also reads yt-dlp's YouTube Music credit, `artists` / `track` - "Группа крови" on the band's own channel
+also reads the YouTube Music credit, `artists` / `track` - "Группа крови" on the band's own channel
 "Группа КИНО" -, artist names in Latin letters (`matching_key()`, "N.R.M." / "Н.Р.М."), without a leading
 "The" (6+ letters) and a joined name's parts in any order (`ArtistNames`), and a stored title by each part
 of "<title> - <translation>", bracketed when nothing else is left ("? (Fragezeichen)") or in the other
@@ -117,7 +117,13 @@ video or Spotify track as sent) is that song without matching ([handoff](../hand
 backfilled once from `Inbox/processed/` at the start the migration lands). The trigger drops a
 deleted song's rows, and Leina Radio asks for a song only once, so a requested song deleted
 plainly is outside the database on the phone for good: the delete dialog offers rejecting its
-requests with it (`reject_settled_requests()`, through `reject_song_request()`). The pass saves a request's
+requests with it (`reject_settled_requests()`, through `reject_song_request()`). All cases' videos are asked of the Data API
+at once before anything reads them (`ask_api_about_videos()`: title, channel, description and the
+"Provided to YouTube" credit; yt-dlp, ~3 s a video, only for one it doesn't list or without the API).
+A reading that only guesses an artist inside the title is dropped when the video's own title starts
+"<asked artist> - " (`guessed_against_video()`: "Gladys Knight & The Pips" / "Midnight Train to Georgia"
+was offered as "The Midnight" - 2026-12-23), except for a game or soundtrack as the artist. The API can't
+say that a video plays, so that stays yt-dlp's: the pass saves a request's
 video on the song it already is only if yt-dlp doesn't find it unplayable (`collect_song_request_cases(...,
 video_check=VideoCheck())`, `_playable_links()`; one that doesn't play goes to `bad_youtube_videos`, the
 request still settled - PocketMonstersMusic's "UNPLAYABLE" uploads became six songs' links, 2026-12-11;

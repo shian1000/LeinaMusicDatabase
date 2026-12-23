@@ -552,15 +552,16 @@ def test_videos_exist_via_api_tells_streams_apart(monkeypatch):
 def test_videos_exist_via_api_gives_each_listed_videos_title_and_channel(monkeypatch):
     public = {"privacyStatus": "public", "uploadStatus": "processed"}
     _fake_service(monkeypatch, {
-        "song0000000": {"status": public, "snippet": {"title": "Song (Official Video)", "channelTitle": "Band"}},
+        "song0000000": {"status": public, "snippet": {"title": "Song (Official Video)", "channelTitle": "Band",
+                                                       "description": "About it"}},
         "private0000": {"status": {**public, "privacyStatus": "private"}, "snippet": {"title": "Old"}},
     })
     details = {}
 
     m.videos_exist_via_api(["song0000000", "private0000", "missing0000"], details=details)
 
-    assert details == {"song0000000": {"title": "Song (Official Video)", "channel": "Band"},
-                       "private0000": {"title": "Old", "channel": None}}
+    assert details == {"song0000000": {"title": "Song (Official Video)", "channel": "Band", "description": "About it"},
+                       "private0000": {"title": "Old", "channel": None, "description": None}}
 
 
 def test_videos_exist_via_api_batches_by_fifty(monkeypatch):

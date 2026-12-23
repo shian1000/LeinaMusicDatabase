@@ -1128,7 +1128,7 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
     known = {}
     blocked = 0
     for case, ids in zip(cases, candidates):
-        case.videos = {v: details[v] for v in [case.dead_video_id, *ids, *(r.video_id for r in case.bad_replacements)]
+        case.videos = {v: {key: details[v][key] for key in ("title", "channel")} for v in [case.dead_video_id, *ids, *(r.video_id for r in case.bad_replacements)]
                        if v in details}
         if api is not None and api.get(case.dead_video_id) is False:
             case.dead_still_plays = False

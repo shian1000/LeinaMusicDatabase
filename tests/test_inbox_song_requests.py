@@ -90,6 +90,7 @@ def env(tmp_path, monkeypatch):
     videos = {}
     monkeypatch.setattr(rc, "fetch_video_info", lambda video_id: videos.get(video_id))
     monkeypatch.setattr(rc, "_video_infos", {})
+    monkeypatch.setattr(rc, "_api_infos", {})
     return {"inbox": inbox, "session": session, "matcher": matcher, "descriptions": descriptions,
             "videos": videos}
 
@@ -3449,3 +3450,62 @@ def test_a_generic_channels_censored_title_is_the_credited_artists_song(env):
     env["descriptions"]["v1"] = "Provided to YouTube by eMuzyka\n\nF**K PUTIN! · ISKRY\n\nF**K PUTIN!"
     [case] = _reviewed_cases(env, [{"title": "F**K PUTIN!", "artist": "Release", "youtube_video_id": "v1"}])
     assert not case.pending and case.existing.id == song.id
+
+
+# ==================== The history playlists (2026-12-23) ====================
+
+@pytest.mark.parametrize("artist, title, video_title", [
+    ("Gladys Knight & The Pips", "Midnight Train to Georgia",
+     "Gladys Knight & The Pips - Midnight Train to Georgia (Official Audio)"),
+    ("Papaya / Papaja", "Urszula Dudziak", "Papaya / Papaja - Urszula Dudziak (orygniał z 1976)"),
+    ("Basia Trzetrzelewska", "Piosenka zakochanie - Opole 76",
+     'Basia Trzetrzelewska - "Piosenka zakochanie" - Opole 76'),
+    ("Marino-Marini", "Nie Płacz Kiedy Odjadę - 1961 - H264 - Bibloteka - BICEPS",
+     "Marino-Marini - Nie Płacz Kiedy Odjadę - 1961 - H264 - Bibloteka - BICEPS"),
+])
+def test_no_artist_is_guessed_when_the_video_starts_with_the_asked_one(env, artist, title, video_title):
+    env["matcher"].artists += [Artist(id=501, name="The Midnight"), Artist(id=502, name="Urszula")]
+    row = {"artist": artist, "title": title, "youtube_video_id": "hist"}
+    env["videos"]["hist"] = {"title": video_title, "channel": "Fan"}
+    _request(env["inbox"], "2026-12-23_09-23-31_060.db", [row])
+
+    _, [case] = _cases(env)
+
+    assert all(reading[0] not in ("The Midnight", "Urszula", "Piosenka zakochanie", title.split(" - ")[0])
+               for reading in case.suggestions)
+
+
+def test_the_guess_stays_when_the_video_doesnt_start_with_the_asked_artist(env):
+    env["matcher"].artists.append(Artist(id=501, name="The Midnight"))
+    env["videos"]["fan"] = {"title": "Midnight Train to Georgia", "channel": "Some Uploader"}
+    _request(env["inbox"], "2026-12-23_09-23-31_060.db",
+             [{"artist": "Some Uploader", "title": "Midnight Train to Georgia", "youtube_video_id": "fan"}])
+
+    _, [case] = _cases(env)
+
+    assert case.suggested == rd.suggested_artist_title("Some Uploader", "Midnight Train to Georgia", env["matcher"])
+
+
+def test_the_videos_are_asked_of_the_data_api_at_once(env, monkeypatch):
+    from utils.youtube import manage_youtube_playlists as m
+    calls = []
+
+    def api(ids, streams=None, details=None):
+        calls.append(list(ids))
+        details["v1"] = {"title": "Группа крови", "channel": "Группа КИНО",
+                         "description": "Provided to YouTube by X\n\nГруппа крови · Кино\n\nГруппа крови"}
+        return {}
+    monkeypatch.setattr(m, "videos_exist_via_api", api)
+    asked = []
+    monkeypatch.setattr(rc, "fetch_video_info", lambda v: asked.append(v) or {"title": "t", "channel": "c"})
+    _request(env["inbox"], "2026-12-23_09-23-31_060.db",
+             [{"artist": "A", "title": "One", "youtube_video_id": "v1"},
+              {"artist": "B", "title": "Two", "youtube_video_id": "v2"}])
+    _cases(env)
+    asked.clear()
+
+    info = rc.cached_video_info("v1")
+    assert len(calls) == 1 and sorted(calls[0]) == ["v1", "v2"]
+    assert (info["channel"], info["track"], info["artists"]) == ("Группа КИНО", "Группа крови", ["Кино"])
+    rc._video_infos.pop("v2", None)
+    assert rc.cached_video_info("v2")["channel"] == "c" and asked == ["v2"]  # not listed: yt-dlp

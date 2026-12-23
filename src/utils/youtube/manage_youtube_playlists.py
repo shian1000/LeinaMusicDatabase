@@ -1617,8 +1617,8 @@ def videos_exist_via_api(video_ids, streams: set | None = None, details: dict | 
     `streams`, when given, gets the listed videos that are a live stream, an
     upcoming one or 0 seconds long - an ended stream with no recording
     (2026-11-25: 02eMuzRAapY, "Offline" in yt-dlp) is listed as fine too.
-    `details`, when given, gets {video id: {"title": ..., "channel": ...}}
-    of every listed video, gone or not (the review shows them).
+    `details`, when given, gets {video id: {"title": ..., "channel": ...,
+    "description": ...}} of every listed video, gone or not (the review shows them).
     The snippet costs no more quota (a call is 1 unit whatever its parts)."""
     snippet = streams is not None or details is not None
     batches = _videos_list(video_ids, "status,contentDetails" + (",snippet" if snippet else ""), "status")
@@ -1642,7 +1642,8 @@ def videos_exist_via_api(video_ids, streams: set | None = None, details: dict | 
                     streams.add(video_id)
                 if details is not None and item is not None:
                     about = item.get("snippet", {})
-                    details[video_id] = {"title": about.get("title"), "channel": about.get("channelTitle")}
+                    details[video_id] = {"title": about.get("title"), "channel": about.get("channelTitle"),
+                                         "description": about.get("description")}
     except Exception as exc:
         flog(f"[YouTube API] videos.list failed: {exc}")
         return None
