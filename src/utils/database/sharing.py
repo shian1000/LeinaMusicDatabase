@@ -106,10 +106,10 @@ def _refresh_lyrics_latin() -> None:
 
 
 def _refresh_transliterations() -> None:
-    """The artists' automatic transliterations brought up to date before
+    """The automatic transliterations of names and titles brought up to date before
     music.db is copied (transliterations.py); a failure only leaves them as
     they were (never blocks the copy)."""
-    from utils.database.transliterations import refresh_artist_transliterations
+    from utils.database.transliterations import refresh_transliterations
     from utils.database.user_datatables import sqlite_session
 
     music_db = DB_FILES.get("music")
@@ -117,10 +117,10 @@ def _refresh_transliterations() -> None:
         return
     try:
         with sqlite_session(music_db) as session:
-            refresh_artist_transliterations(session)
+            refresh_transliterations(session)
             session.commit()
     except Exception as exc:
-        flog(f"Artists' transliterations not refreshed (non-fatal): {exc}")
+        flog(f"Transliterations not refreshed (non-fatal): {exc}")
 
 
 def share_databases() -> list[Path]:

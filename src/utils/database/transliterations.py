@@ -2,25 +2,26 @@
 Latin forms of names per transliteration method (music.db's
 name_transliterations, migration 0027): "Океан Ельзи" -> uk-national "Okean
 Elzy", uk-slavic "Okean Eľzy". Keyed by (table_name, row_id, column_name,
-method), so artists.name, songs.title and albums.title fit; only artists'
-names are filled so far. App handoff:
+method): artists.name, albums.title and songs.title. App handoff:
 docs/handoffs/name-transliterations-for-musicdatabaseapp.md.
 
 The automatic rows (source "romanize") are worked out again by
-refresh_artist_transliterations() before every copy for Leina Radio
-(sharing.share_databases()) and from Manage database -> Resolve duplicates ->
-"Resolve duplicated additional names of artists": romanize.py's system for
-the name (the artist's songs' language, origin and letters decide, as for the
-name_latin suggestions), and for a Ukrainian name also the owner's Slavic
-alphabet. A name romanize can't read whole (kanji the dictionary lacks) or
-reads only by guessed vowels (Arabic) gets none. The owner's rows (source
-"owner") are never touched. A rename drops the automatic rows at once and a
-deletion all of them (the migration's triggers); a merge first carries the
-owner's over (keep_transliterations_on_merge()).
+refresh_transliterations() before every copy for Leina Radio
+(sharing.share_databases()), the artists' also from Manage database ->
+Resolve duplicates -> "Resolve duplicated additional names of artists":
+romanize.py's system for the name, picked as for the Latin form suggestions
+(latin_names._latin_args(): a song's own language, an artist's or album's
+songs' most common one, then letters and origin), and for a Ukrainian name
+also the owner's Slavic alphabet. A name romanize can't read whole (kanji the
+dictionary lacks) or reads only by guessed vowels (Arabic) gets none. The
+owner's rows (source "owner") are never touched. A rename drops the automatic
+rows at once and a deletion all of them (the migration's triggers); a merge
+first carries the owner's over (keep_transliterations_on_merge()).
 
-artists.name_latin stays the owner's display form; these count only as more
-names: search and matching take them like synonyms
-(latin_names.artist_match_synonyms()).
+name_latin / title_latin stay the owner's display forms. An artist's rows count
+as more names: search and matching take them like synonyms
+(latin_names.artist_match_synonyms()). Songs' and albums' are for Leina Radio
+only: nothing here searches or matches by them.
 
 Duplicate additional names: duplicate_synonyms() finds the artists.synonyms
 entries that repeat the name, name_latin, a transliteration or an earlier
@@ -30,6 +31,8 @@ owner ticks which go: it may be the only record of an official spelling).
 
 import unicodedata
 from dataclasses import dataclass
+
+from sqlalchemy.orm import selectinload
 
 from config.constants import (
     TRANSLITERATION_METHODS,
@@ -41,8 +44,11 @@ from utils.common.artist_credits import split_synonyms
 from utils.common.debug import mlog
 from utils.common.normalizer import composed, normalize
 from utils.common.romanize import _only_latin_letters, latin_system, suggest_latin, ukrainian_slavic
-from utils.database.datatables import Artist, NameTransliteration
-from utils.database.latin_names import _latin_args, needs_latin_form
+from utils.database.datatables import Album, Artist, NameTransliteration, Song
+from utils.database.latin_names import LATIN_COLUMNS, _latin_args, needs_latin_form
+
+# How many artists / albums / songs refresh_transliterations() loads at once
+_REFRESH_BATCH = 500
 
 
 def worked_out_forms(name: str | None, language: str | None = None, origin: str | None = None,
@@ -61,37 +67,52 @@ def worked_out_forms(name: str | None, language: str | None = None, origin: str 
     return {method: composed(value) for method, value in forms.items()}
 
 
-def refresh_artist_transliterations(session) -> tuple[int, int, int]:
-    """Bring the automatic rows of every artist's name up to date: added,
-    changed, removed (counts). Idempotent; the owner's rows stay, and a method
-    the owner wrote gets no automatic row. Caller commits."""
-    rows = {(t.row_id, t.method): t for t in session.query(NameTransliteration)
-            .filter(NameTransliteration.table_name == "artists", NameTransliteration.column_name == "name")}
-    wanted = {}
-    artists = session.query(Artist).order_by(Artist.id).all()
-    for artist in artists:
-        if needs_latin_form(artist.name):
-            for method, value in worked_out_forms(*_latin_args(artist)).items():
-                wanted[(artist.id, method)] = value
+def refresh_transliterations(session, models=(Artist, Album, Song)) -> tuple[int, int, int]:
+    """Bring the automatic rows of every artist's name and every album's and
+    song's title up to date (`models`: only these): added, changed, removed
+    (counts). Idempotent; the owner's rows stay, and a method the owner wrote
+    gets no automatic row. Caller commits."""
+    from utils.database.languages import artist_languages  # it imports latin_names, as this module does
+    artist_counts = artist_languages(session) if Song in models else None
+    wanted = {}  # all worked out before the first write, so the file isn't locked meanwhile
+    for model in models:
+        table, column = model.__tablename__, LATIN_COLUMNS[model][0]
+        # The names alone first: most are Latin, their rows needn't be loaded
+        ids = [row_id for row_id, name in session.query(model.id, getattr(model, column)).order_by(model.id)
+               if needs_latin_form(name)]
+        # What _latin_args() reads, in a few queries instead of some per name
+        songs = [] if model is Song else [selectinload(model.songs)]
+        by_artist = [] if model is Artist else [selectinload(model.artist).selectinload(Artist.songs)]
+        for start in range(0, len(ids), _REFRESH_BATCH):
+            batch = session.query(model).options(*songs, *by_artist).filter(model.id.in_(ids[start:start + _REFRESH_BATCH]))
+            for obj in batch.all():
+                for method, value in worked_out_forms(*_latin_args(obj, artist_counts)).items():
+                    wanted[(table, obj.id, column, method)] = value
+
+    columns = [(model.__tablename__, LATIN_COLUMNS[model][0]) for model in models]
+    rows = {key: row for row in session.query(NameTransliteration)
+            if (key := (row.table_name, row.row_id, row.column_name, row.method))[::2] in columns}
     added = changed = removed = 0
     for key, row in rows.items():
         if row.source == TRANSLITERATION_SOURCE_ROMANIZE and key not in wanted:
             session.delete(row)
             removed += 1
-    for (artist_id, method), value in wanted.items():
-        row = rows.get((artist_id, method))
+    for key, value in wanted.items():
+        row = rows.get(key)
         if row is None:
-            session.add(NameTransliteration(table_name="artists", row_id=artist_id, column_name="name",
+            table, row_id, column, method = key
+            session.add(NameTransliteration(table_name=table, row_id=row_id, column_name=column,
                                             method=method, value=value, source=TRANSLITERATION_SOURCE_ROMANIZE))
             added += 1
         elif row.source == TRANSLITERATION_SOURCE_ROMANIZE and row.value != value:
             row.value = value
             changed += 1
     session.flush()
-    for artist in artists:  # Artist.transliterations is view-only: loaded again with the new rows
-        session.expire(artist, ["transliterations"])
+    for obj in list(session.identity_map.values()):  # Artist.transliterations is view-only: loaded again
+        if isinstance(obj, Artist):
+            session.expire(obj, ["transliterations"])
     if added or changed or removed:
-        mlog(f"Artists' transliterations: {added} added, {changed} changed, {removed} removed")
+        mlog(f"Transliterations of names and titles: {added} added, {changed} changed, {removed} removed")
     return added, changed, removed
 
 

@@ -181,12 +181,14 @@ aliases       other spellings, comma-separated
   method (`constants.TRANSLITERATION_METHODS`: `uk-national` and `uk-slavic` told apart,
   `ru-english`, `be-lacinka`, `ja-hepburn`, ...), unique per (table, row, column, method); no
   ForeignKey (three tables), triggers drop a deleted row's forms and a renamed one's automatic
-  ones. Only artists filled so far: `transliterations.refresh_artist_transliterations()`
-  (source `romanize`, idempotent, refreshed before every sharing copy and by Manage database →
-  Resolve duplicates → "Resolve duplicated additional names of artists"; a Ukrainian name gets
-  both Ukrainian methods, Arabic and unreadable names none); the owner's rows (source `owner`)
-  are never touched, and merges carry them (`keep_transliterations_on_merge()`). `name_latin`
-  stays the display form; these count like synonyms in search and matching
+  ones. Artists, songs and albums are filled by `transliterations.refresh_transliterations()`
+  (source `romanize`, idempotent, refreshed before every sharing copy; the artists' also by
+  Manage database → Resolve duplicates → "Resolve duplicated additional names of artists"; a
+  Ukrainian name gets both Ukrainian methods, Arabic and unreadable names none; a song's system
+  comes from its own language first, an album's from its songs' most common one); the owner's
+  rows (source `owner`) are never touched, and merges carry them
+  (`keep_transliterations_on_merge()`). `name_latin` / `title_latin` stay the display forms. The
+  titles' rows are only for Leina Radio; the artists' count like synonyms in search and matching
   (`artist_match_synonyms()`, `artist_own_names()`, `transliterated_artist_ids()` in SQL). In
   the public copy too (the app loads `Artist.transliterations` with every artist). App handoff:
   [`docs/handoffs/name-transliterations-for-musicdatabaseapp.md`](handoffs/name-transliterations-for-musicdatabaseapp.md).

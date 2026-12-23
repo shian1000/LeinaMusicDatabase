@@ -64,12 +64,19 @@ Leina Radio reads them ([handoff](../handoffs/other-titles-for-musicdatabaseapp.
 
 `transliterations.py` — `name_transliterations` (migration 0027): Latin forms of a name per
 method (`constants.TRANSLITERATION_METHODS`, Ukrainian's `uk-national` / `uk-slavic` apart),
-keyed by (table, row id, column), so songs' and albums' titles fit, only artists filled
-(`refresh_artist_transliterations()`, source `romanize`, before every sharing copy and in
+keyed by (table, row id, column): artists' names, songs' and albums' titles
+(`refresh_transliterations()`, source `romanize`, before every sharing copy; the artists' also in
 Resolve duplicates → "Resolve duplicated additional names of artists", which then removes
 synonyms repeating a name - exact ones unasked, `normalize()`-equal ones ticked). The owner's
 rows (source `owner`) are never refreshed; triggers drop a deleted row's forms and a renamed
 one's automatic ones, merges carry the owner's (`keep_transliterations_on_merge()`).
+The system is picked by `latin_names._latin_args()`: a song's own language first (none: the one
+nearly all its artist's songs have), an album's songs' most common one. The refresh works
+everything out before its first write (the file isn't locked meanwhile) and loads artists and
+songs in batches (`selectinload`) - lazy loads made it 20-50 s for the catalog instead of 3 s.
+Titles' rows are only shown and searched by Leina Radio: nothing here matches by them, so
+`files_index.catalog_fingerprint()` hashes only the artists' (else every newly filled language
+would match the whole library again).
 `Artist.transliterations` (view-only, loaded with the artists) counts like synonyms: in
 `artist_match_synonyms()`, `artist_own_names()`, SQL `transliterated_artist_ids()` - a new
 artist-name lookup takes them through those. In the public copy, since every artist load reads
