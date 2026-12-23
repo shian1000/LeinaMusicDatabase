@@ -3509,3 +3509,112 @@ def test_the_videos_are_asked_of_the_data_api_at_once(env, monkeypatch):
     assert (info["channel"], info["track"], info["artists"]) == ("Группа КИНО", "Группа крови", ["Кино"])
     rc._video_infos.pop("v2", None)
     assert rc.cached_video_info("v2")["channel"] == "c" and asked == ["v2"]  # not listed: yt-dlp
+
+
+# ---- 2026-12-23: songs the database has, behind "add" in the review ----
+
+@pytest.mark.parametrize("title, expected", [
+    ("Czôrné pòdniebienié WIDEO", "Czôrné pòdniebienié"),
+    ("Czarne i białe NOWOŚĆ", "Czarne i białe"),
+    ("Song - WIDEO", "Song"),
+    # A title that is the word, ends in it or is all capitals
+    ("WIDEO", "WIDEO"), ("Wideo", "Wideo"), ("Moje wideo", "Moje wideo"), ("MOJE WIDEO", "MOJE WIDEO"),
+    ("Nowość", "Nowość"), ("Stara nowość", "Stara nowość"), ("MEGAWIDEO", "MEGAWIDEO"), ("99 WIDEO", "99 WIDEO"),
+])
+def test_a_polish_upload_word_in_capitals_is_cut_to_find_the_song(title, expected):
+    assert rd.title_without_request_junk(title, "Someone") == expected
+
+
+def test_a_title_with_wideo_after_it_is_the_song_the_stored_titles_kept(env):
+    session = env["session"]
+    song = _add(session, "Dawid Zły", "Wszëtce Lëdze", "Moje")
+    [settled, other] = _real_cases(env, [{"title": "Wszëtce Lëdze WIDEO", "artist": "Dawid Zły"},
+                                         {"title": "Moje Wideo", "artist": "Dawid Zły"}])
+    assert settled.status == rc.ALREADY_IN_DATABASE and settled.existing.id == song.id
+    assert other.pending
+    # Only for matching: neither an added song's nor a merged one's title loses it
+    assert other.metadata("Dawid Zły", "Inne WIDEO").title == "Inne WIDEO"
+    from utils.database.song_duplicates import clean_title
+    assert clean_title("Inne (Wideo)") == "Inne (Wideo)"
+
+
+@pytest.mark.parametrize("artist, title, stored, others, sure", [
+    # The first word of the artist's name, "Anya" another artist
+    ("Ania", "Nigdy więcej nie tańcz ze mną", ("Ania Dąbrowska", "Nigdy więcej nie tańcz ze mną"),
+     [("Anya", "Something")], True),
+    # ... somebody else has the title, it is a short one, or an artist is called just that
+    ("Ania", "Nigdy więcej nie tańcz ze mną", ("Ania Dąbrowska", "Nigdy więcej nie tańcz ze mną"),
+     [("Edyta", "Nigdy więcej nie tańcz ze mną")], False),
+    ("Ania", "Tęsknię", ("Ania Dąbrowska", "Tęsknię"), [], False),
+    ("Queen", "Long Song With Many Words", ("Queen Latifah", "Long Song With Many Words"),
+     [("Queen", "Bohemian Rhapsody")], False),
+    # ... or it isn't the very title
+    ("Ania", "Nigdy więcej nie tańcz ze mno", ("Ania Dąbrowska", "Nigdy więcej nie tańcz ze mną"), [], False),
+    # The artist's channel
+    ("Céu (Oficial)", "Malemolencia", ("Céu", "Malemolência"), [], True),
+    ("Céu (Lisboa)", "Malemolencia", ("Céu", "Malemolência"), [], False),
+])
+def test_the_artist_surely_meant_is_pre_selected(env, monkeypatch, artist, title, stored, others, sure):
+    monkeypatch.setattr("utils.common.musicbrainz_artists.artist_on_musicbrainz", lambda name: True)
+    song = _add(env["session"], *stored)
+    for other in others:
+        _add(env["session"], *other)
+    [case] = _reviewed_cases(env, [{"title": title, "artist": artist}])
+    assert case.pending  # never settled by itself
+    if sure:
+        assert case.possible[0].id == song.id
+        assert not case.possible_doubt and _first_choice_is(case, song)
+    else:
+        assert not _first_choice_is(case, song)
+
+
+def test_another_ania_in_the_videos_title_still_doubts(env):
+    song = _add(env["session"], "Ania Dąbrowska", "Nigdy więcej nie tańcz ze mną")
+    _add(env["session"], "Ania Wyszkoni", "Something")
+    env["videos"]["v1"] = {"title": "Ania Wyszkoni - Nigdy więcej nie tańcz ze mną", "channel": "someone"}
+    rc.cached_video_info("v1")
+    [case] = _reviewed_cases(env, [{"title": "Nigdy więcej nie tańcz ze mną", "artist": "Ania",
+                                    "youtube_video_id": "v1"}])
+    assert case.possible[0].id == song.id
+    assert "Ania Wyszkoni" in case.possible_doubt and not _first_choice_is(case, song)
+
+
+@pytest.mark.parametrize("artist, video, sure", [
+    ("Упершыню па-беларуску! Маргарыта Ляўчук feat. Nizkiz", None, True),
+    ("Хтосьці feat. Nizkiz", None, False),   # the song's own artist isn't named
+    # The video names a version Leina Radio cut off ("Dawid Podsiadło i Kaśka Sochacka" / "samoloty")
+    ("Упершыню па-беларуску! Маргарыта Ляўчук feat. Nizkiz",
+     "Маргарыта Ляўчук feat. Nizkiz - Царыца Ночы (Live @ Odra)", False),
+])
+def test_a_request_naming_all_the_songs_artists_is_it(env, artist, video, sure):
+    from utils.database.datatables import AdditionalSongArtist
+    session = env["session"]
+    song = _add(session, "Маргарыта Ляўчук", "Царыца Ночы (В.А.Моцарт)")
+    guest = _add(session, "Nizkiz", "Небяспечна")
+    session.add(AdditionalSongArtist(song_id=song.id, artist_id=guest.artist.id, role="feat"))
+    session.commit()
+    env["videos"]["v1"] = video and {"title": video, "channel": "someone"}
+    [case] = _reviewed_cases(env, [{"title": "Царыца Ночы (В.А.Моцарт)", "artist": artist, "youtube_video_id": "v1"}])
+    assert case.pending and case.possible[0].id == song.id
+    assert bool(case.possible_doubt) != sure and _first_choice_is(case, song) == sure
+
+
+@pytest.mark.parametrize("originals_title, video, sure", [
+    ("Goodbye Horses", None, True),
+    ("Goodbye Horses", "The Airborne Toxic Event - Goodbye Horses (Q Lazzarus Cover)", True),
+    ("Another Song", None, False),  # the credited artist has no such song: may be the performer
+    # ... somebody else is named besides the original's artist
+    ("Goodbye Horses", "Okean Elzy: The Airborne Toxic Event - Goodbye Horses (Q Lazzarus Cover) Muse", False),
+])
+def test_the_original_artist_of_a_cover_credit_is_no_other_performer(env, originals_title, video, sure):
+    session = env["session"]
+    song = _add(session, "The Airborne Toxic Event", "Goodbye Horses")
+    _add(session, "Q Lazzarus", originals_title)
+    _add(session, "Muse", "Uprising")
+    row = {"title": "Goodbye Horses (Q Lazzarus Cover)", "artist": "The Airborne Toxic Event"}
+    if video:
+        env["videos"]["v1"] = {"title": video, "channel": "someone"}
+        row["youtube_video_id"] = "v1"
+    [case] = _reviewed_cases(env, [row])
+    assert case.pending and case.possible[0].id == song.id
+    assert bool(case.possible_doubt) != sure and _first_choice_is(case, song) == sure

@@ -281,6 +281,58 @@ def test_a_song_of_a_deferred_artist_can_still_be_a_similar_song(env):
     assert _songs(session) == [("Rammstein", "Du hast")]
 
 
+@pytest.mark.parametrize("name, stored", [
+    ("Talk Talk", "Small Talk"),
+    ("Yakuza OST", "Yakuza 0 OST"),
+    ("M.I.A.", "Mia"), ("R.E.M.", "Rem"),
+])
+@pytest.mark.parametrize("answer", [True, False])
+def test_an_only_similar_artist_is_asked_about(env, name, stored, answer):
+    # 2026-12-23: Talk Talk's songs were Small Talk's, M.I.A.'s mixtape Mia's
+    session = env["session"]
+    other = _artist(session, stored, "Aquarium")
+    env["answers"].append(answer)  # False: what nobody answering gives
+
+    [song] = ie.run_import_batch([_entry(name, "It's My Life")])
+
+    assert env["questions"] == ["Do you wish to use the artist already in the database?"]
+    assert song.artist is other if answer else song.artist.name == name
+    assert ie.find_matching_artist(name, session) is (None if answer else song.artist)
+
+
+@pytest.mark.parametrize("name, stored", [
+    ("AC/DC", "ACDC"), ("R.E.M.", "REM"), ("R.E.M", "R.E.M."), ("M|O|O|N", "M.O.O.N."),
+    ("NO!NO!NO!", "NONONO"), ("P!nk", "P!NK"), ("C.J. Hilton", "CJ Hilton"),
+    ("The Caesars", "Caesars"), ("Caesars", "The Caesars"), ("Ellie Goulding", "EllieGoulding"),
+    ("Bjork", "Björk"), ("Toše Proeski", "Tose Proeski"), ("DJ TI¨STO", "DJ Tiesto"),
+    ("the_miracle_aligner", "The miracle aligner"), ("Rick & Morty", "Rick and Morty"),
+    ("Lady aga", "Lady Gaga"), ("Alicia Key", "Alicia Keys"),
+])
+def test_another_spelling_of_an_artist_is_taken_without_asking(env, name, stored):
+    artist = _artist(env["session"], stored, "Engel")
+
+    [song] = ie.run_import_batch([_entry(name, "Sonne")])
+
+    assert song.artist is artist and env["questions"] == []
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("Rammstien", "Rammstein", True), ("ACDC", "AC/DC", True), ("REM", "R.E.M.", True),
+    ("The Bangles", "The Beatles", False), ("Chet Baker", "Chet Faker", False), ("Mia", "M.I.A.", False),
+    ("Męskie Granie Orkiestra 2020", "Męskie Granie Orkiestra 2021", False),
+])
+def test_a_name_spelt_alike_whichever_is_stored(a, b, same):
+    assert ie._spelt_alike(a, b) is ie._spelt_alike(b, a) is same
+
+
+def test_an_artist_written_exactly_so_wins_over_the_other_form(env):
+    session = env["session"]
+    word, initials = _artist(session, "Mia", "Tanz"), _artist(session, "M.I.A.", "Bad Girls")
+    assert ie.find_matching_artist("M.I.A.", session) is initials
+    assert ie.find_matching_artist("M.I.A", session) is initials
+    assert ie.find_matching_artist("mia", session) is word
+
+
 # ==================== late entries ====================
 
 def test_late_entries_run_after_the_main_loop_and_before_the_reviews(env, capsys):

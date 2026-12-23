@@ -244,8 +244,9 @@ def find_similar_song(metadata: dict, artist_obj: Artist) -> Song | None:
 def find_matching_artist(name: str, session=None, artist_pool=None) -> Artist | None:
     """
     Look up whether `name` matches an artist already in the database - exact
-    match (case-insensitive) first, falling back to local fuzzy similarity
-    against candidates of a comparable name length.
+    match (case-insensitive) first, falling back to another spelling of the
+    name (_spelt_alike()) among candidates of a comparable length - never a
+    merely similar name, which resolve_artist() asks about.
 
     Pure read-only lookup - never calls out to MusicBrainz and never creates
     anything. Shared by resolve_artist() (deciding whether a parsed artist
@@ -336,13 +337,14 @@ def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
         # "Caesars": only the same name without its "The" is taken then
         same = [a for a in get_artists_from_db_session(artist_categories[0], search[4:], session=music_session,
                                                        artist_pool=artist_pool)
-                if any(name_key(n) == key for n in known_names(a))]
+                if any(name_key(n) == key and not _initials_or_word(name, n) for n in known_names(a))]
         return (same[0], True) if same else (None, False)
     if not existing_artists:
         return None, False
 
     # "Caesars" is "The Caesars" (similarity rates the pair too low)
-    same = [a for a in existing_artists if any(name_key(n) == key for n in known_names(a))]
+    same = [a for a in existing_artists
+            if any(name_key(n) == key and not _initials_or_word(name, n) for n in known_names(a))]
     if same:
         return same[0], True
 
@@ -358,13 +360,54 @@ def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
 
     for similar_artist in filtered_candidates:
         for known in known_names(similar_artist):
-            # A name with whole words more isn't a spelling of it: asked
-            # (resolve_artist(), extended_artists()), never taken silently
-            if (similarity(name, known) > scaled_similarity_threshold(name, known, SPELLING_CHECK_THRESHOLD)
-                    and not extends_by_words(name, known)):
+            if _similar_name(name, known) and _spelt_alike(name, known):
                 return similar_artist, True
 
     return None, True
+
+
+def _similar_name(name: str, known: str) -> bool:
+    """Alike enough to ask whether they're one artist (artists_to_ask_about());
+    a name with whole words more isn't."""
+    return (similarity(name, known) > scaled_similarity_threshold(name, known, SPELLING_CHECK_THRESHOLD)
+            and not extends_by_words(name, known))
+
+
+def _spelt_alike(name: str, known: str) -> bool:
+    """Whether a similar name (_similar_name()) is only spelt otherwise, to
+    be taken without asking: each word a typo apart at most
+    (title_spelling_variant()), the words cut otherwise by a sign
+    ("The_miracle_aligner"), or one letter missing anywhere ("DJ TI¨STO",
+    "Lady aga"). "Talk Talk" is no "Small Talk" (0.74), whose artist got
+    its songs (2026-12-23)."""
+    from rapidfuzz.distance import OSA
+
+    a, b = (re.sub(r"[\W_]+", "", normalize(n)) for n in (name, known))
+    # Another number is another name: "Yakuza 0 OST", "Męskie Granie Orkiestra 2021"
+    if _initials_or_word(name, known) or re.sub(r"\D", "", a) != re.sub(r"\D", "", b):
+        return False
+    if title_spelling_variant(name, known) or and_word_key(name) == and_word_key(known):
+        return True
+    return a == b or (len(a) != len(b) and min(len(a), len(b)) >= _MISSING_LETTER_NAME_MIN_CHARS
+                      and OSA.distance(a, b) == 1)
+
+
+# How many letters a name must have for _spelt_alike() to take one missing
+_MISSING_LETTER_NAME_MIN_CHARS = 7
+# "M.I.A.", "R.E.M", "O.S.T.R."
+_DOTTED_INITIALS_RE = re.compile(r"^(?:[^\W\d_]\.\s?)+[^\W\d_]\.?$")
+
+
+def _initials_or_word(a: str | None, b: str | None) -> bool:
+    """Whether one name is dotted initials and the other the same letters as
+    a word: "M.I.A." is no "Mia", whose artist got her mixtape (2026-12-23),
+    though name_key() drops the dots. Not "REM", in capitals: "R.E.M."."""
+    a, b = (a or "").strip(), (b or "").strip()
+    dotted = [bool(_DOTTED_INITIALS_RE.match(n)) for n in (a, b)]
+    if dotted[0] == dotted[1] or name_key(a) != name_key(b):
+        return False
+    word = b if dotted[0] else a
+    return word.isalpha() and not word.isupper()
 
 
 def extends_by_words(a: str | None, b: str | None) -> bool:
@@ -389,16 +432,19 @@ def _junk_extension(name: str, known: str) -> bool:
     return fold_diacritics(short).isascii() != fold_diacritics(extra).isascii()
 
 
-def extended_artists(name: str, session=None, artist_pool=None) -> list[Artist]:
+def artists_to_ask_about(name: str, session=None, artist_pool=None) -> list[Artist]:
     """The artists the local search finds for `name` whose name (or
-    synonym) is it with words of another alphabet more (_junk_extension()) -
+    synonym) is it with words of another alphabet more (_junk_extension()),
+    is only similar (_similar_name(): "Small Talk" for "Talk Talk") or is
+    the same letters as a word ("Mia" for "M.I.A.", _initials_or_word()) -
     for the import to ask about, never to take silently."""
     if not name or not normalize(name):
         return []
     music_session = session or open_and_set_global_database_sessions()[0]
     return [artist for artist in get_artists_from_db_session(artist_categories[0], normalize(name),
                                                              session=music_session, artist_pool=artist_pool)[:50]
-            if any(_junk_extension(name, known) for known in (artist.name, *artist_synonyms(artist)) if known)]
+            if any(_junk_extension(name, known) or _similar_name(name, known) or _initials_or_word(name, known)
+                   for known in (artist.name, *artist_synonyms(artist)) if known)]
 
 
 def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts: list = None) -> tuple:
@@ -457,14 +503,15 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     # length-similar candidates (see _match_artist_locally()).
     existing_artist, had_local_candidates = _match_artist_locally(new_artist_name)
     # Found by a Latin form, a synonym or likeness, but its name is this one
-    # with words more: asked after the batch, never taken silently (2026-12-02)
-    extended = ([existing_artist] if existing_artist is not None and _junk_extension(new_artist_name, existing_artist.name)
-                else extended_artists(new_artist_name) if existing_artist is None and had_local_candidates else [])
-    if extended:
-        show(f"Found artist {styled(extended[0].name, 'blue')} whose name has more words than "
+    # with words more (2026-12-02), or none found but a similar one is there
+    # (2026-12-23): asked after the batch, never taken silently
+    to_ask = ([existing_artist] if existing_artist is not None and _junk_extension(new_artist_name, existing_artist.name)
+              else artists_to_ask_about(new_artist_name) if existing_artist is None and had_local_candidates else [])
+    if to_ask:
+        show(f"Found artist {styled(to_ask[0].name, 'blue')} whose name is only similar to "
              f"{styled(new_artist_name, 'green')} - review deferred until the import finishes")
         pending_conflicts.append({"metadata": metadata, "normalized_name": normalized_name,
-                                  "candidate_artists": extended})
+                                  "candidate_artists": to_ask})
         artist_cache[normalized_name] = _PENDING_ARTIST
         return None, True
 

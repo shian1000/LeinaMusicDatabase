@@ -498,7 +498,7 @@ words more (a leading "the" aside). `_match_artist_locally()`'s similarity step 
 such a name, and `resolve_artist()` asks about a found artist whose name only adds words of
 another alphabet (`_junk_extension()`, "Zbigniew Stonoga" / "ｚｂｉｇｎｉｅｗ　ｓｔｏｎｏｇａ　ョ壱遺":
 normalize() reads full-width letters as plain ones, similarity() doesn't) and about the
-search's such candidates (`extended_artists()`) - the import's similar-artist question, after
+search's such candidates (`artists_to_ask_about()`) - the import's similar-artist question, after
 the batch, never a silent pick.
 
 ## Closest songs by score - the last resort

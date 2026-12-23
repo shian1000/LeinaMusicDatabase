@@ -97,13 +97,35 @@ def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetc
     if other := another_artist_named(case, song, names, fetch):
         return f'the request names another artist, "{other}"'
     if case.possible is not None and case.possible[1].endswith(_UPLOADER_READING) \
-            and (performer := _performer_named(case, fetch)) is not None:
+            and not _artists_first_name(case, song) and (performer := _performer_named(case, fetch)) is not None:
         return f'"{case.latest.artist}" may be a real performer - {performer}'
-    if (version := _names_another_version(case, song)) is not None:
+    version = _names_another_version(case, song)
+    if version is None and case.possible is not None and not song.version_kind \
+            and (_SURE_ARTIST_READING in case.possible[1] or _artists_first_name(case, song)):
+        # Leina Radio cuts "(Live @ Odra, Wrocław)" off "Dawid Podsiadło i
+        # Kaśka Sochacka - samoloty (Live ...)": its video's title has it
+        version = next((v for info in ([video_info(case)] if fetch else fetched_video_infos(case))
+                        if (v := read_version((info or {}).get("title")))), None)
+    if version is not None:
         kind = "live version" if version.kind == VERSION_LIVE else f"version ({version.kind})"
         return (f'the request names a {kind}, "{version.label or version.kind}"; this is the '
                 + ("studio song" if version.kind == VERSION_LIVE else "original"))
     return None
+
+
+def _artists_first_name(case: SongRequestCase, song: Song) -> bool:
+    """Whether the artist asked for, one the database doesn't know, is the
+    first word(s) of the name of `song`'s, found by its title (as an
+    uploader's request, _UPLOADER_READING), the very one asked for: "Ania" /
+    "Nigdy więcej nie tańcz ze mną" is Ania Dąbrowska's (2026-12-23) - never
+    "Queen" with Queen in the database."""
+    from utils.database.latin_names import song_titles
+
+    asked = normalize(case.latest.artist or "")
+    return (bool(asked) and case.possible is not None and case.possible[1].endswith(_UPLOADER_READING)
+            and normalize(case.metadata().title or "") in {normalize(t) for t in song_titles(song)}
+            and any(normalize(n or "").startswith(asked + " ")
+                    for n in (song.artist.name, song.artist.name_latin, *artist_synonyms(song.artist))))
 
 
 def _song_by_names(case: SongRequestCase, matcher) -> Song | None:
@@ -420,6 +442,30 @@ def performers_cover_inside(case: SongRequestCase, matcher, by_channel: bool = F
                       "request's")
 
 
+# "Céu (Oficial)": the artist's channel
+_OFFICIAL_BRACKET_RE = re.compile(r"\s*[(\[]\s*(?:official|oficial|officiel)\s*[)\]]\s*$", re.IGNORECASE)
+# Starts _surely_its_artist()'s reason (possible_doubt() looks for it)
+_SURE_ARTIST_READING = "surely the artist meant: "
+
+
+def _surely_its_artist(asked: str, song: Song) -> str | None:
+    """Why the artist a request names surely is that of `song`, which has the
+    very title asked for (2026-12-23) - else None: the name with an
+    "(Oficial)" after it ("Céu (Oficial)"), or every artist of a song of
+    several named in it ("Упершыню па-беларуску! Маргарыта Ляўчук feat.
+    Nizkiz")."""
+    from utils.database.song_artists import song_all_artists
+
+    key, artists = normalize(asked), song_all_artists(song)
+    names = [{normalize(n) for n in (a.name, getattr(a, "name_latin", None), *artist_synonyms(a)) if n} - {""}
+             for a in artists]
+    if (bare := normalize(_OFFICIAL_BRACKET_RE.sub("", asked))) != key and any(bare in own for own in names):
+        return f'"{asked}" is {song_artist_name(song)}\'s channel'
+    if len(artists) > 1 and all(any(f" {n} " in f" {key} " for n in own) for own in names):
+        return f'all its artists are named in the request\'s "{asked}"'
+    return None
+
+
 def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple | None:
     """(song, why) for the one song titled as the request (as the import
     reads it) whose artist (main or additional, by its name, Latin form or a
@@ -428,9 +474,10 @@ def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple 
     joined artists ("Vanic x K.Flay": Zella Day's "Make Me Fade" with
     K.Flay), or a typo apart (title_spelling_variant(): "Meja" / "Maja");
     when no song has the very title, a title a typo apart too ("All 'Bout
-    The Money" / "All About The Money"). Never pre-selected (owner,
+    The Money" / "All About The Money"). Not pre-selected (owner,
     2026-12-17: "Queen" / Queen Latifah's song is the Santana case again):
-    case.possible_doubt says why it may be the song. A version, a full album or a
+    case.possible_doubt says why it may be the song - unless the title is
+    the very one and _surely_its_artist() knows the artist. A version, a full album or a
     cover is never offered for a request that isn't one (a request naming a
     version isn't looked up). 2026-12-16: all three were offered only adding
     them again. None for none or several."""
@@ -462,6 +509,10 @@ def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple 
         return None
 
     found = {song.id: (song, reading) for song in titles.songs(title) if (reading := how(song))}
+    if len(found) == 1:
+        [(song, _)] = found.values()
+        if sure := _surely_its_artist(asked, song):
+            return song, f'{song_artist_name(song)}\'s "{song.title}" - {_SURE_ARTIST_READING}{sure}'
     if not found:
         found = {song.id: (song, f"{reading}, the title spelt otherwise")
                  for song in titles.resembling(title) if (reading := how(song))}
@@ -955,6 +1006,7 @@ def another_artist_named(case: SongRequestCase, song: Song, names: ArtistNames, 
     that the request's texts name as a performer - not inside quotes, not in
     a game's "<name>: " prefix, not a word of the song's title, not credited
     together with the song's artist ("Bing Crosby and The Andrews Sisters"),
+    not the original's of a cover credit (_covered_artists_of_title()),
     not an upload word (_NAMED_ARTIST_STOP_WORDS). The review doesn't
     pre-select `song` then: "Песняры \"Пагоня\" 1993" asked as Максім
     Багдановіч's was offered his "Пагоня" first, Песняры being in the
@@ -984,10 +1036,13 @@ def another_artist_named(case: SongRequestCase, song: Song, names: ArtistNames, 
             title_words.update(range(at, at + len(phrase)))
     other_titles = _slash_title_pieces(texts, song)
     descriptor = _artist_descriptor(case, song, spans, words)
+    originals = _covered_artists_of_title(every, song, names) if own_spans else set()
+    # "Ania", Ania Dąbrowska's first name, is "Anya" only across alphabets
+    first_name = normalize(case.latest.artist or "") if _artists_first_name(case, song) else None
     for start, end, artist in spans:
         key = " ".join(words[start:end])
-        if artist.id in own or len(key) < 4 or (end - start == 1 and key in _NAMED_ARTIST_STOP_WORDS) \
-                or COMPILATION_ARTIST_RE.search(key):
+        if artist.id in own | originals or key == first_name or len(key) < 4 \
+                or (end - start == 1 and key in _NAMED_ARTIST_STOP_WORDS) or COMPILATION_ARTIST_RE.search(key):
             continue  # a soundtrack's / a radio's name is no performer
         if title_words & set(range(start, end)) or key in other_titles or set(range(start, end)) <= descriptor:
             continue
@@ -998,6 +1053,22 @@ def another_artist_named(case: SongRequestCase, song: Song, names: ArtistNames, 
             continue
         return artist.name
     return None
+
+
+def _covered_artists_of_title(texts: list[str], song: Song, names: ArtistNames) -> set[int]:
+    """The ids of the artists a cover credit in `texts` names who have a song
+    of `song`'s title themselves: the original's, no other performer, when
+    `song` isn't marked as a cover - The Airborne Toxic Event's "Goodbye
+    Horses (Q Lazzarus Cover)" (2026-12-23). An artist without the title may
+    be the performer ("Štefan (Stephen cover)")."""
+    from utils.common.cover_names import read_cover
+    from utils.database.latin_names import song_titles
+
+    stored = {normalize(t) for t in song_titles(song)} - {""}
+    credited = [n for t in texts if (r := read_cover(None, t)) is not None and r.covered
+                for n in (r.covered, *_joined_parts(r.covered))]
+    return {a.id for n in credited for a in names.by_name().get(normalize(n), ())
+            if any(stored & {normalize(t) for t in song_titles(s)} for s in a.songs)}
 
 
 def _slash_title_pieces(texts: list[str], song: Song) -> set[str]:

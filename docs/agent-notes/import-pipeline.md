@@ -170,7 +170,13 @@ anonymous clients to roughly 1 request/second and answers 503 above that.
    `_match_artist_locally()` - the latter also returns whether *any* local
    candidate existed at all (not just whether one passed the similarity bar),
    which is what `resolve_artist()` uses to decide whether a MusicBrainz
-   fallback is even worth attempting. Before either, `same_name_artists()`: a name
+   fallback is even worth attempting. A similar name is taken silently only when it is spelt
+   otherwise (`_spelt_alike()`: a typo per word, one letter missing, another cut into words, the same
+   numbers); any other one (`artists_to_ask_about()`) is queued as an artist conflict, unattended a new
+   artist: "Talk Talk" went to "Small Talk" (0.74), "M.I.A." to "Mia", dotted initials being
+   another name than the word (`_initials_or_word()`; "REM" is "R.E.M.") - 2026-12-23. Measured on every
+   file tag and request: only "Star Ocean OST" / "Star Ocean 3 OST" and "Farrell ''Rusty'' Draper"
+   went from taken to asked. Before either, `same_name_artists()`: a name
    several artists go by (name, Latin form, transliteration, case aside, the name's own
    Latin forms counted - "Rondo" / "Рондо") is queued like a similar-artist conflict
    (`"same_name": True`) and asked after the batch with `prompts.choose()` (which one, or

@@ -1529,6 +1529,11 @@ TITLE_AMPERSAND_WORDS = frozenset({"and", "und", "et", "i", "y", "n"})
 # Only used to *propose* duplicates, never to rename anything.
 DUPLICATE_TITLE_EXTRA_JUNK = frozenset({"visualiser", "visualizer", "official visualiser", "official visualizer",
                                         "teledysk", "oficjalny teledysk", "lyrics", "audio"})
+# Upload words left in capitals at the end of a requested title written
+# otherwise ("Czôrné pòdniebienié WIDEO", "Czarne i białe NOWOŚĆ", 2026-12-23):
+# cut only to find the song (song_request_readings.title_without_request_junk()).
+# Not in the lists above, which clean stored titles too
+REQUEST_TITLE_UPPERCASE_JUNK = ("WIDEO", "NOWOŚĆ")
 # Words naming a version: a proposed duplicate whose titles differ in them is
 # left unticked in the review ("Spider and the Fly" / "... (acoustic)"). Normalized
 # words; besides English and Polish those of version_names' languages that are no

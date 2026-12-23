@@ -64,6 +64,7 @@ from config.constants import (
     DUPLICATE_TITLE_EXTRA_JUNK,
     DUPLICATE_VERSION_WORDS,
     RECORD_LABEL_CHANNELS,
+    REQUEST_TITLE_UPPERCASE_JUNK,
     SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS,
     SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY,
     SONG_REQUEST_COLON_ARTIST_MAX_WORDS,
@@ -745,7 +746,8 @@ def _song_count(session, artist) -> int:
 # look the song up - never stored (the cleanup keeps these: "Lyrics" may end
 # a title, "prod" start a word): a producer credit with no bracket ("Czarne
 # lustra prod. White House"), an upload word left at the end
-# (DUPLICATE_TITLE_EXTRA_JUNK: "Bloom lyrics"), a bracket naming the song a
+# (DUPLICATE_TITLE_EXTRA_JUNK: "Bloom lyrics", REQUEST_TITLE_UPPERCASE_JUNK:
+# "Wszëtce Lëdze WIDEO"), a bracket naming the song a
 # cover is of ("Adam dał imiona zwierzętom (Bob Dylan's 'Man Gave Names to
 # All the Animals')"), and the artist heading it before a colon. 2026-11-22:
 # the three were added again or left to the owner
@@ -753,6 +755,9 @@ _UNBRACKETED_PRODUCER_CREDIT_RE = re.compile(r"\s+(?:prod\b\.?|produced\s+by\b)\
 _TRAILING_UPLOAD_WORDS_RE = re.compile(
     r"[\s\-–—|:]+(?:" + "|".join(map(re.escape, sorted(DUPLICATE_TITLE_EXTRA_JUNK, key=len, reverse=True)))
     + r")\s*$", re.IGNORECASE)
+# ... in capitals after a title that isn't all in them ("MOJE WIDEO" may be one)
+_TRAILING_UPPERCASE_WORD_RE = re.compile(
+    r"^(?P<title>.*[^\W\d_].*?)[\s\-–—|:]+(?:" + "|".join(map(re.escape, REQUEST_TITLE_UPPERCASE_JUNK)) + r")\s*$")
 _ORIGINAL_SONG_BRACKET_RE = re.compile(
     r"\s*[(\[][^()\[\]]*?\w['’]s\s+['‘’\"“”„«][^()\[\]]+['‘’\"“”»]\s*[)\]]\s*$")
 
@@ -770,6 +775,8 @@ def title_without_request_junk(title: str | None, artist: str | None) -> str | N
         cut = rest.strip()
     cut = _ORIGINAL_SONG_BRACKET_RE.sub("", cut)
     cut = strip_producer_credit(_UNBRACKETED_PRODUCER_CREDIT_RE.sub("", cut))
+    if (word := _TRAILING_UPPERCASE_WORD_RE.match(cut)) and not word["title"].isupper():
+        cut = word["title"]
     cut = strip_trailing_junk_suffix(_TRAILING_UPLOAD_WORDS_RE.sub("", cut))
     cut = _without_subtitle_tail(cut)
     return cut.strip() or title

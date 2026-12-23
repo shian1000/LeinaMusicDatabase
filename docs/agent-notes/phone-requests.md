@@ -76,7 +76,10 @@ artist looks real - its Topic / VEVO channel, a video title "<artist> - ", Music
 Rick Astley got The Black Keys' song, 2026-12-18; never a known artist's name that is a whole " / " piece
 of a title another piece of which is the song's - "Štefan / Stephen / Штефан", `_slash_title_pieces()` -,
 nor one opening what the request's artist field adds after the song's artist with words naming nobody -
-"Held Gothic Hip Hop", a series, `_artist_descriptor()`; 2026-12-19); of songs it names equally well, the
+"Held Gothic Hip Hop", a series, `_artist_descriptor()`; 2026-12-19;
+nor the original's artist a cover credit names, when that artist has a song of the title too -
+"Goodbye Horses (Q Lazzarus Cover)", `_covered_artists_of_title()` -, nor for the first name of the artist of the one
+song so titled, an artist the database doesn't know by it alone - "Ania" / Ania Dąbrowska, `_artists_first_name()`; 2026-12-23); of songs it names equally well, the
 requested artist's cover of every other one's artist wins ("Daft Punk | Something About Us | Pomplamoose",
 `_requested_performers_cover()`), a cover credit's joined artists ("Daft Punk & Pharrell Williams Cover") each
 count as the original's; a cover request by a known artist is also offered that artist's one cover whose
@@ -85,14 +88,16 @@ distinctive title stands in it ("If Pumped Up Kicks was an 80s song... (Synthwav
 offered: ABBA's "… Cover in Attic Greek" on "the_miracle_aligner"); a title saying only what the upload is
 ("videoklip", "Polish song about the war…") offers the one song titled as the artist part
 (`_song_titled_as_artist()`), and a game's or compilation's upload `… | Artist - "Title"` suggests what it
-credits after the pipe (`pipe_title_suggestion()`; 2026-12-22); `title_without_request_junk()` also cuts a subtitled upload's tail ("PL
+credits after the pipe (`pipe_title_suggestion()`; 2026-12-22); `title_without_request_junk()` also cuts "WIDEO" / "NOWOŚĆ" in capitals after a title that isn't
+(`REQUEST_TITLE_UPPERCASE_JUNK`, apart from the junk lists that clean stored titles) and a subtitled upload's tail ("PL
 (polskie napisy)", a bracket Leina Radio cut: "PL (polskie", `_without_subtitle_tail()`)), and readings with a
 number or a lone title word for an artist are dropped, `drop_implausible_readings()`; 2026-12-11's
 100-song playlist: 39 → 82 settled or offered; a request saying "cover" also names the artist's one cover
 of another artist named there. Also `_resembling_artist_song()`: the one song of the title whose artist
 the requested name starts / is started by ("Elijah N" / "Elijah"; never pre-selected, owner 2026-12-17: "Queen" / Queen Latifah), is one of its joined
 artists ("Vanic x K.Flay" / Zella Day's with K.Flay) or is a typo apart ("Meja" / "Maja", the title too,
-`TitleIndex.resembling()`), none of them pre-selected; and, right before the case is shown, a request
+`TitleIndex.resembling()`), none of them pre-selected but the very title by "<artist> (Oficial)" or by a request
+naming every artist of a song of several, `_surely_its_artist()` (still a doubt when the video's title names a version); and, right before the case is shown, a request
 with no artist (" - Topic") is the one song of its title crediting every artist of its video's
 "Provided to YouTube" line, by surname too, `described_song()` - 2026-12-16; `named_artist_song()`
 also reads the YouTube Music credit, `artists` / `track` - "Группа крови" on the band's own channel
