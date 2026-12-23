@@ -813,15 +813,18 @@ def test_the_instrumental_list_marks_the_ticked_and_turns_down_an_unticked_claim
 
 def test_a_song_nothing_hints_is_instrumental_leaves_no_pending_question(lyrics_db, monkeypatch):
     # 400+ sung songs whose lyrics weren't found waited as "is it instrumental?" (2026-12-11):
-    # only a source's word, an "Intro" title, an instrumental genre or album keep one for later
-    sung, intro, jazz = _song("Kometa"), _song("Intro"), _song("Blue", genre="jazz")
-    sung.id, intro.id, jazz.id = 1, 2, 3
+    # only a source's word, an "Intro" title, an instrumental genre or album keep one for later;
+    # a broad genre alone doesn't (2026-12-23: 183 jazz / electronic / house songs asked about)
+    sung, intro, ambient = _song("Kometa"), _song("Intro"), _song("Blue", genre="ambient")
+    broad = [_song("Smooth", genre="jazz"), _song("Club", genre="electronic, house")]
+    for song_id, song in enumerate([sung, intro, ambient, *broad], start=1):
+        song.id = song_id
     kept = []
     monkeypatch.setattr("questionary.checkbox", lambda question, choices: type("C", (), {"ask": lambda self: []})())
     monkeypatch.setattr(lyrics_review, "submit_global_database_session", lambda: None)
     monkeypatch.setattr("utils.ui.prompts.leave_for_later", lambda questions: kept.extend(q for q in questions if q))
     with store.lyrics_db_session(lyrics_db) as session:
-        lyrics_review._offer_instrumental(session, [(sung, None), (intro, None), (jazz, None)])
+        lyrics_review._offer_instrumental(session, [(song, None) for song in (sung, intro, ambient, *broad)])
     assert [q.label for q in kept] == ["Lao Che - Intro", "Lao Che - Blue"]
 
 

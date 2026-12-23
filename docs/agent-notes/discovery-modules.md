@@ -313,11 +313,12 @@ Gdańsk", "Koncert w Jarocinie", not "Live Through This") or the source says the
 (`DiscoveryResult` / `YearDiscoveryResult.release_kind`, `AlbumMatch` carries it with
 `matched_title`; MusicBrainz sets `live` / `remix` from the release group's secondary types,
 `_SECONDARY_TYPE_VERSION_KINDS`). One check, applied in:
-- **Albums** (`fill_missing_albums()`, the menu, Run all, the import's fill-in, the timer): a sure
-  match that doesn't fit goes to `review_version_albums()` (`utils/ui/album_guess_review.py`, at
-  the end with the other Albums lists, none ticked, no rule: unattended nothing is saved). A
-  ticked one is saved with its details (`_save_album_details()`: the release's year too). The
-  fallbacks (the album off the song's own YouTube link, "Singles" for a cover-like name) go
+- **Albums** (`fill_missing_albums()`, the menu, Run all, the import's fill-in, the timer): a
+  match that doesn't fit - a sure one, an unsure source's or one found with the names swapped - is
+  passed over with a printed line (`_is_originals_album()`): not saved, in no list, no pending
+  question, not asked for by hand, and the song is marked done, unattended too (owner, 2026-12-23:
+  such questions, "Everything but the Girl - Missing" (remix) -> "Amplified Heart", were all
+  dismissed). The fallbacks (the album off the song's own YouTube link, "Singles" for a cover-like name) go
   through the same check - they carry no recording title.
 - **Album details**: a live version's year isn't held against the studio song's first release
   (`year_after_the_song()` would call a live album's year a reissue's).
@@ -330,15 +331,18 @@ Gdańsk", "Koncert w Jarocinie", not "Live Through This") or the source says the
   (always reviewed), a version label's year ("Live, Fryderyki 2018"), a year in the imported
   title, `get_known_album_year()` (the stored album's) and "Check stored years" (skips versions).
 Left as it was: MusicBrainz still never picks a live release for an album or a single's year, so
-a live version's album from it is usually held now rather than found - searching live releases for
+a live version's album from it is usually passed over now rather than found - searching live releases for
 a live version would need the modules to know the version (they get artist and title only).
 
 A cover (`covered_artist_id` / `covered_title`) goes through the same check (2026-12-18: "Sati
 Akura - Gurenge (LiSA cover)" got LiSA's EP "Gurenge" and its 2019): its found album / year is
 saved unasked only when the source names the release's or track's artist (`matched_artist`,
 which `_match_resembles()` already checked against the performer; `AlbumMatch` carries it, the
-tracklist cache from the track's credit) or it is the "Singles" fallback. Else it waits in the
-same unticked lists (`own_release_kind()` = "cover" for the messages).
+tracklist cache from the track's credit) or it is the "Singles" fallback. Else it waits
+unticked, a year in the same list as a version's, an album in `review_cover_albums()`
+(`utils/ui/album_guess_review.py`, at the end with the other Albums lists, no rule: unattended
+nothing is saved; a ticked one is saved with its details, the release's year too). A cover that is
+also a live version, remix or edit counts as that version (`own_release_kind()`).
 Tests: `tests/test_live_version_lookups.py`.
 
 ## Release-year lookups ("Fill missing data -> Years") and `get_release_year()`

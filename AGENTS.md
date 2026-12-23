@@ -476,8 +476,8 @@ the note, then read that section, not the whole file).
   `review_album_guesses()` (`utils/ui/album_guess_review.py`, same place: albums only a
   `needs_review` source knew - Google's panel - none ticked), and
   `review_soundtrack_guesses()` (`utils/ui/soundtrack_review.py`, same place: artist names that may
-  be a game or film, none ticked), and `review_version_albums()` (same file as the guesses: a
-  live version's album that isn't a live release, none ticked; these four Albums lists are one
+  be a game or film, none ticked), and `review_cover_albums()` (same file as the guesses: a
+  cover's album not known to be the performer's, none ticked; these four Albums lists are one
   `tick_album_pairs()`, with no rule - unattended they save nothing), and
   `offer_album_resolution()` (`utils/ui/album_resolution_review.py`, end of `run_import_batch()`:
   the album titles its new songs share with other artists) — see

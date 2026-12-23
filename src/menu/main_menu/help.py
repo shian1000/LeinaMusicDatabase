@@ -263,9 +263,10 @@ data to fill in for the imported songs - albums, then years (a year in a video's
 lyrics are stored or every lyrics module has been asked about it, the rest waiting for Lyrics;
 Years also checks the years already stored - one later than the song's first release on
 MusicBrainz is a reissue's or a compilation's, offered to change in one list; a live version
-takes an album or year only from a live release - '... (Live at ...)', 'Live in ...', a live
-album on MusicBrainz -, the rest is asked at the end, unticked, since a lookup by artist and title
-finds the studio original's; the timer never saves those), "Import covers from mp3 tags", and
+(a remix or edit likewise) takes an album or year only from a live release - '... (Live at ...)',
+'Live in ...', a live album on MusicBrainz -, since a lookup by artist and title finds the studio
+original's: another album is passed over, another year asked about at the end, unticked, and never
+saved by the timer), "Import covers from mp3 tags", and
 Settings -> Server -> "Index music library" to link the files.
 """,
     "Keeping the catalog clean": """

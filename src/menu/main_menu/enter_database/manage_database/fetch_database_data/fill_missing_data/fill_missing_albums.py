@@ -1,5 +1,5 @@
 from utils.common.project_names import song_project_name
-from utils.common.version_names import lookup_fits_version, own_release_kind, version_needing_own_release
+from utils.common.version_names import lookup_fits_version, version_needing_own_release
 from utils.database.database_getter import get_songs_with_empty_category
 from utils.database.database_management import edit_db_entry
 from utils.database.done_checks import Question, done_ids, mark_done
@@ -16,7 +16,7 @@ from utils.discoveries.discoveries_manager import (
     load_discovery_modules,
     year_after_the_song,
 )
-from utils.ui.album_guess_review import review_album_guesses, review_version_albums
+from utils.ui.album_guess_review import review_album_guesses, review_cover_albums
 from utils.ui.album_swap_review import review_swapped_albums
 from utils.ui.soundtrack_review import review_soundtrack_guesses
 from utils.database.soundtrack_albums import guess_soundtrack_album, known_soundtrack_works, list_album_work, listed_works
@@ -43,7 +43,7 @@ def _save_album_details(saved, modules=()):
     the album row's if it has one, else the source's, only from a module
     enabled for Years too and never one later than the song first came out
     (year_after_the_song(), asked of `modules`; not for a live version, by
-    nature later, whose album was a live one or the owner's pick) - and the album row's year,
+    nature later, whose album was a live one) - and the album row's year,
     type and ids on the other sites. Once the songs are flushed, so they're
     on their album rows."""
     saved = [(song, match) for song, match in saved
@@ -72,6 +72,24 @@ def _save_album_details(saved, modules=()):
         for column, value in match.album_ids.items():
             if getattr(album, column) is None:
                 setattr(album, column, value)
+
+
+def _fits(song, match) -> bool:
+    """lookup_fits_version() of the album found."""
+    return lookup_fits_version(song, [match.album, getattr(match, "matched_title", None)],
+                               getattr(match, "release_kind", None), getattr(match, "matched_artist", None))
+
+
+def _is_originals_album(song, match) -> bool:
+    """Is the album found for this live version, remix or edit not a release
+    of that version, so likely the original's? Said in a line; the caller
+    neither saves nor asks about it (owner, 2026-12-23: all 22 such questions
+    were dismissed)."""
+    kind = version_needing_own_release(song)
+    if kind is None or match is None or match.album is None or _fits(song, match):
+        return False
+    print(f"Album {YELLOW}{match.album}{RESET} passed over for the {kind} version: likely the original's")
+    return True
 
 
 def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
@@ -109,10 +127,9 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
     album_guesses = []
     # (song, album) where the song's artist may be the game or film itself
     soundtrack_guesses = []
-    # (song, AlbumMatch) of a live version whose album found isn't a live one, or
-    # of a cover whose album's artist the source didn't name: most likely the
-    # original's (lookup_fits_version())
-    version_finds = []
+    # (song, AlbumMatch) of a cover whose album's artist the source didn't name:
+    # most likely the original's (lookup_fits_version())
+    cover_finds = []
     known_works = listed = None  # read at the first song no module found an album for
     looked_at = []  # the songs whose lookup ended (not one a stop cut short)
 
@@ -131,7 +148,9 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
             print(f"Checking for {YELLOW}{label}{RESET}")
             found[id(song)] = (song, None, None)
             match = discover_album(song, discovery_modules, album_cache)
-            if getattr(match, "needs_review", False):
+            if _is_originals_album(song, match):
+                del found[id(song)]  # done with: not among the ones to fill in by hand
+            elif getattr(match, "needs_review", False):
                 print(f"Unsure album: {YELLOW}{match.album}{RESET}, asking about it at the end")
                 album_guesses.append((song, match))
             elif match is None or match.album is None:
@@ -142,21 +161,19 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
                 if known_works is None:
                     known_works, listed = known_soundtrack_works(session), listed_works(session)
                 guess = guess_soundtrack_album(song.artist.name, known_works, listed)
-                if swapped_match:
+                if _is_originals_album(song, swapped_match):
+                    del found[id(song)]
+                elif swapped_match:
                     print(f"Found album {YELLOW}{swapped_match.album}{RESET} with the artist and title swapped, "
                           "asking about it at the end")
                     swapped_finds.append((song, swapped_match))
                 elif guess:
                     print(f"The artist may be a soundtrack: {YELLOW}{guess}{RESET}, asking about it at the end")
                     soundtrack_guesses.append((song, guess))
-            elif not lookup_fits_version(song, [match.album, getattr(match, "matched_title", None)],
-                                         getattr(match, "release_kind", None), getattr(match, "matched_artist", None)):
-                kind = own_release_kind(song)
-                isnt = ("isn't known to be the performer's release" if kind == "cover"
-                        else f"version isn't a {kind} release")
-                print(f"Album {YELLOW}{match.album}{RESET} found for the {kind} {isnt} (likely the original's), "
-                      "asking about it at the end")
-                version_finds.append((song, match))
+            elif not _fits(song, match):
+                print(f"Album {YELLOW}{match.album}{RESET} found for the cover isn't known to be the performer's "
+                      "release (likely the original's), asking about it at the end")
+                cover_finds.append((song, match))
             else:
                 if match.album == SINGLES_ALBUM:
                     warn(f"{label}{RESET} is a single. Added to {YELLOW}{match.album}")
@@ -190,7 +207,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
         if album is not None:
             save(song, album, match)
     for song, match in [*review_album_guesses(album_guesses), *review_swapped_albums(swapped_finds),
-                        *review_version_albums(version_finds)]:
+                        *review_cover_albums(cover_finds)]:
         save(song, match.album, match)
     for song, album in review_soundtrack_guesses(soundtrack_guesses):
         save(song, album)
@@ -200,7 +217,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
     # Not typed in (a no, an empty answer, the automation): left for the
     # owner's pending questions rather than forgotten
     # (a guess left unticked waits already, with what was guessed)
-    guessed = [song for song, _ in [*album_guesses, *swapped_finds, *version_finds, *soundtrack_guesses]]
+    guessed = [song for song, _ in [*album_guesses, *swapped_finds, *cover_finds, *soundtrack_guesses]]
     missing = [song for song, album, _ in found.values() if album is None]
     questions = {song.id: Question("albums", [song.id], f"{song.artist.name} - {song.title}",
                                    "No source found its album - what is it?", saves="album", typed=True)

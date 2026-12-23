@@ -768,8 +768,8 @@ VERSION_KINDS = tuple(VERSION_KIND_LABELS)
 # Last Time", live, got the 1965 studio single's album and year, 2026-11-22). A value found for
 # one is saved without asking only when the release itself is that kind of version - its title
 # reads so ("... (Live at ...)", "Live in ...") or the source says (MusicBrainz's "Live" release
-# group) -, else the owner reviews it, and nothing of it is saved unattended (owner, 2026-11-24;
-# version_names.lookup_fits_version()). Remixes and edits too: "Another Love (Zwette Edit)" got
+# group) -, else a year is reviewed by the owner, never saved unattended (owner, 2026-11-24), and
+# an album is passed over unasked (owner, 2026-12-23; version_names.lookup_fits_version()). Remixes and edits too: "Another Love (Zwette Edit)" got
 # Tom Odell's studio album, "Jesteś lekiem na całe zło (Old Spice Edit)" the 1983 original's year.
 VERSIONS_NEEDING_OWN_RELEASE = frozenset({VERSION_LIVE, VERSION_REMIX, VERSION_EDIT})
 # A recording at least this long (a library file, a YouTube video) may be a
@@ -1195,9 +1195,12 @@ LYRICS_RETRY_DAYS = 180
 # album with instrumental songs (lyrics_review._may_be_instrumental())
 INTERLUDE_TITLE_RE = re.compile(r"(?i)(?<!\w)(?:intro|outro|interlude|intermezzo|prelude|preludium|skit|"
                                 r"wstęp|instrumental|opening act|ending act)(?!\w)")
-INSTRUMENTAL_GENRE_HINTS = ("instrumental", "ambient", "post-rock", "jazz", "classical", "soundtrack",
-                            "video game music", "downtempo", "house", "techno", "trance", "drum and bass",
-                            "dub", "math rock", "lounge", "electronic")
+# Only genres most of whose songs in the catalog are instrumental (over 60% of
+# those with a known language, 2026-12-23). Broad ones hint nothing alone:
+# jazz 36%, electronic 24%, house 19% - 183 of 223 songs asked about for their
+# genre only were such (owner, 2026-12-23)
+INSTRUMENTAL_GENRE_HINTS = ("instrumental", "ambient", "post-rock", "classical", "soundtrack",
+                            "video game music", "math rock")
 # Leina Radio's lyrics timing per recording (utils/database/lyrics_offsets.py)
 # waiting for its song (a song request the owner hasn't settled) or for
 # LRCLIB is dropped after this many days

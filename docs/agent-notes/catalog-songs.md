@@ -148,8 +148,9 @@ Albums and Years look a song up by artist and title, so a version gets its origi
 for a kind in `constants.VERSIONS_NEEDING_OWN_RELEASE` (live, remix, edit; owner 2026-11-24) a
 found album / year is saved unasked only when `version_names.lookup_fits_version()` holds (the
 release's or matched recording's title reads as live, or the source's `release_kind` says so -
-MusicBrainz's "Live" / "Remix" release group); else it goes to that step's review unticked and the timer
-never saves it. Every lookup writing `songs.album` / `songs.year` for a song (`fill_missing_albums()`
+MusicBrainz's "Live" / "Remix" release group); else the album is passed over unasked (owner 2026-12-23), the year goes to
+Years' review unticked and the timer never saves it. Every lookup writing `songs.album` /
+`songs.year` for a song (`fill_missing_albums()`
 incl. `_save_album_details()`, `fill_missing_years._collect()`) goes through that one check -
 a new one must too; it holds a cover's found release too unless the source names the performer
 as its artist (`matched_artist`; LiSA's EP for Sati Akura's "Gurenge" cover, 2026-12-18) ([discovery-modules note](discovery-modules.md) → "A live

@@ -79,7 +79,10 @@ checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `pro
   id, a value for a question that takes none, a year out of range) stops the command with nothing
   saved. Answers `answered` (`id`, `label`, `done`) and `left`. Saved through the menu's own
   `pending_review.apply_answer()`: the step's save (`edit_db_entry()`, `set_song_genre()`,
-  `set_latin_form()`, `save_lyrics()`, ...), then the item marked done by its step.
+  `set_latin_form()`, `save_lyrics()`, ...), then the item marked done by its step. A long file is
+  slow and holds the lock throughout (1,471 answers: 2-3 min, 2026-12-23), so run it in the
+  background; `locked` can last 15 minutes and more while the timer runs its lookups - retry until
+  it gets through.
 - `pending rules` - answers the open questions the automation's rules take by now
   (`pending_review.apply_rules()`, also run by the timer after its steps and at the start of the menu's
   "Pending questions"): a question keeps the `rule` and `facts` it was asked with (checks.db migration

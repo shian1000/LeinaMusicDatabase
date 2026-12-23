@@ -2,8 +2,8 @@
 (Google's "first album" of a recording, maybe a compilation: "Folk Hit Maraton
 4"), in one checkbox list. Nothing is ticked: the caller saves only the ones
 the owner picks. tick_album_pairs() is that list, shared by the other reviews
-at the end of Albums (swapped names, soundtrack guesses, live versions'
-albums - review_version_albums()). None of them has a rule: unattended,
+at the end of Albums (swapped names, soundtrack guesses, covers'
+albums - review_cover_albums()). None of them has a rule: unattended,
 nothing of them is saved. The pairs left unticked wait in the owner's
 pending questions (done_checks.ask_later())."""
 
@@ -48,22 +48,20 @@ def review_album_guesses(found: list) -> list:
                             "Save which albums?", "None of these albums saved.")
 
 
-def review_version_albums(found: list) -> list:
-    """Ask about these (song, AlbumMatch) pairs: live versions whose album
-    found isn't a live release, and covers whose album's artist the source
-    didn't name (version_names.lookup_fits_version()) - the
-    lookup searches by artist and title and finds the studio original's
-    ("The Rolling Stones - The Last Time", live, got the 1965 single). Nothing
-    ticked. Returns the pairs ticked; the caller saves their albums (with the
-    release's year) and commits."""
+def review_cover_albums(found: list) -> list:
+    """Ask about these (song, AlbumMatch) pairs: covers whose album's artist
+    the source didn't name (version_names.lookup_fits_version()) - the lookup
+    searches by artist and title and finds the original's ("Sati Akura -
+    Gurenge (LiSA cover)" got LiSA's EP). Nothing ticked. Returns the
+    pairs ticked; the caller saves their albums (with the release's year) and
+    commits."""
     def album(pair):
         match = pair[1]
         return f"{match.album} ({match.year})" if match.year else match.album
 
-    return tick_album_pairs(found, [f"{len(found)} version(s) or cover(s) with an album that isn't a release of "
-                                    "that version / not known to be the performer's",
-                                    "Albums and years are looked up by artist and title, which finds the original's "
-                                    "release - a live take gets the studio album, a cover the original's.",
+    return tick_album_pairs(found, [f"{len(found)} cover(s) with an album not known to be the performer's",
+                                    "Albums are looked up by artist and title, which often finds the original's "
+                                    "release.",
                                     "Ticked: the album (and its year) is saved.",
                                     "Unticked: the song stays without an album."],
                             "Save which albums?", "None of these albums saved.", album=album)

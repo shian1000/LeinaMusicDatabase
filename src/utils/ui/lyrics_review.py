@@ -152,8 +152,8 @@ def _lyrics_question(song, question: str, proposal: str, lyrics: Lyrics | None, 
 
 def _may_be_instrumental(facts: dict) -> bool:
     """Whether anything hints a song nothing had words for is instrumental:
-    a source saying so, an "Intro" / "Interlude" / "Skit" title, an
-    instrumental genre (INSTRUMENTAL_GENRE_HINTS) or an album with
+    a source saying so, an "Intro" / "Interlude" / "Skit" title, a
+    mostly instrumental genre (INSTRUMENTAL_GENRE_HINTS) or an album with
     instrumental songs."""
     genres = normalize(facts.get("genres") or "")
     return bool(facts["source_says_instrumental"] or facts["title_interlude"]

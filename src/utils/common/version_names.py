@@ -225,7 +225,8 @@ def lookup_fits_version(song, titles, release_kind: str | None = None, matched_a
     covered_title) only when the source names the release's artist
     (`matched_artist`, checked by the lookup to be the song's own performer),
     or it is the "Singles" fallback, no release. Else the owner reviews the
-    value - a live take otherwise gets the studio single's album and year,
+    value, but a version's album is passed over unasked - a live take
+    otherwise gets the studio single's album and year,
     "Sati Akura - Gurenge (LiSA cover)" got LiSA's EP and its 2019 (2026-12-18)."""
     if (getattr(song, "covered_artist_id", None) or getattr(song, "covered_title", None)) \
             and not matched_artist and SINGLES_ALBUM not in titles:

@@ -2,8 +2,8 @@
 "live"): the lookup searches by artist and title and finds the studio
 original's release, so a value is saved unasked only when the release found is
 live too - its title reads so, or the source says (MusicBrainz's "Live"
-release group) - else the owner reviews it, and unattended nothing of it is
-saved (owner, 2026-11-24). Real case 2026-11-22: "The Rolling Stones - The
+release group) - else the owner reviews the year, never saved unattended
+(owner, 2026-11-24), and the album is passed over unasked (2026-12-23). Real case 2026-11-22: "The Rolling Stones - The
 Last Time" (live, video kvIIM2AZgCA) got the 1965 studio single's album and
 year. A cover the same way, unless the source names its performer as the
 release's artist: "Sati Akura - Gurenge (LiSA cover)" got LiSA's EP "Gurenge"
@@ -11,6 +11,7 @@ and 2019 (2026-12-18). Every lookup, prompt and DB write mocked."""
 
 import importlib
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,7 +23,7 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
 import menu.main_menu  # noqa: F401,E402  (import order, see AGENTS.md)
-from config.constants import VERSION_ACOUSTIC, VERSION_LIVE, VERSION_REMIX  # noqa: E402
+from config.constants import VERSION_ACOUSTIC, VERSION_EDIT, VERSION_LIVE, VERSION_REMIX  # noqa: E402
 from utils.common.version_names import lookup_fits_version, reads_as_version  # noqa: E402
 from utils.discoveries.discoveries_manager import AlbumMatch  # noqa: E402
 from utils.discoveries.discovery_result import YearDiscoveryResult  # noqa: E402
@@ -179,20 +180,27 @@ def test_unattended_a_held_live_year_is_never_saved(monkeypatch):
 
 # ==================== Albums ====================
 
-def _albums(monkeypatch, songs, match, ticks=()):
+def _albums(monkeypatch, songs, match, ticks=(), swapped=False, asked=None):
     """Run Albums for `songs` with every lookup answering `match`; the review
-    ticks `ticks`. Returns (album edits, the review's labels, the pairs whose
+    ticks `ticks`, the names may be `swapped`, the yes/no questions go into
+    `asked`. Returns (album edits, the review's labels, the pairs whose
     album details were saved)."""
     module = importlib.import_module(f"{_PKG}.fill_missing_albums")
     edits, shown, details = [], [], []
     monkeypatch.setattr(module, "close_global_driver", lambda: None)
     monkeypatch.setattr(module, "load_max_songs_per_fetch", lambda: 100)
     # "No" - what it asked about waits in the pending questions
-    monkeypatch.setattr(module, "ask_yes_no", lambda q, later=None, **k: prompts.leave_for_later(later) or False)
+    def ask_yes_no(question, later=None, **_):
+        if asked is not None:
+            asked.append(question)
+        prompts.leave_for_later(later)
+        return False
+
+    monkeypatch.setattr(module, "ask_yes_no", ask_yes_no)
     monkeypatch.setattr(module, "submit_global_database_session", lambda: None)
     monkeypatch.setattr(module, "edit_db_entry", lambda song, category, value: edits.append((song.title, category, value)))
     monkeypatch.setattr(module, "require_global_database_sessions", lambda: (None, None))
-    monkeypatch.setattr(module, "may_be_swapped", lambda session, song: False)
+    monkeypatch.setattr(module, "may_be_swapped", lambda session, song: swapped)
     monkeypatch.setattr(module, "known_soundtrack_works", lambda session: set())
     monkeypatch.setattr(module, "listed_works", lambda session: set())
     monkeypatch.setattr(module, "load_discovery_modules", lambda: [])
@@ -211,37 +219,52 @@ def _albums(monkeypatch, songs, match, ticks=()):
     return edits, shown, details
 
 
-def test_a_live_version_given_the_studio_single_goes_to_review_unticked(monkeypatch, capsys):
-    song = _song(STUDIO_SINGLE, VERSION_LIVE)
-    edits, shown, details = _albums(monkeypatch, [song], AlbumMatch(STUDIO_SINGLE, year=1965,
-                                                                    matched_title=STUDIO_SINGLE))
+@pytest.mark.parametrize("unattended", [False, True])
+@pytest.mark.parametrize("kind", [VERSION_LIVE, VERSION_REMIX, VERSION_EDIT])
+@pytest.mark.parametrize("how", ["sure", "unsure", "swapped", "also a cover"])
+def test_a_versions_album_that_doesnt_fit_is_passed_over_and_done(monkeypatch, capsys, how, kind, unattended):
+    # "Everything but the Girl - Missing" (Todd Terry Club Mix) -> "Amplified Heart"
+    from utils.database.done_checks import pending_questions
+    module = importlib.import_module(f"{_PKG}.fill_missing_albums")
+    song = _song(STUDIO_SINGLE, kind)
+    if how == "also a cover":
+        song.covered_artist_id = 7
+    match = AlbumMatch("Out of Our Heads", year=1965, matched_title=STUDIO_SINGLE, needs_review=how == "unsure")
+    asked, done = [], []
+    monkeypatch.setattr(module, "mark_done", lambda step, ids: done.append((step, list(ids))))
+    monkeypatch.setattr(module, "discover_album_after_swap", lambda song, modules: match)
+
+    with prompts.unattended() if unattended else nullcontext():
+        edits, shown, details = _albums(monkeypatch, [song], None if how == "swapped" else match,
+                                        swapped=how == "swapped", asked=asked)
 
     assert edits == [] and details == []  # neither the album nor its 1965
-    assert len(shown) == 1 and "album: The Last Time (1965)" in shown[0]
-    assert "isn't a live release" in capsys.readouterr().out
+    assert shown == [] and asked == [] and pending_questions("albums") == []
+    assert done == [("albums", [song.id])]
+    assert f"passed over for the {kind} version: likely the original's" in capsys.readouterr().out
 
 
 def test_an_album_nothing_found_and_not_typed_in_waits_in_the_pending_questions(monkeypatch):
     # Run all, 2026-12-03: "Trance - I Wanna Know" had no album anywhere, the
     # owner said no to typing it - it was marked done and never came back
     from utils.database.done_checks import pending_questions
-    found, guessed = _song("I Wanna Know"), _song(STUDIO_SINGLE, VERSION_LIVE)
+    found, guessed = _song("I Wanna Know"), _cover()
     module = importlib.import_module(f"{_PKG}.fill_missing_albums")
-    matches = {found.id: None, guessed.id: AlbumMatch(STUDIO_SINGLE, year=1965, matched_title=STUDIO_SINGLE)}
+    matches = {found.id: None, guessed.id: AlbumMatch("Gurenge", year=2019, matched_title="Gurenge")}
     monkeypatch.setattr(module, "guess_soundtrack_album", lambda name, works, listed: None)
     edits, _, _ = _albums(monkeypatch, [found, guessed], lambda song: matches[song.id])
 
     questions = {q.ids[0]: q for q in pending_questions("albums")}
-    assert edits == [] and set(questions) == {"I Wanna Know", STUDIO_SINGLE}
+    assert edits == [] and set(questions) == {"I Wanna Know", "Gurenge"}
     assert (questions["I Wanna Know"].saves, questions["I Wanna Know"].typed) == ("album", True)
     # the unticked guess keeps what it proposed
-    assert questions[STUDIO_SINGLE].proposals[0][1] == STUDIO_SINGLE
+    assert questions["Gurenge"].proposals[0][1] == "Gurenge"
 
 
-def test_a_ticked_live_versions_album_is_saved_with_its_details(monkeypatch):
-    match = AlbumMatch(STUDIO_SINGLE, year=1965, matched_title=STUDIO_SINGLE)
-    edits, _, details = _albums(monkeypatch, [_song(STUDIO_SINGLE, VERSION_LIVE)], match, ticks=[0])
-    assert edits == [(STUDIO_SINGLE, "album", STUDIO_SINGLE)]
+def test_a_ticked_covers_album_is_saved_with_its_details(monkeypatch):
+    match = AlbumMatch("Gurenge", year=2019, matched_title="Gurenge")
+    edits, _, details = _albums(monkeypatch, [_cover()], match, ticks=[0])
+    assert edits == [("Gurenge", "album", "Gurenge")]
     assert [m for _, m in details] == [match]
 
 

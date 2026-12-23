@@ -14,7 +14,8 @@ was asked by, `lyrics_key()`, so a renamed song is asked again). A module that *
 network, LRCLIB's 429) must raise, never return [] - [] is remembered as "doesn't know the song"
 (it was, 2026-11-12). Songs with `language` "zxx" (no words) or an instrumental version are never
 looked up; the run ends offering to mark the songs nothing had words for (only one something hints
-is instrumental - a source, an "Intro" / "Interlude" title, `INSTRUMENTAL_GENRE_HINTS`, its album - is
+is instrumental - a source, an "Intro" / "Interlude" title, a genre of `INSTRUMENTAL_GENRE_HINTS` (only mostly
+instrumental ones: jazz, electronic, house alone hint nothing), its album - is
 left in the pending questions, `_may_be_instrumental()`) (ticked: those a source
 says are instrumental; its facts also give the song's genres and its album's share of
 instrumental songs, `lyrics_store.album_instrumental_shares()`, for the owner's rules). Filled by
