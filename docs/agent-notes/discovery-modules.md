@@ -750,7 +750,9 @@ local modules first, then the sites for those left (the owner's limit for a run 
 without that limit (2026-12-24: 20,700 of 24,400 waiting songs had lyrics stored, 68 a run were
 taken; 0.03 s a song, 82% sure); one without a sure answer is marked `lyrics_language` in checks.db,
 so it isn't read again until its turn at the sites, or new lyrics. MusicBrainz is worth turning off
-for languages: 70 answers in 20,151 calls, never sure, several seconds a song. A sure reading of the lyrics in a
+for languages: 70 answers in 20,151 calls, never sure, several seconds a song. So is
+Musixmatch: 23 in 24,035, and after some 30 pages it answers 405, which leaves the song unmarked, asked
+again on every run (both off on the owner's machine since 2026-12-24). A sure reading of the lyrics in a
 language none of an artist's (3+) known songs has is still asked about, unticked
 (`_foreign()`), as are unsure readings and YouTube's answers (ticked when the artist sings it in
 half its songs; the list's `module` fact says which module) and,
