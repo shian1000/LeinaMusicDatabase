@@ -419,6 +419,12 @@ class ShareHandler(BaseHTTPRequestHandler):
         self._body_read = False
         try:
             super().handle_one_request()
+        except ConnectionError as exc:
+            # The client is gone, maybe before its request was read (no
+            # `command` yet): nobody to answer, nothing to look into
+            print(f"{getattr(self, 'command', None) or '-'} "
+                  f"{urlsplit(getattr(self, 'path', None) or '').path}: connection lost ({exc})", flush=True)
+            self.close_connection = True
         except Exception:
             print(f"{self.command} {urlsplit(self.path or '').path}: unexpected error", flush=True)
             traceback.print_exc()

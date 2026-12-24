@@ -1499,6 +1499,22 @@ def test_a_body_cut_short_gets_no_answer_and_stores_nothing(playlist_server):
     assert _call("GET", f"{start()}/users/ola_k/playlists", tokens["ola_k"])[1]["playlists"] == []
 
 
+def test_a_connection_reset_before_the_request_is_one_line(playlist_server, monkeypatch, capfd):
+    # A phone gone from the network: no request read yet, so there's no `command` to log and
+    # nobody to answer (2026-12-16: the log line itself failed with an AttributeError)
+    monkeypatch.setattr(sharing_server.BaseHTTPRequestHandler, "handle_one_request",
+                        lambda self: (_ for _ in ()).throw(ConnectionResetError(104, "reset by peer")))
+    handler = object.__new__(sharing_server.ShareHandler)
+    handler.client_address = ("127.0.0.1", 1)
+
+    handler.handle_one_request()
+
+    assert handler.close_connection is True
+    out, err = capfd.readouterr()
+    assert "connection lost" in out
+    assert "Traceback" not in out + err
+
+
 def test_an_unexpected_failure_still_gets_an_answer(playlist_server, monkeypatch):
     start, users_dir, tokens = playlist_server
     base = f"{start()}/users/ola_k/playlists"
