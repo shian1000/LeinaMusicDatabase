@@ -7,6 +7,9 @@
   of this ADR (2026-11-04), which called the new program "MusicDatabase Lite" and had users pick one
   program or the other.
 - Date: 2026-11-06
+- Addendum (2026-12-24, owner's decisions): MDW's first public use is
+  [requests only, on a rented server](#first-public-use-requests-only-2026-12-24). Nothing of it is built yet.
+  Where it differs from the rest of this ADR, the addendum wins.
 
 ## Names
 
@@ -122,7 +125,7 @@ requests", not in its server, which runs on the system Python without the rest o
 the old one, that the file reads as a request.
 
 Open on MDHS's side: its inbox is on an exFAT drive shared over Samba, where (4) can't hold. Folders on one
-machine are also all this gives: MDW on another machine needs them copied by something outside both programs.
+machine are also all this gives; from another machine MDHS fetches them over SSH (the addendum below).
 
 ### Playlists made in MDHS for MDW's users
 
@@ -268,6 +271,79 @@ its server keeps serving the same phones and accounts.
 
 The split is done one duty at a time, each on the owner's word. Each step can be undone until real
 data has been written on MDW: from then on, going back means moving that data.
+
+## First public use: requests only (2026-12-24)
+
+The owner wants the smallest thing that is safe and stable: a rented server that takes requests from
+Leina Player and hands them over when the owner asks for them. More may come later, as add-ons. The app
+calls it "Serwer Leina" (its ADR 0020).
+
+### What it does, and nothing else
+
+1. Logs a phone in and out. The owner makes the accounts in MDW's menu; there is no registration.
+2. Takes a request, checks it and keeps it (`valid/`, `held/`, `rejected/`), as MDW's base does today.
+3. Gives the valid ones to MDHS over SSH, never through the HTTPS address the phones use.
+
+The code of the `sync` add-on isn't put on that server at all, so a wrong setting can't switch it on.
+It has no catalog, no playlists and no way to connect to the owner's home.
+
+### MDHS fetches, the server never sends
+
+- MDHS opens the connection, so the home network needs no open port and the server holds no key to it.
+- "Fetch now" by hand. Fetching in the 15-minute automatic pass is an option, off by default.
+- A file goes through the checks a request package gets (`request_packages.py`: name, size, SQLite header,
+  already in the inbox) and only then into the inbox. What comes from the server is untrusted.
+- Once the file is safely written at home, MDHS confirms it and the server moves it from `valid/` to
+  `processed/`. A connection lost in between means the file is offered again and skipped as already here.
+  `processed/` is kept 30 days, so a phone sending a request again gets "already received".
+- MDHS's SSH key is tied to one command that can list, read and confirm valid requests. It can't open a
+  shell or read accounts, tokens or the certificate's key. Administration uses another key.
+- MDHS says when the server hasn't answered for long.
+
+### A fetched request never acts with an account's permissions
+
+MDHS decides what a sender may do by the user name in the file's name. Anyone who took over the rented
+server could name a file after the owner's account and have corrections saved without review. So fetched
+files are recorded like a package's: `RequestFile.sender` is None, no permission applies, and the review
+shows the name and that it came from this server. The price is more to review by hand, and recording trims,
+which need a permission, aren't taken. Trusting chosen accounts would be a new decision.
+
+### Needed before it faces the internet
+
+- A cap on password checks running at once: each takes about 16 MB (scrypt), and the login limiter counts
+  a failure only after the check, so many at once could use up a 1 GB machine.
+- A limit per user on what waits, so one account can't fill the shared 100 MB.
+- `processed/` cleaned after 30 days.
+- The restricted command for MDHS's key.
+- An audit of the packages in `wired/DEPENDENCIES.md` for known vulnerabilities.
+- A systemd service on an account without admin rights, restarted after a failure and at boot; a firewall
+  for IPv4 and IPv6; SSH by key only; the system's security updates installed by themselves.
+- Tests under load, with a full disk and after being killed mid-write.
+
+The playlist cover rule isn't needed here: it belongs to the `sync` add-on.
+
+### Where
+
+A rented VPS, tried for a month before paying for a year. The first choice is the cheapest one with 1 GB of
+RAM (Mikrus 2.1) and Debian 13, which has the Python 3.13 MDW is tried on. Its IPv4 address is shared and
+gives a few high ports, which suits MDW's own pinned certificate: no domain is needed. The trial has to show
+whether MDW sees the phones' real addresses there. If it doesn't, the lockout by address would lock everyone
+out together and has to change first. The server's address goes into git-ignored settings, never into the repo.
+
+### Order
+
+1. This addendum and the app's ADR 0020.
+2. Fetching in MDHS, tried against a folder on the same machine.
+3. The list above, in MDW.
+4. The trial on the rented server with a test account.
+5. The app: "Serwer Leina" works for requests, with its own login.
+
+Phases 6 (registration), 7 and 11 above wait; phase 10 (the VPS) is decided here for requests only.
+
+### What it doesn't protect from
+
+A large flood can take the server down for a while; requests then wait on the phones. The hosting company
+can technically read what's on the disk: account names, phone models and the requests.
 
 ## Consequences
 

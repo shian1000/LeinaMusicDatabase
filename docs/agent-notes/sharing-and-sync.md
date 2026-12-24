@@ -178,6 +178,9 @@ correctable field of the app's requests needs a model there too, or those reques
 (the inbox's folders are `request_folders.py`; the programs share only that layout)
 (`CORRECTABLE_FIELDS` in the core mirrors `inbox_field_corrections.FIELDS`). Pytest runs from
 this program's venv and treats MDW as a black box (`tests/test_wired.py`).
+Its first public use (decided, not built) takes requests only: MDHS fetches them over SSH, and a fetched
+file never acts with an account's permissions, like a request package's - the ADR's addendum has why and
+what is still missing before it may face the internet.
 
 ## `public_export.py` / `public_database.py` / `github_release.py`
 
