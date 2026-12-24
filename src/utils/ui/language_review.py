@@ -6,8 +6,8 @@ the stored languages and artists' origins whose spelling isn't the one kept
 
 Fill missing data -> "Languages": the get_language() modules (Settings ->
 Discovery modules -> Languages) for the songs without one - only once their
-lyrics are stored or every lyrics module on has answered for them, however
-long ago (_after_lyrics(); the rest wait for the Lyrics step, unmarked - owner,
+lyrics are stored, that the Lyrics step is done with, or that every lyrics
+module on has answered for, however long ago (_after_lyrics(); the rest wait for the Lyrics step, unmarked - owner,
 2026-12-15) - at most max-songs-per-fetch of them a run (the rest unmarked,
 taken next time); unattended, the stored lyrics of every song waiting are read
 first, whatever that limit (_read_stored_lyrics()). The local ones (the stored lyrics read by langdetect)
@@ -152,9 +152,10 @@ def _from_originals(songs: list) -> list:
 
 
 def _after_lyrics(session, songs: list) -> list:
-    """The songs whose lyrics are stored, or that every lyrics module on now
-    has answered for, however long ago (lyrics_store.songs_missing_lyrics()
-    with `retry` False): a language goes mainly by the words (owner,
+    """The songs whose lyrics are stored, that the Lyrics step is done with
+    (it never asks a module turned on since: 340 songs waited for that for
+    good), or that every lyrics module on now has answered for, however long
+    ago (lyrics_store.songs_missing_lyrics() with `retry` False): a language goes mainly by the words (owner,
     2026-12-15). The rest wait for the Lyrics step, not marked done, so they
     come back - whether that step runs or not; songs Lyrics never looks up
     (full albums, no words) never wait."""
@@ -163,7 +164,7 @@ def _after_lyrics(session, songs: list) -> list:
         return songs
     with lyrics_db_session() as lyrics_session:
         waiting = {song.id for song, _ in songs_missing_lyrics(session, lyrics_session, lyrics_modules, songs=songs,
-                                                                retry=False)}
+                                                                retry=False)} - done_ids("lyrics", session=session)
     if waiting:
         show(f"{len(waiting)} song(s) wait for the Lyrics step.")
     return [song for song in songs if song.id not in waiting]

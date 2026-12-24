@@ -141,8 +141,9 @@ dropped, junk from mp3 tags cleared. Leina Radio takes the part before the first
 country. Filled by Fill missing data →
 "Languages" (same file; only for a song whose lyrics are stored or that every lyrics module on has
 answered for, however long ago - `lyrics_store.songs_missing_lyrics(..., songs=, retry=False)`;
-the rest wait for the Lyrics step unmarked, whether it runs or not (owner, 2026-12-15) -
-`_after_lyrics()`; then at most "Max songs to process per fetch" a run, local modules too, the
+the rest wait for the Lyrics step unmarked, whether it runs or not (owner, 2026-12-15), but not a
+song that step is done with, which it never asks a module turned on later (340 waited for good,
+2026-12-24) - `_after_lyrics()`; then at most "Max songs to process per fetch" a run, local modules too, the
 rest unmarked for the next run - unattended, a run starts at a random place of the list, and a song
 is marked done once every module answered, found or not, but not when one couldn't be asked: until
 2026-12-23 the timer marked none it found nothing for and asked about the same ~60 songs every

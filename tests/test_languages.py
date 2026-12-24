@@ -616,10 +616,14 @@ def test_a_song_without_lyrics_waits_until_every_lyrics_module_answered(session,
     from utils.database import lyrics_store as store
 
     kult = Artist(name="Kult")
-    worded, asked, waits, album = (Song(title=t, artist=kult, language="und") for t in ("Worded", "Asked", "Waits", "Whole"))
+    worded, asked, waits, album, finished = (Song(title=t, artist=kult, language="und")
+                                             for t in ("Worded", "Asked", "Waits", "Whole", "Finished"))
     album.kind = SONG_KIND_FULL_ALBUM  # Lyrics never looks it up: it never waits
-    session.add_all([worded, asked, waits, album])
+    session.add_all([worded, asked, waits, album, finished])
     session.flush()
+    # The Lyrics step won't look it up again, though a module turned on since never answered (2026-12-24)
+    done_checks.mark_done("lyrics", [finished.id], session=session)
+    session.commit()
     path = store.ensure_lyrics_db(tmp_path / "lyrics.db")
     with store.lyrics_db_session(path) as lyrics:
         store.save_lyrics(lyrics, worded.id, store.Lyrics(plain="Ona jest", source="lrclib_fetcher"))
@@ -639,6 +643,7 @@ def test_a_song_without_lyrics_waits_until_every_lyrics_module_answered(session,
 
     assert "1 song(s) wait for the Lyrics step." in capsys.readouterr().out
     assert (worded.language, asked.language, album.language, waits.language) == ("pol", "pol", "pol", "und")
+    assert finished.language == "pol"
     assert waits.id not in marked and asked.id in marked
 
 
