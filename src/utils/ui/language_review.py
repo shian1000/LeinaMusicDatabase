@@ -31,7 +31,7 @@ year and artist (languages.words_basis()).
 import random
 from dataclasses import dataclass, replace
 
-from config.constants import LANGUAGE_ARTIST_MIN_SHARE, LANGUAGE_ARTIST_MIN_SONGS
+from config.constants import LANGUAGE_ARTIST_MIN_SHARE, LANGUAGE_ARTIST_MIN_SONGS, LANGUAGE_INSTRUMENTAL
 from utils.database.done_checks import Question, done_ids, mark_done
 from utils.common.language_names import is_yugoslav, language_label, may_be_translation, yugoslav_language
 from utils.common.output import escape, review_header, show
@@ -120,7 +120,11 @@ def _proposal(song, match, counts: dict) -> LanguageProposal:
 
 def _foreign(song, match, counts: dict) -> bool:
     """A reading of the lyrics in a language none of the artist's songs has
-    (romaji read as Swahili, Belarusian as Russian), however sure langdetect is."""
+    (romaji read as Swahili, Belarusian as Russian), however sure langdetect is.
+    "Instrumental" is no reading: the lyrics are stored as having no words, and
+    `counts` leaves such songs out, so no artist would ever have it."""
+    if match.result.language == LANGUAGE_INSTRUMENTAL:
+        return False
     share, songs = artist_share(counts.get(song.artist_id), match.result.language)
     return match.result.from_song and songs >= LANGUAGE_ARTIST_MIN_SONGS and share == 0
 

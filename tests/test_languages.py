@@ -829,6 +829,20 @@ def test_a_cover_waiting_for_an_origin_names_the_covered_artist(session, monkeyp
     assert "a cover of Zdenka Kovačiček, whose origin isn't known" in capsys.readouterr().out
 
 
+def test_lyrics_stored_as_instrumental_are_no_foreign_language(session, monkeypatch):
+    # M83 - "*", 2026-12-24: asked about as a language the artist never sings, and the question's
+    # label had no confidence to show - every run with such a song failed and marked nothing
+    m83 = Artist(name="M83")
+    song = Song(title="*", artist=m83, language="und")
+    session.add_all([song] + [Song(title=f"Song {i}", artist=m83, language="eng") for i in range(6)])
+    session.flush()
+    _fill_with(session, monkeypatch, {song.id: _result("zxx", None, from_song=True)}, _module())
+
+    with prompts.unattended():
+        language_review.fill_missing_languages()
+    assert song.language == "zxx"
+
+
 def test_unattended_the_stored_lyrics_of_every_song_are_read_first(session, monkeypatch, capsys):
     # Owner, 2026-12-24: 20,000 songs with stored lyrics waited for their turn
     # at max-songs-per-fetch a run; the sites keep that limit
