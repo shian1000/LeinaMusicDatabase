@@ -9,7 +9,8 @@ Discovery modules -> Languages) for the songs without one - only once their
 lyrics are stored or every lyrics module on has answered for them, however
 long ago (_after_lyrics(); the rest wait for the Lyrics step, unmarked - owner,
 2026-12-15) - at most max-songs-per-fetch of them a run (the rest unmarked,
-taken next time). The local ones (the stored lyrics read by langdetect)
+taken next time); unattended, the stored lyrics of every song waiting are read
+first, whatever that limit (_read_stored_lyrics()). The local ones (the stored lyrics read by langdetect)
 first, then the sites for those still without a sure answer. Saved at
 once: what a site says, and a reading of the lyrics with LANGUAGE_DETECT_SURE
 in a language the artist isn't known not to sing. Asked at the end in one
@@ -205,6 +206,22 @@ def _look_up(songs: list, modules: list, counts: dict, guesses: dict, asked: lis
     return left
 
 
+def _read_stored_lyrics(session, songs: list, local: list, counts: dict) -> tuple[list, list]:
+    """The local modules over every song they haven't read yet: 0.03 s a
+    song, so max-songs-per-fetch would only leave thousands waiting whose
+    lyrics are stored. The songs without a sure answer are remembered
+    ("lyrics_language" in checks.db, forgotten with new lyrics) and take
+    their turn at every module. Returns (the songs given a language, the rest)."""
+    read = done_ids("lyrics_language", session=session)
+    asked, unanswered = [], set()
+    _look_up([song for song in songs if song.id not in read], local, counts, {}, asked, {}, unanswered)
+    mark_done("lyrics_language", [song.id for song in asked if not has_language(song) and song.id not in unanswered],
+              session=session)
+    found = [song for song in asked if has_language(song)]
+    show(f"Read the stored lyrics of {len(asked)} song(s): {len(found)} got a language.")
+    return found, [song for song in songs if not has_language(song)]
+
+
 def fill_missing_languages() -> int:
     """Returns how many songs got a language."""
     session, _ = open_and_set_global_database_sessions()
@@ -232,6 +249,12 @@ def fill_missing_languages() -> int:
         return 0
     show(f"{len(pending)} song(s) without a language.")
     pending = _after_lyrics(session, pending)
+    counts = artist_languages(session)
+    local = [module for module in modules if getattr(module[2], "LOCAL", False)]
+    online = [module for module in modules if module not in local]
+    read = []
+    if unattended_now() and local:
+        read, pending = _read_stored_lyrics(session, pending, local, counts)
     max_songs = load_max_songs_per_fetch()
     if unattended_now() and pending:
         # From another place each run: the songs that stay unmarked (a source
@@ -243,9 +266,6 @@ def fill_missing_languages() -> int:
         # The rest stay unmarked: the next run takes them
         show(f"Looking up the first {max_songs} (see Settings to change this).")
         pending = pending[:max_songs]
-    counts = artist_languages(session)
-    local = [module for module in modules if getattr(module[2], "LOCAL", False)]
-    online = [module for module in modules if module not in local]
     guesses, undecided, unanswered = {}, {}, set()
     asked_locally, asked_online = [], []
     try:
@@ -254,7 +274,7 @@ def fill_missing_languages() -> int:
             _look_up(left, online, counts, guesses, asked_online, undecided, unanswered)
     except KeyboardInterrupt:
         show("\nStopped - what was found so far is kept.")
-    asked = list({song.id: song for song in asked_locally + asked_online}.values())
+    asked = list({song.id: song for song in read + asked_locally + asked_online}.values())
     saved = covers + sum(has_language(song) for song in asked)
     show(f"Saved the language of {saved} song(s).")
     # Only a song every module was asked about is given its artist's language, or remembered

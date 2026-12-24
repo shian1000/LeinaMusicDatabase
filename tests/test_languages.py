@@ -23,7 +23,8 @@ from utils.database.datatables import Artist, Base, Song
 from utils.database.languages import spelling_fixes
 from config.constants import SONG_KIND_FULL_ALBUM
 from utils.discoveries.discovery_settings import LYRICS
-from utils.ui import language_review
+from utils.database import done_checks
+from utils.ui import language_review, prompts
 
 
 @pytest.fixture
@@ -821,3 +822,35 @@ def test_a_cover_waiting_for_an_origin_names_the_covered_artist(session, monkeyp
     language_review._ask_undecided([(frka, match)])
 
     assert "a cover of Zdenka Kovačiček, whose origin isn't known" in capsys.readouterr().out
+
+
+def test_unattended_the_stored_lyrics_of_every_song_are_read_first(session, monkeypatch, capsys):
+    # Owner, 2026-12-24: 20,000 songs with stored lyrics waited for their turn
+    # at max-songs-per-fetch a run; the sites keep that limit
+    kult = Artist(name="Kult")
+    songs = [Song(title=f"Song {i}", artist=kult, language="und") for i in range(6)]
+    session.add_all(songs)
+    session.flush()
+    read = []
+
+    def reading(artist, title, songs=None):
+        read.append(songs[0].id)
+        return _result("pol", 0.99, from_song=True) if songs[0].id <= known else None
+    known = songs[2].id
+    site = _module()
+    _fill_with(session, monkeypatch, {}, site)
+    modules = language_review.load_discovery_modules(None)
+    modules[0][2].get_language = reading
+    monkeypatch.setattr(language_review, "load_max_songs_per_fetch", lambda: 1)
+
+    with prompts.unattended():
+        assert language_review.fill_missing_languages() == 3
+    assert [song.language for song in songs] == ["pol"] * 3 + ["und"] * 3
+    assert len(site.calls) == 1  # one song's turn at the sites
+    assert "Read the stored lyrics of 6 song(s): 3 got a language." in capsys.readouterr().out
+    assert done_checks.done_ids("lyrics_language", session=session) == {song.id for song in songs[3:]}
+
+    read.clear()
+    with prompts.unattended():
+        language_review.fill_missing_languages()
+    assert len(read) == 1  # only the song whose turn it is at the sites, not all again

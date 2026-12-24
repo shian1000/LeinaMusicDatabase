@@ -24,6 +24,7 @@ from utils.common.romanize import latin_basis, suggest_latin
 from utils.common.script_utils import has_non_latin
 from utils.common.version_names import title_with_version
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 
 from utils.database.datatables import Album, Artist, NameTransliteration, Song
 from utils.common.artist_credits import split_synonyms
@@ -213,7 +214,7 @@ def missing_latin_forms(session, kinds=(ARTIST, ALBUM, SONG)) -> list[LatinCandi
             if needs_latin_form(artist.name):
                 found.append(_candidate(ARTIST, artist, f"{len(artist.songs)} song(s)"))
     if ALBUM in kinds:
-        albums = (session.query(Album)
+        albums = (session.query(Album).options(joinedload(Album.artist))
                   .filter(Album.title_latin.is_(None))
                   .filter((Album.type.is_(None)) | (Album.type != ALBUM_TYPE_SINGLE))
                   .all())

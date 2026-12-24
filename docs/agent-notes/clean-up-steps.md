@@ -7,7 +7,7 @@ The short index of every module is `AGENTS.md` → Module map.
 
 `done_checks.py` — `checks.db` (a sixth file next to music.db, `migrations/checks/`, backed up
 and migrated with the others, never copied for Leina Radio nor published): which step
-(`constants.DONE_CHECK_LABELS` = the Run all keys plus `spelling_duplicates`, `stored_years`) is
+(`constants.DONE_CHECK_LABELS` = the Run all keys plus `spelling_duplicates`, `stored_years`, `lyrics_language`) is
 done with which song / artist / album, so it never looks at it again - Run all, its menu entry
 and the timer alike (owner, 2026-12-02: a lookup that found nothing is done too). A step reads
 `done_ids(step, kind)` before its scan and calls `mark_done()` for what it looked at once nothing

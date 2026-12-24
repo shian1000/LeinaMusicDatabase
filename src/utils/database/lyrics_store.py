@@ -182,6 +182,7 @@ def save_lyrics(session, song_id: int, lyrics: Lyrics) -> None:
                              source_ref=lyrics.source_ref, fetched_at=_now()))
     from utils.database.done_checks import forget
     forget([song_id], step="languages")
+    forget([song_id], step="lyrics_language")
 
 
 def lyrics_key(song) -> str:
@@ -302,7 +303,7 @@ def original_lyrics(session, song) -> Lyrics | None:
     return Lyrics(plain=stored.plain, source=LYRICS_SOURCE_ORIGINAL, source_ref=str(original_id))
 
 
-def _latin_made_from(row: SongLyrics, language: str | None, origin: str | None) -> str:
+def _latin_made_from(row, language: str | None, origin: str | None) -> str:
     key = "\0".join(str(part or "") for part in (LYRICS_LATIN_RULES_VERSION, row.plain, row.synced, language, origin))
     return hashlib.sha1(key.encode()).hexdigest()
 
@@ -320,13 +321,17 @@ def refresh_lyrics_latin(music_session, lyrics_session, batch: int = 200) -> int
                 .filter(LyricsLatin.method == LYRICS_LATIN_DEFAULT))
     with_text = set()
     done = 0
-    for row in lyrics_session.query(SongLyrics).filter(SongLyrics.instrumental == 0).all():
+    # Columns, not SongLyrics objects: a commit expires those, and each of the
+    # 34,000 was loaded again by itself after every batch (5 min, 2026-12-24)
+    rows = lyrics_session.query(SongLyrics.song_id, SongLyrics.plain, SongLyrics.synced)
+    for row in rows.filter(SongLyrics.instrumental == 0).all():
         with_text.add(row.song_id)
         language, origin = facts.get(row.song_id, (None, None))
         made_from = _latin_made_from(row, language, origin)
         if made.get(row.song_id) == made_from:
             continue
-        lyrics_session.query(LyricsLatin).filter(LyricsLatin.song_id == row.song_id).delete()
+        lyrics_session.query(LyricsLatin).filter(LyricsLatin.song_id == row.song_id).delete(
+            synchronize_session=False)
         for method, (plain, synced) in transliterate_lyrics(row.plain, row.synced, language, origin).items():
             lyrics_session.add(LyricsLatin(song_id=row.song_id, method=method, plain=plain, synced=synced,
                                            source=LYRICS_LATIN_ROMANIZE, made_from=made_from, made_at=_now()))

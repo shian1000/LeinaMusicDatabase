@@ -106,6 +106,8 @@ DONE_CHECK_LABELS = {
     "spelling_duplicates": "Merge songs whose titles differ only in spelling",
     # Fill missing years' second part
     "stored_years": "Check stored years against the first release",
+    # Fill missing languages' unattended first part: read, no sure language in them
+    "lyrics_language": "Read songs' languages from their stored lyrics",
 }
 
 # "Create playlist from folder": a file whose title matches a song exactly but
