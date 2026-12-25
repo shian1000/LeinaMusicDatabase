@@ -18,7 +18,10 @@ Radio song request that found the song already there under another link
 (import_engine._backfill_youtube_link(), inbox_song_requests._settle()). Every function works in the session it's given; the caller commits.
 """
 
+import sqlite3
 from dataclasses import dataclass, field
+
+from sqlalchemy import text
 
 from config.constants import BAD_VIDEO_REASONS, NO_VIDEO_SENTINEL
 from utils.database.datatables import AdditionalYoutubeVideo, BadYoutubeVideo, Song
@@ -39,6 +42,29 @@ def song_for_video(session, video_id: str | None) -> Song | None:
         return song
     row = session.get(AdditionalYoutubeVideo, video_id)
     return session.get(Song, row.song_id) if row is not None else None
+
+
+# Every video known to be a song, the surest last: a song's own link (the
+# first song's), an additional video, the video of a request settled as the
+# song (the newest) - not one found wrong for that song. Leina Radio's rule
+# (SongCatalog.findByYouTubeId() / findSettledRequest()), so both agree
+_VIDEO_SONGS_SQL = """
+SELECT v.video_id, v.song_id FROM (
+    SELECT youtube_video_id AS video_id, id AS song_id, 1 AS place, -id AS rank FROM songs
+    UNION ALL SELECT video_id, song_id, 2, 0 FROM additional_youtube_videos
+    UNION ALL SELECT youtube_video_id, song_id, 3, id FROM settled_song_requests) v
+WHERE v.video_id <> '' AND v.video_id <> 'N/A'
+  AND (v.place = 1 OR NOT EXISTS (SELECT 1 FROM bad_youtube_videos b
+                                  WHERE b.video_id = v.video_id AND b.song_id = v.song_id))
+ORDER BY v.place DESC, v.rank"""
+
+
+def songs_by_video(connection) -> dict[str, int]:
+    """Video id -> the id of the song it is, for every video music.db knows
+    one for: what a playlist track saved before its song was here is
+    recognised by. `connection`: a music.db session, or a plain sqlite3 one."""
+    sql = _VIDEO_SONGS_SQL if isinstance(connection, sqlite3.Connection) else text(_VIDEO_SONGS_SQL)
+    return {video_id: song_id for video_id, song_id in connection.execute(sql)}
 
 
 def additional_video_ids(session, song_id: int) -> list[str]:

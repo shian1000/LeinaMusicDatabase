@@ -734,7 +734,7 @@ def _save_playlist_videos(username: str, playlist_id: int) -> None:
     that was offered. Nobody knows any more how surely each was paired, so
     none is ticked."""
     music_session, _ = open_and_set_global_database_sessions()
-    pairs = [(song_id, video_id, False) for song_id, video_id in playlist_videos(username, playlist_id)]
+    pairs = [(song_id, video_id, False) for song_id, video_id in playlist_videos(music_session, username, playlist_id)]
     if not review_video_links(music_session, pairs, "None ticked: how surely each was paired isn't known "
                               "any more - tick the right ones (a ticks all)."):
         print("Every video of this playlist is already its song's.")
@@ -752,8 +752,9 @@ def _playlist_menu(username: str, playlist_id: int, name: str) -> None:
 
 def _show_playlists(username: str) -> None:
     """Pick a playlist, then what to do with it; Back returns to the list."""
+    music_session, _ = open_and_set_global_database_sessions()
     while True:
-        playlists = list_playlists(username)
+        playlists = list_playlists(username, music_session)
         if not playlists:
             print("No playlists yet.")
             return

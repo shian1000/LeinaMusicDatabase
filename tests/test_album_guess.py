@@ -162,6 +162,8 @@ def _found(album, year=None, matched_title=None, first=None, asked=None, **detai
     def first_appearance_year(artist, title):
         if asked is not None:
             asked.append(title)
+        if isinstance(first, Exception):
+            raise first
         return first
     return [("other", "Other", SimpleNamespace(get_album_name=lambda artist, title: DiscoveryResult(
                 album=album, matched_title=matched_title or title, matched_artist=artist, year=year, **details))),
@@ -225,6 +227,42 @@ def test_an_editions_title_is_the_albums(session, given, album):
     assert match.album == album
     # The edition's id isn't the album's
     assert (match.track_number, match.album_ids) == (14, {"spotify_album_id": "x"} if given == album else {})
+
+
+def test_an_album_is_a_guess_while_musicbrainz_doesnt_answer(session):
+    # "Beastie Boys Music" (2020) was saved for the 1986 song (2026-12-25)
+    match = dm.discover_album(_song(session, "Girls", "Beastie Boys"),
+                              _found("Beastie Boys Music", 2020, first=ConnectionError("503")))
+    assert match.needs_review and match.unchecked and not match.year_held
+    # an album without a year, or a song MusicBrainz answered it doesn't know, is no such case
+    for year, first in ((None, ConnectionError("503")), (2020, None)):
+        match = dm.discover_album(_song(session, "Girls", "Beastie Boys"), _found("Beastie Boys Music", year, first=first))
+        assert not match.needs_review
+
+
+def test_a_year_is_unchecked_while_musicbrainz_doesnt_answer():
+    modules = _found("x", first=ConnectionError("503"))
+    modules[0][2].get_release_year = lambda artist, query, is_single: 2020
+    modules[1][2].get_release_year = lambda artist, query, is_single: None
+    result = dm.discover_release_year_result("Beastie Boys", "Girls", True, modules)
+    assert (result.year, result.unchecked) == (2020, True)
+
+
+def test_a_song_musicbrainz_didnt_answer_about_is_looked_up_again_at_the_end(session, run_fill, monkeypatch):
+    later, never = _song(session, "Later"), _song(session, "Never")
+    asked = []
+
+    def discover(song, *a):
+        asked.append(song.title)
+        unchecked = song is never or asked.count(song.title) == 1
+        return dm.AlbumMatch(GUESS, needs_review=unchecked, unchecked=unchecked)
+    run_fill([], [])
+    monkeypatch.setattr(fill_albums, "discover_album", discover)
+
+    fill_albums.fill_missing_albums([later, never])
+
+    assert asked == ["Later", "Never", "Later", "Never"]
+    assert (later.album, never.album) == (GUESS, None)
 
 
 def test_an_edition_the_artist_has_is_kept(session, monkeypatch):

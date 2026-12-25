@@ -185,6 +185,18 @@ spelling of a spaced one; "Oxygene, Pt. 4" is offered "Oxygène (Part 4)" (`_par
 "Thriller - Wanna Be Startin' Somethin'": the part after the last dash is the title first, the part before only when
 the rest is about the upload (`import_engine.dashed_title()`).
 
+Readings and offers of the same day, after five requests were offered nothing (`song_request_readings.py`,
+`song_request_songs.py`):
+- "<title> - oficjalne video" and its like are junk suffixes (`TITLE_JUNK_SUFFIXES`), so Clean names cuts them too;
+- a channel "<artist> TV" is that artist only when the video's title starts "<artist> - " (`tv_channel_suggestion()`):
+  "TV" also ends labels' and real names, so `channel_base_name()` keeps it;
+- "Behind Blue Eyes - Limp Bizkit" in the *artist*, with a title only describing the upload ("Tradução PT-BR e
+  Clip."): split when exactly one side is a known artist (`artist_field_reading()`);
+- "na żywo" before a live bracket is the marker said twice: "Wizje na Żywo (Live)" is offered "Wizje", with
+  the doubt about a live version. "Live" itself may be a title's word and stays;
+- the video's whole title being that of exactly one song, 3 words and 12 characters or more, whoever is asked for
+  (`video_titled_song()`: "SNK" / "KOF XIV"). Only from data the run has already, only offered.
+
 **A title naming no song** ("Official Soundtrack", "OST": `song_request_case.is_generic_title()`) with a video: the
 video decides, never the names - in the case's key (`case_key()`, "song:<names>|<video>"), in the rows of
 `rejected_song_requests` / `settled_song_requests` (`request_keys()`) and in the search for the song. Leina Radio has

@@ -286,7 +286,8 @@ function returns — i.e. before the caller's own "Do you want to do something
 with these songs?" prompt in
 `enter_database/manage_database/fetch_database_data/__init__.py`.
 
-**Artist conflicts (asked first):** `resolve_artist()` takes a
+**Artist conflicts (asked first):** an entry that knows its artist's row
+(`SongEntry.artist_id`, an album's tracks) gets it without a question; else `resolve_artist()` takes a
 `pending_conflicts` list. When its local-candidate search and its
 `find_similar_artist()` fallback both miss but the corrected spelling turns up
 one or more DB matches, it appends
@@ -348,7 +349,8 @@ Found U" -> "Found U", "VILLAIN" -> "Villain Da"), and a different word only fro
 `SPELL_CHECK_PROPOSAL_MIN_SIMILARITY` of the normalized names ("Voras" -> "Horas" isn't). Accents or
 punctuation added to the same normalized name stay proposals ("Eslabon Armado" -> "Eslabón Armado",
 "Alex C" -> "Alex C.", "Bavarija" -> "B'avarija"; also "Kastytis" -> "Kąstytis", for the owner to
-turn down). An artist rename onto another artist's name is always asked (a merge), case only too.
+turn down). Never one that only takes away the space after an initial ("Johnny B. Goode" -> "Johnny B.Goode",
+back after every correction by hand; 2026-12-25). An artist rename onto another artist's name is always asked (a merge), case only too.
 2026-12-03 also never: case changed with punctuation added ("WALCZ" -> "Walcz!"), the same words in
 another order ("... coś się dzieje" -> "... coś dzieje się"), a word of `SPELL_CHECK_WORD_LISTS`
 (the system's `/usr/share/dict/words`; missing = this check is off) changed into a non-word

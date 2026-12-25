@@ -109,9 +109,9 @@ def artist_find(name: str, limit: int = 50) -> dict:
 # mdcli field -> the editor's category for edit_db_entry()
 _EDITOR_FIELDS = {"title": "title", "album": "album", "year": "year", "language": "language"}
 SONG_FIELDS = (*_EDITOR_FIELDS, "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify",
-               "version", "covered_title", "translated", "project")
+               "version", "covered_title", "translated", "project", "track_number", "disc_number")
 _CLEARABLE = {"album", "year", "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify", "version",
-              "covered_title", "project"}
+              "covered_title", "project", "track_number", "disc_number"}
 
 
 def _snapshot(session, song) -> dict:
@@ -184,6 +184,12 @@ def _set_value(session, song: Song, field: str, value, clear: bool, label: str |
             raise CliError(f'no project "{value}" - add it in the menu first', code="not_found",
                            projects=sorted(name for name, in session.query(Project.name)))
         set_song_project([song], project)
+    elif field in ("track_number", "disc_number"):
+        if not clear and not song.album:
+            raise CliError("the song is on no album - set its album first", code="bad_value")
+        if not clear and not (value.isascii() and value.isdigit() and int(value) > 0):
+            raise CliError(f"{field}: a number from 1, got {value!r}", code="bad_value")
+        setattr(song, field, None if clear else int(value))
     elif field == "translated":
         if not is_marked_cover(song):
             raise CliError("not marked as a cover - set its covered artist or title first", code="bad_value")
@@ -392,6 +398,75 @@ def song_delete(song_id, requests: str | None = None, anyway: bool = False) -> d
         delete_db_entry(song)
         submit_global_database_session()
         return {"deleted": deleted, "uses": used, "requests_rejected": bool(to_delete.reject_requests)}
+
+
+# ==================== albums ====================
+
+def album_fill(album_id, followups_file: str | None = None) -> dict:
+    """Manage database -> "Fill incomplete albums" for this one album, done
+    before or not. Its list of changes (rule "album_tracks") is answered from
+    `followups_file`, else takes what the menu ticks: all of them, or none on
+    an album that may be a compilation - which then waits in the pending
+    questions, as after the menu's."""
+    from agent_cli.context import nobody_asked
+    from utils.database.album_tracks import is_compilation
+    from utils.database.datatables import Album
+    from utils.ui.album_tracks_review import fill_albums
+
+    followups = _followups(followups_file)
+    with database(write=True) as session:
+        album = session.get(Album, int(album_id))
+        if album is None:
+            raise CliError(f"no album #{album_id}", code="not_found")
+        if album.artist is None or is_compilation(album):
+            raise CliError(f'"{album.title}" is a compilation or an album of several artists - never filled in, its '
+                           "songs keep the albums they came out on", code="compilation")
+        with nobody_asked(followups, ("split_artists", "album_tracks")) as script:
+            looked = fill_albums([album])
+        plan = looked.get(album.id)
+        if plan is None:
+            raise CliError("no tracklist found" if looked else
+                           "no tracklist source could be asked (or none is on in Settings) - try again later",
+                           code="not_found" if looked else "lookup_failed", **_question_log(script))
+        session.refresh(album)
+        return {"album": {"id": album.id, "title": album.title, "artist": _artist_brief(album.artist),
+                          "type": album.type, "year": album.year, "total_tracks": album.total_tracks},
+                "source": plan.match.source,
+                # `was`: before the command; `song`: as it is now, None = not added
+                "tracks": [{"disc": item.track.disc_number, "track": item.track.track_number,
+                            "title": item.track.title, "was": item.state,
+                            "song": item.song and {key: value for key, value in song_json(session, item.song).items()
+                                                   if key in ("id", "title", "album", "track_number", "disc_number")}}
+                           for item in plan.tracks],
+                "other_artists": [track.title for track in plan.other_artists], **_question_log(script)}
+
+
+# ==================== library files ====================
+
+def file_song(file_id, song_id=None, change: bool = False) -> dict:
+    """A file of the library index (files.db) and the song it is; `change`:
+    pinned to `song_id` - None = to no song - by link_file_to_song(), so no
+    later index puts another there."""
+    from utils.database.files_index import LibraryFile, ensure_files_db, files_db_session, link_file_to_song
+
+    def described(session) -> dict:
+        with files_db_session(ensure_files_db()) as files:
+            row = files.get(LibraryFile, int(file_id))
+            if row is None:
+                raise CliError(f"no library file #{file_id} (song trim <song id> lists a song's files)",
+                               code="not_found")
+            song = session.get(Song, row.song_id) if row.song_id is not None else None
+            return {"id": row.id, "path": row.path, "tag_artist": row.artist, "tag_title": row.title,
+                    "duration_s": row.duration_s, "match_source": row.match_source,
+                    "song": song and {"id": song.id, "title": song.title, "artist": _artist_brief(song.artist)}}
+
+    with database(write=change) as session:
+        before = described(session)
+        if not change:
+            return {"file": before}
+        link_file_to_song(before["path"], _song(session, song_id).id if song_id is not None else None)
+        after = described(session)
+        return {"file": after, "changes": _changes(before, after)}
 
 
 # ==================== artists ====================
@@ -635,6 +710,17 @@ def song_remove_video(song_id, video: str) -> dict:
         return {"song_id": song.id, "video_id": video_id, "changes": _changes(before, _snapshot(session, song))}
 
 
+def _followups(path: str | None) -> list | None:
+    if not path:
+        return None
+    from agent_cli.request_review import read_answers
+    return read_answers(path).get("followups")
+
+
+def _question_log(script) -> dict:
+    return {"followups": script.log, "taken_by_rules": [{"step": s, "item": i} for s, i in script.taken]}
+
+
 def song_add(artist: str, title: str, youtube: str | None = None, kind: str | None = None,
              followups_file: str | None = None) -> dict:
     """A song added the way the review adds an approved request: one entry
@@ -661,10 +747,7 @@ def song_add(artist: str, title: str, youtube: str | None = None, kind: str | No
         video_id = extract_video_id(youtube.strip())
         if video_id is None:
             raise CliError(f"{youtube!r} isn't a YouTube video link", code="bad_value")
-    followups = None
-    if followups_file:
-        from agent_cli.request_review import read_answers
-        followups = read_answers(followups_file).get("followups")
+    followups = _followups(followups_file)
     with database(write=True) as session:
         if video_id and (owner := song_for_video(session, video_id)) is not None:
             raise CliError(f"{video_id} is song #{owner.id}'s video already", code="in_use",
@@ -676,7 +759,7 @@ def song_add(artist: str, title: str, youtube: str | None = None, kind: str | No
         with nobody_asked(followups, ("split_artists",)) as script:
             result = import_engine.run_import_batch([entry])
         submit_global_database_session()
-        log = {"followups": script.log, "taken_by_rules": [{"step": s, "item": i} for s, i in script.taken]}
+        log = _question_log(script)
         if entry.song_id is None:
             raise CliError("the import left it out (its summary on stderr says why)", code="left_out", **log)
         song = _song(session, entry.song_id)

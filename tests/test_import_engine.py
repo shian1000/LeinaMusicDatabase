@@ -675,6 +675,23 @@ def test_an_artist_name_several_go_by_is_never_picked_unattended(env):
     assert result.why_skipped(_entry("Rondo", "Margarita")) == 'Several artists go by "Rondo", none picked'
 
 
+def test_an_entry_whose_artist_is_known_isnt_asked_about(env):
+    # Tracks of an album of Journey (#5340), one of two artists of the name (2026-12-25)
+    from utils.ui.prompts import unattended
+
+    session = env["session"]
+    russian, lithuanian = _rondos(session)
+    known, unknown = _entry("Rondo", "Margarita"), _entry("Rondo", "Laikas")
+    known = ie.as_entry(known)
+    known.artist_id = lithuanian.id
+
+    with unattended():
+        [song] = ie.run_import_batch([known, unknown])
+
+    assert (song.title, song.artist_id) == ("Margarita", lithuanian.id)
+    assert known.copy_with(title="x").artist_id == lithuanian.id and known.copy_with(artist="x").artist_id is None
+
+
 def test_one_artist_by_its_latin_form_is_still_found_unasked(env, monkeypatch):
     from utils.ui import prompts
 

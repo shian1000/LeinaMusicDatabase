@@ -222,17 +222,26 @@ def fill_incomplete_albums() -> None:
     "Max songs to process per fetch" albums, those with most songs first;
     each looked up once ("incomplete_albums" in checks.db), found or not -
     but one whose changes nobody answered is asked again."""
-    from utils.discoveries.discoveries_manager import discover_album_tracks
-    modules = _modules()
-    if not modules:
-        return
     session, _ = require_global_database_sessions()
     skip = done_ids("incomplete_albums", DONE_CHECK_ALBUM)
     albums = incomplete_albums(session, skip)[:load_max_songs_per_fetch()]
     if not albums:
         say("No album to fill in.")
         return
-    plans, looked = [], []
+    fill_albums(albums)
+
+
+def fill_albums(albums: list) -> dict:
+    """These album rows looked up and their changes offered in one list
+    (`mdcli album fill` too). {album id: its plan, or None when no module has
+    the tracklist}; one a source couldn't be asked about, or that wasn't
+    reached, isn't in it. Commits."""
+    from utils.discoveries.discoveries_manager import discover_album_tracks
+    modules = _modules()
+    if not modules:
+        return {}
+    session, _ = require_global_database_sessions()
+    plans, looked = [], {}
     for i, album in enumerate(albums, 1):
         if stop_requested():
             break
@@ -241,10 +250,9 @@ def fill_incomplete_albums() -> None:
                                        fits=tracklist_fits(session, album.artist, album.title, album))
         if search.match is None:
             if not search.failed:
-                looked.append(album.id)
+                looked[album.id] = None
             continue
-        looked.append(album.id)
-        plan = plan_album(session, album.artist, album.title, search.match, album)
+        plan = looked[album.id] = plan_album(session, album.artist, album.title, search.match, album)
         update_album_row(album, search.match)
         if is_compilation(album) or search.match.album_type == ALBUM_TYPE_COMPILATION:
             say("    A compilation (MusicBrainz) - its songs keep the albums they came out on.")
@@ -256,10 +264,11 @@ def fill_incomplete_albums() -> None:
     # the pending questions (review_and_apply()'s `later`), which done_ids()
     # counts too. Holding back the ones with changes unattended had a rule's
     # taken albums looked up again on every run (2026-12-11)
-    mark_done("incomplete_albums", looked, DONE_CHECK_ALBUM)
+    mark_done("incomplete_albums", list(looked), DONE_CHECK_ALBUM)
     submit_global_database_session()  # the totals
     if not plans:
         say("Nothing to add.")
-        return
+        return looked
     review_and_apply(plans, later=_later, hold="may_be_compilation")
     submit_global_database_session()  # the questions left for later
+    return looked

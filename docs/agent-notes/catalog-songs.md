@@ -11,7 +11,8 @@ file under `local_library_dir` (path relative to it), its `songs.id` matched wit
 Server → "Index music library", and once a day at startup after the backup, right before the
 databases are copied for the phone (which downloads `files.db` too). Only new/changed files are
 re-read, and old unmatched ones are rematched only when the catalog fingerprint changes — the
-artist search's fallback goes through the matcher's `database_getter.ArtistPool`. "Import data from
+artist search's fallback goes through the matcher's `database_getter.ArtistPool`. A file matched to the
+wrong song is pinned by hand to another, or to none (`link_file_to_song()`, `mdcli file set`). "Import data from
 YouTube playlist" ends by offering that scan for its songs without a file
 (`utils/ui/library_link_prompt.py`). Schema only from `migrations/files/`;
 merges/deletions reach it through `song_references.apply_song_id_changes()`. Details:
@@ -28,7 +29,8 @@ correct, the owner picks the main one) and by an import or a song request that f
 under another link (`import_engine._backfill_youtube_link()`, `inbox_song_requests._settle()`;
 a song without a link gets the video as its own; owner's choice 2026-11-17, a phone playlist
 showed such songs as not in the database); a trigger follows merges / deletions,
-`mark_bad_videos()` for a song drops its row. Look a video's song up with `song_for_video()`.
+`mark_bad_videos()` for a song drops its row. Look a video's song up with `song_for_video()`,
+all of them at once with `songs_by_video()` (settled requests counted, a video marked wrong for the song not).
 
 ## `video_durations.py`
 
@@ -220,7 +222,7 @@ Spotify link ("Hasiok x Maleńczuk" / "Yugopolis x Maleńczuk"); kept is the son
 artist, else the one on a real album over "Singles", else the most data; the dropped song's main
 artist is not carried over, and is removed when left without songs. Never silently merged.
 Deleting a song that is used in playlists, moods, the library index or Leina Radio's settled
-requests (`song_references.song_uses()`) first offers merging it into a song it may duplicate
+requests (`song_references.song_uses()`, a playlist's track without an id counted by its video) first offers merging it into a song it may duplicate
 (`merge_candidates()`; `utils/ui/song_delete_review.py`, every song-deleting menu path): a deletion
 leaves the playlists' tracks without a song, which is how five wrongly read folder-playlist songs
 got lost on 2026-10-17/18, and two duplicates a request added left Leina Radio's tracks of their

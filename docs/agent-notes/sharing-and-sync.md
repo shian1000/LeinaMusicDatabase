@@ -54,7 +54,11 @@ request (`/login` and `GET /users/<name>` answer them).
 
 `user_datatables.py` has the `user.db` models (keep them in step with `migrations/user/`),
 `user_playlists.py` saves / deletes playlists and reads them back (`playlist_songs()`:
-the music.db `Song` rows in order, plus the tracks with no song). "Show playlists" shows them
+the music.db `Song` rows in order, plus the tracks with no song). A track saved before its song existed has
+no `song_id`: it is resolved on every read by its video (`additional_videos.songs_by_video()`: a song's link,
+its additional videos, settled requests), never by names, and the id isn't stored - that would be a new revision,
+and every phone would download the playlist again for what it works out itself (1158 of 1730 such tracks,
+2026-12-25). "Show playlists" shows them
 through the same `display_songs()` / `display_song_links()` tables as Fetch songs, and lists the
 tracks without a song underneath, since those tables need `Song` rows. Playlists sync with the
 user's phones through the sharing server (`GET/PUT/DELETE /users/<name>/playlists`); the rules

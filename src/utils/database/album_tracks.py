@@ -268,6 +268,8 @@ def new_song_entry(plan: AlbumPlan, track, covered: str | None = None) -> SongEn
     }, source=SOURCE_TRACKLIST), SOURCE_TRACKLIST)
     if covered and not entry.covered_artist:
         entry["covered_artist"] = covered
+    # Two artists named "Journey": the tracks are the one's whose album it is (2026-12-25)
+    entry.artist_id = plan.album.artist_id if plan.album is not None else None
     entry.title_checked = plan.match.source == SPELL_CHECKED_TRACKLIST_MODULE
     return entry
 

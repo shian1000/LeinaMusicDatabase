@@ -44,8 +44,10 @@ exists - rows left over from before this log (143 on 2026-10-12, all
 "spellchecked"/"album_checked" markers).
 """
 
+import json
 import sqlite3
 import weakref
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -293,19 +295,19 @@ class SongUses:
         return bool(self.playlists or self.moods or self.files or self.requests)
 
 
-def _count(path, query: str, song_id: int) -> int:
-    """`query`'s count (parameters: the song id, then TAG_KIND_MOOD if it asks)
-    in the SQLite file `path`, read-only; 0 when it can't be read."""
+def _read(path, read, default=0):
+    """`read(connection)` of the SQLite file `path`, read-only; `default` when it can't be read."""
     try:
-        conn = connect_read_only(path)
-        try:
-            params = (song_id, TAG_KIND_MOOD)[:query.count("?")]
-            return conn.execute(query, params).fetchone()[0] or 0
-        finally:
-            conn.close()
+        with closing(connect_read_only(path)) as conn:
+            return read(conn)
     except sqlite3.Error as exc:
-        flog(f"Counting the uses of song {song_id} in {Path(path).name} failed: {exc}")
-        return 0
+        flog(f"Counting a song's uses in {Path(path).name} failed: {exc}")
+        return default
+
+
+def _count(path, query: str, *params) -> int:
+    """`query`'s count in the SQLite file `path`, 0 when it can't be read."""
+    return _read(path, lambda conn: conn.execute(query, params).fetchone()[0] or 0)
 
 
 def song_uses(song_id: int, user_dbs=None, tag_db=None, files_db=None, music_db=None) -> SongUses:
@@ -314,22 +316,29 @@ def song_uses(song_id: int, user_dbs=None, tag_db=None, files_db=None, music_db=
     library matches and settled song requests go - a duplicate a request
     added, deleted by hand, left Leina Radio's tracks of its video
     unrecognised (2026-11-18). Merging instead (song_duplicates.merge_songs())
-    moves them all to the kept song. Read-only; the paths default to every
+    moves them all to the kept song. A playlist track saved before its song
+    was here counts by its video (additional_videos.songs_by_video()). Read-only; the paths default to every
     user's user.db, tag.db, files.db and music.db."""
+    from utils.database.additional_videos import songs_by_video
+
     uses = SongUses()
     music_db = music_db or DB_FILES["music"]
+    videos = "[]"
     if Path(music_db).exists():
         uses.requests += _count(music_db, "SELECT COUNT(*) FROM settled_song_requests WHERE song_id = ?", song_id)
+        videos = json.dumps([video for video, its_song in _read(music_db, songs_by_video, {}).items()
+                             if its_song == song_id])
     for path in (user_dbs if user_dbs is not None else user_db_files().values()):
         uses.playlists += _count(path, "SELECT COUNT(DISTINCT t.playlist_id) FROM playlist_tracks t "
                                        "JOIN playlists p ON p.id = t.playlist_id "
-                                       "WHERE t.song_id = ? AND p.deleted_at IS NULL", song_id)
+                                       "WHERE (t.song_id = ? OR t.song_id IS NULL AND t.youtube_video_id IN "
+                                       "(SELECT value FROM json_each(?))) AND p.deleted_at IS NULL", song_id, videos)
         uses.moods += _count(path, "SELECT COUNT(*) FROM song_tags st JOIN tags t ON t.id = st.tag_id "
-                                   "WHERE st.song_id = ? AND t.kind = ? AND t.deleted_at IS NULL", song_id)
+                                   "WHERE st.song_id = ? AND t.kind = ? AND t.deleted_at IS NULL", song_id, TAG_KIND_MOOD)
     tag_db = tag_db or DB_FILES["tag"]
     if Path(tag_db).exists():
         uses.moods += _count(tag_db, "SELECT COUNT(*) FROM song_tags st JOIN tags t ON t.id = st.tag_id "
-                                     "WHERE st.song_id = ? AND t.kind = ?", song_id)
+                                     "WHERE st.song_id = ? AND t.kind = ?", song_id, TAG_KIND_MOOD)
     files_db = files_db or FILES_DB
     if Path(files_db).exists():
         uses.files += _count(files_db, "SELECT COUNT(*) FROM files WHERE song_id = ?", song_id)

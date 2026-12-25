@@ -4,7 +4,7 @@ from utils.common.debug import flog, slog
 from utils.common.normalizer import normalize
 from utils.common.request_pacing import RequestPacer
 from utils.common.text_utils import (is_blacklisted_album, is_various_artists_compilation, remove_brackets, similarity,
-                                     title_resembles)
+                                     title_resembles, unbracketed)
 from utils.common.version_names import read_version
 from utils.database.song_kinds import sure_version
 from utils.discoveries.discovery_result import AlbumTrack, DiscoveryResult, GenreDiscoveryResult, TracklistDiscoveryResult
@@ -66,7 +66,7 @@ def _find_track(results: list[dict], artist: str, song: str) -> DiscoveryResult 
         # Apple bakes "(feat. X)" credits into the title, so compare the part
         # before the parenthetical -- the same convention
         # discover_album_name() uses to clean the query itself.
-        track_title_cln = track_title.split("(")[0].strip()
+        track_title_cln = unbracketed(track_title)
         if similarity(song_query, track_title_cln.lower()) <= SPELLING_CHECK_THRESHOLD:
             continue
         # A live / remix... version's album isn't the song's: Maanam's
@@ -143,7 +143,7 @@ def get_genre(artist: str, title: str, songs=None) -> GenreDiscoveryResult | Non
     when iTunes can't be asked."""
     best, best_score = None, SPELLING_CHECK_THRESHOLD
     for result in _search(artist, title):
-        track_title = (result.get("trackName") or "").split("(")[0].strip()
+        track_title = unbracketed(result.get("trackName") or "")
         if result.get("kind") != "song" or not (track_title and result.get("primaryGenreName")):
             continue
         if not _credits(result.get("artistName"), artist):
@@ -159,7 +159,7 @@ def get_genre(artist: str, title: str, songs=None) -> GenreDiscoveryResult | Non
     genre = best["primaryGenreName"]
     names = ITUNES_GENRE_NAMES.get(genre, genre.replace("/", ","))
     return GenreDiscoveryResult([name.strip() for name in names.split(",")],
-                                matched_title=best["trackName"].split("(")[0].strip(),
+                                matched_title=unbracketed(best["trackName"]),
                                 matched_artist=best.get("artistName"), source_ref=best.get("trackViewUrl"),
                                 never_sure=True)
 

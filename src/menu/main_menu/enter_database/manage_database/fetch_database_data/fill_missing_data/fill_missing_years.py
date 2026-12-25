@@ -170,7 +170,9 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
         if not modules:
             print("No discovery modules support looking up a release year yet (see Settings -> Discovery modules).")
             return touched_songs, 0
-        for label, artist_name, name, single, songs, extra, project in lookups:
+        again = []  # lookups MusicBrainz didn't answer about, tried once more at the end
+        for lookup in lookups:
+            label, artist_name, name, single, songs, extra, project = lookup
             if stop_requested():  # the automation: its time is up, or the app waits
                 print("\nStopped - the years found so far are saved.")
                 break
@@ -179,6 +181,14 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
             stored = release_year_from_stored_link(songs)
             result = stored or discover_release_year_result(artist_name, name, single, modules,
                                                             artist_match_synonyms(songs[0].artist), **extra)
+            if result is not None and result.unchecked:
+                last = any(lookup is other for other in again)
+                print(f"Found year {YELLOW}{result.year}{RESET} for {YELLOW}{label}{RESET}, but MusicBrainz didn't "
+                      f"answer whether the song is older - looked up again {'next time' if last else 'at the end'}")
+                if not last:
+                    again.append(lookup)
+                    lookups.append(lookup)
+                continue
             if project and result is not None and not result.needs_review:
                 result = replace(result, needs_review=True, source_url=(
                     f'the release "{result.matched_title}"' if result.matched_title else f"a release of {name}"))
@@ -502,7 +512,7 @@ def _check_stored_years(room: int, skip: set) -> list:
                 break
             song = group[0]
             try:
-                first = first_appearance_year(song.artist.name, song.title, raise_errors=True)
+                first = first_appearance_year(song.artist.name, song.title)
             except Exception as exc:  # no network, MusicBrainz busy: asked again next time
                 flog(f"[Years] couldn't ask MusicBrainz about '{song.artist.name} - {song.title}': {exc}")
                 print(f"[{position}] {song.artist.name} - {song.title}: MusicBrainz didn't answer")

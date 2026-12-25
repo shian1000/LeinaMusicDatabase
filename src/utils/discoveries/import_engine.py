@@ -477,6 +477,11 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     if pending_conflicts is None:
         pending_conflicts = []
 
+    if metadata.artist_id is not None:
+        known = open_and_set_global_database_sessions()[0].get(Artist, metadata.artist_id)
+        if known is not None:
+            return known, False
+
     new_artist_name = metadata.artist
     new_artist_origin = metadata.origin
     # The cache key keeps accents: one batch (Fill incomplete albums) filled

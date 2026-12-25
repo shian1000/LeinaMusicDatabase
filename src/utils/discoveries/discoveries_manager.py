@@ -1,6 +1,7 @@
 from utils.common.soundtrack_names import soundtrack_album, soundtrack_work
 from utils.common.text_utils import (
     truncate_at_word,
+    unbracketed,
     is_blacklisted_album,
     is_soundtrack_artist,
     has_singles_marker,
@@ -275,7 +276,8 @@ class AlbumMatch:
     cover's album is saved unasked only with it, lookup_fits_version()).
     source: the module's id (None for a fallback). doubt: why the manager
     made it one to review (_doubt()). year_held: its year was held against
-    the song's first release already (year_after_the_song())."""
+    the song's first release already (year_after_the_song()). unchecked:
+    that was asked and MusicBrainz didn't answer."""
     album: str
     track_number: int | None = None
     disc_number: int | None = None
@@ -290,6 +292,7 @@ class AlbumMatch:
     matched_artist: str | None = None
     doubt: str | None = None
     year_held: bool = False
+    unchecked: bool = False
 
 
 def _call_module(module, module_id: str, module_name: str, artist: str, title: str,
@@ -448,14 +451,10 @@ def _latin_search_title(song, title: str) -> str | None:
     return suggest_latin(title, getattr(song, "language", None), getattr(song.artist, "origin", None))
 
 
-def _unbracketed(name: str) -> str:
-    return name.split("(")[0].strip()
-
-
 def _short_name(name: str) -> str:
     """A name as it's searched for first: no trailing "feat. X" / "& X"
     credit, nothing from its first bracket on."""
-    return _unbracketed(truncate_at_word(name))
+    return truncate_at_word(name).split("(")[0].strip() or unbracketed(name)
 
 
 def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: str | None = None,
@@ -466,8 +465,8 @@ def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: s
     "Sad Story (Out of Luck)" - so the whole ones follow, then each of the
     artist's synonyms, all main artists (`multi_label`) and the title in
     `other_scripts` (None = no such form) by the artist's every name."""
-    short_artist, short, whole = _short_name(artist), _short_name(title), _unbracketed(title)
-    tries = [(short_artist, short, "short names"), (_unbracketed(artist), whole, "untruncated names"),
+    short_artist, short, whole = _short_name(artist), _short_name(title), unbracketed(title)
+    tries = [(short_artist, short, "short names"), (unbracketed(artist), whole, "untruncated names"),
              (artist, title, "full names including parentheses")]
     for synonym in synonyms:
         tries += [(synonym, short, f"synonym {synonym}"), (synonym, whole, f"synonym {synonym}")]
@@ -487,15 +486,20 @@ def _doubt(song, match: AlbumMatch, modules) -> str | None:
     one out long after the song (year_after_the_song(), one MusicBrainz
     request: "S&M", 1999, for "Enter Sandman", 1991; iTunes' "Furthermore",
     2024, for a 1987 single) - a reissue of the right album at best. Its year
-    is dropped then."""
+    is dropped then. Also one whose year couldn't be held against the song
+    (`unchecked`)."""
     if version_needing_own_release(song) or read_version(song.title):
         return None
     track = read_version(match.matched_title)
     if (match.release_kind == VERSION_LIVE or reads_as_version(match.album, VERSION_LIVE)
             or track is not None and track.kind == VERSION_LIVE):
         return "a live release"
+    late = year_after_the_song(match.year, song.artist.name, song.title, modules, source=match.source)
+    if late is None:
+        match.unchecked = True
+        return f"out in {match.year}, MusicBrainz didn't answer whether the song is older"
     match.year_held = True
-    if year_after_the_song(match.year, song.artist.name, song.title, modules, source=match.source):
+    if late:
         year, match.year = match.year, None
         return f"out in {year}, long after the song"
     return None
@@ -585,7 +589,7 @@ def discover_album_after_swap(song, modules) -> AlbumMatch | None:
     which way round the names are."""
     # As in discover_album(): the truncated names first, then whole ones
     queries = dict.fromkeys([(_short_name(song.title), _short_name(song.artist.name)),
-                             (_unbracketed(song.title), _unbracketed(song.artist.name))])
+                             (unbracketed(song.title), unbracketed(song.artist.name))])
     for module_id, module_name, module in modules:
         print(f"Looking in {module_name} module with the artist and title swapped")
         for artist, title in queries:
@@ -644,14 +648,17 @@ def _validate_year_result(result, queried_artist: str, queried_query: str, modul
     return result if _match_resembles(result, queried_artist, queried_query, module_name, credited_artists) else None
 
 
-def year_after_the_song(year: int | None, artist: str, title: str, modules, source: str | None = None) -> bool:
+def year_after_the_song(year: int | None, artist: str, title: str, modules, source: str | None = None) -> bool | None:
     """Is `year` a reissue's or a compilation's - more than
     MUSICBRAINZ_REISSUE_AFTER_YEARS after the song first came out on any
     release MusicBrainz knows? Spotify has Anawa's 1973 album with Andrzej
     Zaucha only as a 2014 reissue, while MusicBrainz has the song on a 2004
     compilation already. Asked of a module among `modules` that can tell
     (first_appearance_year(): one request), not when it is `source` itself,
-    whose answer already left reissues out. False when nothing can tell."""
+    whose answer already left reissues out. False when nothing can tell or
+    the song isn't known, None when the module didn't answer: nothing is
+    known then ("Beastie Boys Music", 2020, was saved for a 1986 song,
+    2026-12-25)."""
     if not year or not title:
         return False
     for module_id, module_name, module in modules:
@@ -663,8 +670,8 @@ def year_after_the_song(year: int | None, artist: str, title: str, modules, sour
         try:
             first = first_appearance(composed(artist), composed(title))
         except Exception as e:
-            flog(f"[{module_name}] crashed while looking up the first release of '{artist} - {title}': {e}")
-            return False
+            flog(f"[{module_name}] couldn't tell the first release of '{artist} - {title}': {e}")
+            return None
         if first and year > first + MUSICBRAINZ_REISSUE_AFTER_YEARS:
             flog(f"[{module_name}] '{artist} - {title}' was out by {first}, so {year} is a later release's year, discarding")
             return True
@@ -722,7 +729,9 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
     data stored on the songs (see _call_year_module()). A year later than
     the song (an album's first song) first came out is no year
     (year_after_the_song()): the next module is asked - unless not `held`:
-    a project's recording is years after its studio song by nature.
+    a project's recording is years after its studio song by nature. One that
+    couldn't be held against it (no answer) is returned `unchecked`, when no
+    other module gave a year.
     """
     credited, multi_label = _multi_artist_query(song) if song is not None else (None, None)
     songs = [song] if song is not None else album_songs
@@ -732,6 +741,7 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
     # The alternative query: a Latin-transliterated one the sources only know in
     # its own script ("Neformat" -> "Неформат"), see script_utils.cyrillic_search_variant()
     queries = _search_queries(artist, query, synonyms, multi_label, [alt_script_query])
+    unchecked = None
 
     for module_id, module_name, module in modules:
         print(f"Looking for release year in {module_name} module")
@@ -742,11 +752,14 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
             if result:
                 break
 
-        if result and year_after_the_song(result.year, _short_name(artist), song_title, modules,
-                                          source=module_id if is_single else None):
-            result = None
-        if result:
+        late = result and year_after_the_song(result.year, _short_name(artist), song_title, modules,
+                                              source=module_id if is_single else None)
+        if result and late is None:
+            unchecked = unchecked or replace(result, unchecked=True)
+        elif result and not late:
             return result
+    if unchecked:
+        return unchecked
     flog(f"No module found a release year for '{artist} - {query}'")
     return None
 

@@ -453,6 +453,21 @@ def test_fetch_album_adds_the_missing_tracks_and_numbers_every_song(session, imp
     assert any("add \"Don't Stop\"" in title for title in asked)
 
 
+def test_an_albums_new_tracks_name_the_albums_artist_row(session, importing, monkeypatch):
+    # 'Which artist is "Journey"?' was asked though the album is #5340's (2026-12-25)
+    _fleetwood(session, Dreams="Rumours")
+    second = Artist(name="Fleetwood Mac")
+    session.add_all([second, Song(title="Don't Stop", artist=second)])
+    session.commit()
+    album = session.query(Album).filter_by(title="Rumours").one()
+    plan = at.plan_album(session, album.artist, "Rumours", _match(), album)
+
+    assert {at.new_song_entry(plan, item.track).artist_id for item in plan.of_state(at.TO_ADD)} == {album.artist_id}
+    # An album music.db lacks names no row: the import finds or asks
+    plan = at.plan_album(session, album.artist, "Tusk", _match(album="Tusk"))
+    assert at.new_song_entry(plan, plan.tracks[0].track).artist_id is None
+
+
 def test_songs_added_from_musicbrainz_are_spell_checked_already(session, importing, monkeypatch):
     from utils.database import done_checks
     _fleetwood(session, Dreams="Rumours")

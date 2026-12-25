@@ -1605,6 +1605,11 @@ TITLE_JUNK_SUFFIXES = [
     # Polish labels' audio-only upload (real case: "Granderinio - Buhurtowe
     # Love (Oficjalny Odsłuch)")
     "oficjalny odsłuch",
+    # ... and their clip's (real case: "Zanim pójdę - oficjalne video", 2026-12-25)
+    "oficjalne video",
+    "oficjalne wideo",
+    "oficjalny teledysk",
+    "oficjalny klip",
     # A lyrics upload named outside a bracket (real case: a Leina Radio request
     # "Dream Theater - Disappear + Lyrics"). Never a bare "lyrics", which a
     # title may end with; no catalog title held "lyric" when these came in
@@ -1639,13 +1644,15 @@ TITLE_JUNK_UPPERCASE_SUFFIXES = ("MV",)
 # Normalized words; only for that check, never to rename anything.
 SUBTITLE_UPLOAD_MARKER_WORDS = frozenset({
     "sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "singable", "romaji", "romanized",
-    "romanised", "translation", "translated", "napisy", "napisami",
+    "romanised", "translation", "translated", "napisy", "napisami", "traducao", "traduccion", "legendado",
+    "subtitulado", "subtitulada",
 })
 # ... the language words among them, which may also stand alone before such an
 # annotation ("The Hammer Has Fallen PL (polskie napisy)") or in a bracket
 # Leina Radio cut ("The Hammer Has Fallen PL (polskie", 2026-12-19)
 SUBTITLE_LANGUAGE_WORDS = frozenset({
     "eng", "english", "polish", "pl", "esp", "spanish", "jp", "jpn", "japanese", "polskimi", "polskie", "pol",
+    "pt", "br", "espanol", "portugues",
 })
 # Words saying that what follows a title's " - " is about the upload, not another
 # title (import_engine.dashed_title()): "Hora Din Moldova - Official Video". Normalized
@@ -1655,6 +1662,7 @@ UPLOAD_TAIL_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | frozenset({
 })
 SUBTITLE_UPLOAD_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | SUBTITLE_LANGUAGE_WORDS | frozenset({
     "kanji", "cc", "full", "lyrics", "lyric", "video", "official", "with", "and", "in", "plus", "z",
+    "e", "y", "clip",
 })
 
 

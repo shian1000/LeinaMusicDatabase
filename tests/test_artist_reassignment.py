@@ -673,6 +673,10 @@ def test_songs_loaded_before_a_merge_follow_it(session, monkeypatch):
     # Right: accents / punctuation added to the same name, a close misspelling
     ("Alex C", "Alex C.", True), ("Eslabon Armado", "Eslabón Armado", True), ("Bavarija", "B'avarija", True),
     ("Stingg", "Sting", True), ("Feilds of Gold", "Fields of Gold", True),
+    # The space after an initial dropped (2026-12-25) - between initials it may be right
+    ("Johnny B. Goode", "Johnny B.Goode", False), ("J. R. R. Tolkien", "J.R.R.Tolkien", False),
+    ("Mr. Brightside", "Mr.Brightside", False), ("Johnny B.Goode", "Johnny B. Goode", True),
+    ("M. I. A.", "M.I.A.", True),
 ])
 def test_spelling_change_worth_asking(old, new, asked, monkeypatch):
     from utils.common import text_utils

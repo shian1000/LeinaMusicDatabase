@@ -114,6 +114,21 @@ def build_parser() -> argparse.ArgumentParser:
                         help="needed when Leina Radio asked for the song")
     delete.add_argument("--anyway", action="store_true", help="delete although it is used (playlists, moods, ...)")
 
+    album = groups.add_parser("album", help="albums")
+    sub = album.add_subparsers(dest="action", required=True, parser_class=_Parser)
+    fill = sub.add_parser("fill", help='Manage database -> "Fill incomplete albums" for one album')
+    fill.add_argument("id", type=int, help="albums.id")
+    fill.add_argument("--followups", help="a JSON file whose \"followups\" answer its questions")
+
+    file = groups.add_parser("file", help="the music library's files (files.db)")
+    sub = file.add_subparsers(dest="action", required=True, parser_class=_Parser)
+    sub.add_parser("show").add_argument("id", type=int, help="files.id")
+    file_setter = sub.add_parser("set", help="the song the file is, kept by every later library index")
+    file_setter.add_argument("id", type=int, help="files.id")
+    file_setter.add_argument("field", choices=("song",))
+    file_setter.add_argument("song_id", type=int, nargs="?")
+    file_setter.add_argument("--clear", action="store_true", help="no song of the database")
+
     artist_group = groups.add_parser("artist", help="Manual management of artists")
     sub = artist_group.add_subparsers(dest="action", required=True, parser_class=_Parser)
     sub.add_parser("show").add_argument("id", type=int)
@@ -192,6 +207,14 @@ def _dispatch(args) -> dict:
         return editing.song_add(args.artist, args.title, args.youtube, args.kind, args.followups)
     if key == ("song", "delete"):
         return editing.song_delete(args.id, args.requests, args.anyway)
+    if key == ("album", "fill"):
+        return editing.album_fill(args.id, args.followups)
+    if key == ("file", "show"):
+        return editing.file_song(args.id)
+    if key == ("file", "set"):
+        if (args.song_id is None) != args.clear:
+            raise CliError("give the song's id, or --clear", code="bad_arguments")
+        return editing.file_song(args.id, args.song_id, change=True)
     if key == ("artist", "show"):
         return editing.artist_show(args.id)
     if key == ("artist", "find"):

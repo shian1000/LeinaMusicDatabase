@@ -1019,3 +1019,18 @@ def test_a_later_various_artists_soundtrack_is_no_reissue_fallback():
     own_reissue = _yu_release("Climbing!", "1996", "rg-climb", artist="own")
     recordings.append(_yu_recording("Mississippi Queen", [own_reissue]))
     assert _pick_release(recordings, "Mountain", "Mississippi Queen")[0] == "Climbing!"
+
+
+def test_a_late_release_of_type_other_is_no_last_resort():
+    # Elvis Presley - "(You're The) Devil in Disguise" (1963) got "Bravo Elvis 85" (2019, type "Other")
+    title = "Devil in Disguise"
+    hits = _yu_recording(title, [_yu_release("Elvis' Gold", "1963", "rg-g", secondary_types=["Compilation"]),
+                                 _yu_release("Golden Records", "1964", "rg-r", secondary_types=["Compilation"])])
+    for primary_type in ("Other", None, "Broadcast"):
+        late = _yu_recording(title, [_yu_release("Bravo Elvis 85", "2019", "rg-o", primary_type)])
+        assert _pick_release([hits, late], title=title) == (None, None)
+    # a late single is still one, and an "Other" from the song's own time still counts
+    single = _yu_recording(title, [_yu_release(title, "1978", "rg-s", "Single")])
+    assert _pick_release([hits, single], title=title)[0] == title
+    early = _yu_recording(title, [_yu_release("Bravo", "1964", "rg-o", "Other")])
+    assert _pick_release([hits, early], title=title)[0] == "Bravo"

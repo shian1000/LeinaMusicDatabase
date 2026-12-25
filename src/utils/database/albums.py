@@ -60,7 +60,7 @@ from settings import Settings
 from utils.common.debug import mlog
 from utils.common.normalizer import normalize
 from utils.common.soundtrack_names import soundtrack_work
-from utils.common.text_utils import is_blacklisted_album
+from utils.common.text_utils import is_blacklisted_album, looks_like_compilation
 from utils.database.datatables import Album, AlbumCover, Artist, NameTransliteration, Song
 from utils.database.transliterations import keep_transliterations_on_merge
 from utils.common.artist_credits import split_synonyms
@@ -408,20 +408,32 @@ def give_own_album(session, song: Song, album_type: str | None, album_ids: dict)
     year 2018, Scorpions' "Crazy World" had none beside J Majik's
     (2026-12-25). Not from the row of that very release group, nor when a
     song on it shares an artist with this one (an album made together). No
-    row is renumbered or emptied of its other songs. Caller commits."""
+    row is renumbered or emptied of its other songs. Caller commits.
+
+    A Spotify album id (its fetchers pass over various artists' albums) is
+    enough for a song on no row, when every row of the title is another
+    artist's and none that very album: Coldplay's "Ghost Stories" beside Gary
+    Numan's (2026-12-25). Not for a title like a compilation's or a
+    soundtrack's, nor to take a song off a shared row."""
     from utils.database.song_artists import song_all_artists
 
-    group = album_ids.get("musicbrainz_release_group_id")
+    group, spotify = album_ids.get("musicbrainz_release_group_id"), album_ids.get("spotify_album_id")
     current, artist = song.album_entry, _artist_key(song)
-    if (not group or album_type not in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP) or artist is None
-            or not (song.album or "").strip() or is_singles(song.album)):
+    if artist is None or not (song.album or "").strip() or is_singles(song.album):
         return
+    index = _AlbumIndex(session)
+    if not (group and album_type in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP)):
+        if (not spotify or current is not None or album_type not in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP, None)
+                or looks_like_compilation(song.album) or soundtrack_work(song.album)
+                or any(_artist_key(row) is None or row.spotify_album_id == spotify
+                       for row in index.albums_for(album_key(song.album)))):
+            return
     if current is not None:
         own = {a.id for a in song_all_artists(song)}
         if (_artist_key(current) is not None or current.musicbrainz_release_group_id == group
                 or any(own & {a.id for a in song_all_artists(s)} for s in current.songs if s is not song)):
             return
-    album = _AlbumIndex(session).album_of(album_key(song.album), artist)
+    album = index.album_of(album_key(song.album), artist)
     if album is None:
         album = Album(title=song.album.strip())
         session.add(album)

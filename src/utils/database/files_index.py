@@ -213,11 +213,11 @@ def song_file_names(db_path: Path = None) -> dict:
     return found
 
 
-def link_file_to_song(rel_path: str, song_id: int, db_path: Path = None) -> None:
+def link_file_to_song(rel_path: str, song_id: int | None, db_path: Path = None) -> None:
     """Pin a library file to a song by hand: match_source 'manual', which no
     scan rematches - for a file whose tags won't find its song again (a
     title changed to "Mogę zniknąć (SzUsty Blend)" while the tags still say
-    "Mogę zniknąć"). `rel_path` is relative to the library folder, as stored.
+    "Mogę zniknąć") or found the wrong one. None = pinned to no song. `rel_path` is relative to the library folder, as stored.
     Raises LookupError if the file isn't indexed."""
     with files_db_session(ensure_files_db(db_path)) as session:
         row = session.query(LibraryFile).filter(LibraryFile.path == rel_path).one_or_none()

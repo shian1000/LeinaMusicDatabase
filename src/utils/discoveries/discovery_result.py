@@ -91,7 +91,8 @@ class YearDiscoveryResult:
     needs_review marks a year that's only a guess (e.g. a YouTube upload
     date) - the caller shows it to the user instead of writing it straight
     away. source_url is what to show them alongside it. release_kind: as
-    DiscoveryResult's, of the release the year is of.
+    DiscoveryResult's, of the release the year is of. unchecked: set by the
+    manager only, see discoveries_manager.discover_release_year_result().
     """
     year: int
     matched_title: Optional[str] = None
@@ -99,6 +100,7 @@ class YearDiscoveryResult:
     needs_review: bool = False
     source_url: Optional[str] = None
     release_kind: Optional[str] = None
+    unchecked: bool = False
 
 
 @dataclass

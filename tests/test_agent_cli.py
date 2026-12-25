@@ -1000,3 +1000,148 @@ def test_pending_again_lets_the_step_ask_once_more(env):
 
     assert code == 0 and result["answered"][0]["done"].startswith("asked again")
     assert 4601 not in done_ids("covers", session=env["factory"]())
+
+
+# ==================== album fill, track numbers ====================
+
+@pytest.fixture
+def tracklist(env, monkeypatch):
+    """Album #5 of Elise Trouw with "Chromatic" on it; the tracklist lookup
+    answers `search`, the import adds each entry as her song."""
+    from utils.discoveries import discoveries_manager as dm
+    from utils.discoveries.discovery_result import AlbumTrack
+    from utils.ui import album_tracks_review as tracks_review
+
+    session = env["factory"]()
+    session.add(Album(id=5, title="Unraveling", artist=session.get(Artist, 10)))
+    session.flush()
+    session.get(Song, 4601).album = "Unraveling"
+    session.commit()
+    assert session.get(Song, 4601).album_id == 5
+    session.close()
+    state = {"search": dm.TracklistSearch(dm.TracklistMatch(
+        "Unraveling", [AlbumTrack("Chromatic", 1), AlbumTrack("Losing Sleep", 2), AlbumTrack("Awake", 3)],
+        2017, "album", {}, "test"))}
+    monkeypatch.setattr(tracks_review, "_modules", lambda: ["module"])
+    monkeypatch.setattr(dm, "discover_album_tracks", lambda *args, **kwargs: state["search"])
+    monkeypatch.setattr(tracks_review, "mark_done", lambda *args, **kwargs: None)
+    left = state["left"] = []
+    monkeypatch.setattr(prompts, "leave_for_later", lambda questions: left.extend(q for q in questions if q))
+
+    def adding_import(entries):
+        session = database_sessions.require_global_database_sessions()[0]
+        added = []
+        for entry in entries:
+            song = Song(title=entry.title, artist=session.get(Artist, entry.artist_id), album=entry.album)
+            session.add(song)
+            session.flush()
+            entry.song_id = song.id
+            added.append(song)
+        return ie.ImportResult(added, {})
+    monkeypatch.setattr(ie, "run_import_batch", adding_import)
+    return state
+
+
+def _on_album(env) -> list:
+    songs = env["factory"]().query(Song).filter(Song.album_id == 5)
+    return sorted((song.track_number or 0, song.title) for song in songs)
+
+
+def test_album_fill_puts_the_tracklist_on_one_album(env, tracklist):
+    code, result = _run("album", "fill", 5)
+
+    assert code == 0, result
+    assert _on_album(env) == [(1, "Chromatic"), (2, "Losing Sleep"), (3, "Awake")]
+    assert result["album"]["total_tracks"] == 3 and result["source"] == "test"
+    assert [(t["title"], t["song"]["track_number"]) for t in result["tracks"]] == [
+        ("Chromatic", 1), ("Losing Sleep", 2), ("Awake", 3)]
+    assert [(q["rule"], q["source"], len(q["options"])) for q in result["followups"]] == [
+        ("album_tracks", "menu default", 3)]
+    assert tracklist["left"] == []
+
+
+def test_album_fill_takes_the_changes_the_followups_name(env, tracklist):
+    path = env["tmp"] / "followups.json"
+    path.write_text(json.dumps({"followups": [{"kind": "album_tracks", "answer": ["Losing Sleep"]}]}),
+                    encoding="utf-8")
+    code, result = _run("album", "fill", 5, "--followups", path)
+    assert code == 0, result
+    assert _on_album(env) == [(0, "Chromatic"), (2, "Losing Sleep")]
+    assert result["tracks"][2]["song"] is None
+    assert len(tracklist["left"]) == 2  # wait in the pending questions, as after the menu's
+
+
+def test_album_fill_says_why_nothing_was_filled(env, tracklist):
+    from utils.discoveries import discoveries_manager as dm
+    tracklist["search"] = dm.TracklistSearch(None)
+    code, result = _run("album", "fill", 5)
+    assert code == 1 and result["code"] == "not_found"
+    tracklist["search"] = dm.TracklistSearch(None, failed=True)
+    code, result = _run("album", "fill", 5)
+    assert code == 1 and result["code"] == "lookup_failed"
+    session = env["factory"]()
+    session.get(Album, 5).type = "compilation"
+    session.commit()
+    code, result = _run("album", "fill", 5)
+    assert code == 1 and result["code"] == "compilation"
+    code, result = _run("album", "fill", 77)
+    assert code == 1 and result["code"] == "not_found"
+
+
+def test_song_set_track_and_disc_number(env):
+    _song_with_album(env)
+    code, result = _run("song", "set", 4601, "track_number", "7")
+    assert code == 0 and result["changes"] == {"track_number": {"before": 3, "after": 7}}
+    code, result = _run("song", "set", 4601, "disc_number", "2")
+    assert code == 0 and result["changes"]["disc_number"]["after"] == 2
+    code, result = _run("song", "set", 4601, "disc_number", "--clear")
+    assert code == 0 and result["changes"]["disc_number"]["after"] is None
+    for value in ("0", "A1"):
+        code, result = _run("song", "set", 4601, "track_number", value)
+        assert code == 1 and result["code"] == "bad_value"
+    code, result = _run("song", "set", 4603, "track_number", "1")  # on no album
+    assert code == 1 and result["code"] == "bad_value"
+
+
+# ==================== file show / set ====================
+
+def test_file_set_pins_a_library_file_which_the_next_index_keeps(env, monkeypatch):
+    from utils.database import files_index
+    from utils.database.files_index import LibraryFile
+
+    library = env["tmp"] / "library"
+    library.mkdir()
+    (library / "a.mp3").write_bytes(b"x")
+    path = files_index.ensure_files_db(env["tmp"] / "files.db")
+    monkeypatch.setattr(files_index, "FILES_DB_PATH", path)
+    monkeypatch.setattr(files_index, "_read_tags", lambda file: ("Elise Trouw", "Chromatic", 200))
+    monkeypatch.setattr("utils.database.song_references.load_changes", lambda: [])
+
+    def index() -> tuple:
+        session = env["factory"]()
+        files_index.scan_library(session, root=library, db_path=path)
+        session.close()
+        with files_index.files_db_session(path) as files:
+            row = files.query(LibraryFile).one()
+            return row.id, row.song_id, row.match_source
+
+    file_id, song_id, source = index()
+    assert (song_id, source) == (4601, "auto")
+    code, result = _run("file", "show", file_id)
+    assert code == 0 and (result["file"]["path"], result["file"]["song"]["id"]) == ("a.mp3", 4601)
+
+    code, result = _run("file", "set", file_id, "song", 4602)
+    assert code == 0, result
+    assert result["changes"]["song"]["after"]["id"] == 4602
+    (library / "a.mp3").write_bytes(b"changed")  # read again, and still not rematched
+    assert index() == (file_id, 4602, "manual")
+
+    code, result = _run("file", "set", file_id, "song", "--clear")
+    assert code == 0 and result["file"]["song"] is None
+    (library / "a.mp3").write_bytes(b"changed again")
+    assert index() == (file_id, None, "manual")
+
+    for argv, wanted in ((("show", 99), "not_found"), (("set", file_id, "song", 99), "not_found"),
+                         (("set", file_id, "song"), "bad_arguments")):
+        code, result = _run("file", *argv)
+        assert code == 1 and result["code"] == wanted

@@ -935,6 +935,9 @@ Album counts only as a soundtrack - any other is a sampler nobody typed Compilat
 releases, which MusicBrainz credits otherwise, are in `blacklist.txt`. Measured on 48 songs: 46 right
 in 84 requests, before 35 in 141.
 
+**A title starting with a bracket is searched whole** (`text_utils.unbracketed()`, the queries and iTunes): "(You
+Gotta) Fight For Your Right (To Party)" without its brackets' text was once cut to nothing and searched as such.
+
 **Every module's album goes through the manager's checks** (`discoveries_manager`):
 - an edition's title becomes the album's (`_album_without_edition()`, `text_utils.without_edition()`:
   "90125 (Deluxe Version)", "Falco 3 25th Anniversary Edition"), unless the artist's songs are stored on
@@ -942,7 +945,10 @@ in 84 requests, before 35 in 141.
 - `_doubt()`: a live release for a song that is no version, or an album out long after the song
   (`year_after_the_song()`, one MusicBrainz request), is only a guess - the next modules are asked, and if
   none knows better it waits in the "unsure album" review, never saved unattended. The answer is
-  remembered (`AlbumMatch.year_held`), so `_save_album_details()` doesn't ask again. Not caught: a live
+  remembered (`AlbumMatch.year_held`), so `_save_album_details()` doesn't ask again. MusicBrainz not answering
+  is no "nothing older known": such an album is a guess too (`AlbumMatch.unchecked`), looked up once more at the end
+  of the run, then left to the review (Spotify's "Beastie Boys Music", 2020, was saved for the 1986 song,
+  2026-12-25). Not caught: a live
   release neither its title, its track nor its year gives away (Spotify's "Montreal 1983" for "Let's Dance").
 
 **An album's tracklist must hold a song music.db has on the album.**
@@ -982,7 +988,9 @@ reissue - its "℗ 2015" line says no more - and MusicBrainz credits the album t
 release-group search by Zaucha finds nothing. But MusicBrainz has his song on a 2004 compilation,
 so 2014 can't be its year. `discoveries_manager.year_after_the_song(year, artist, title, modules,
 source)` asks a module among `modules` with `first_appearance_year()` (MusicBrainz, one request)
-and calls a year more than the margin later a reissue's. Years drops such a result and asks the
+and calls a year more than the margin later a reissue's (True / False, None = MusicBrainz didn't answer: another
+module's year is preferred, else the result is `unchecked` - Years looks it up again at the end of the run and,
+still unanswered, leaves the song for the next run instead of saving or asking). Years drops such a result and asks the
 next module (an album's first song is held against); Albums leaves the year out of
 `_save_album_details()`. Not asked about MusicBrainz's own single-mode or album answers, which
 left reissues out already. Without MusicBrainz enabled nothing is checked. A song nothing can
@@ -990,7 +998,7 @@ date stays without a year (the manual prompt, or a miss unattended), never with 
 
 **Stored years, checked the same way** - Years' second step (`fill_missing_years._check_stored_years()`;
 until 2026-11-20 a menu entry of its own, "Check stored years"): those rules only stop new reissue
-years, so the ones stored before are held against `first_appearance_year(..., raise_errors=True)`
+years, so the ones stored before are held against `first_appearance_year()`
 too, the songs not `year_checked` yet, in what step 1 left of max-songs-per-fetch (whole groups, at
 least one), and only for the whole catalog (an import's Years skips it). Grouped like step 1 -
 artist + album, a single or a song without an album alone. An album whose songs share one stored
@@ -1070,7 +1078,8 @@ reissue. Further rules, each from a real miss (2026-11-19, second round):
   untyped VA Christmas compilation "Julegave hits fra EMI-Medley" (1999), taken in the reissue pass
   - so the untruncated name (which finds "Hot Space") was never tried. `_pick_among()` now skips VA
   releases in the reissue pass: no album beats a clearly wrong one (recorded:
-  `tests/data/musicbrainz_2026-12-11.json`). Mountain's "He's My Girl" OST and Quiet Riot's
+  `tests/data/musicbrainz_2026-12-11.json`). Since 2026-12-25 that pass takes only an EP or a single: a late
+  release typed "Other" or not at all is a sampler ("Bravo Elvis 85", 2019). Mountain's "He's My Girl" OST and Quiet Riot's
   "Quiet Riot" (1978) weren't reproducible from MusicBrainz that day (its hits gave no album /
   "Metal Health") - likely another module; `debug.log` doesn't say which.
 - **The song's own recordings first** (2026-12-01): `_pick_release_with_entry()` picks among

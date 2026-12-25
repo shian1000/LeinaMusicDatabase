@@ -106,6 +106,13 @@ def truncate_at_word(text: str) -> str:
     return truncated if truncated.strip() else text.rstrip()
 
 
+def unbracketed(name: str) -> str:
+    """`name` up to its first bracket, or all of it when it starts with one:
+    "(You Gotta) Fight For Your Right (To Party)" was searched for with an
+    empty title (2026-12-25)."""
+    return name.split("(")[0].strip() or name.strip()
+
+
 def make_fuzzy(text: str) -> str:
     """Split on spaces AND Japanese middle dot, append ~ to each token."""
     # Replace middle dot variants with space before splitting
@@ -436,6 +443,10 @@ def _punctuation(text: str) -> list[str]:
     return [ch for ch in text if not ch.isalnum() and not ch.isspace()]
 
 
+# The space after an initial or an abbreviation - not between initials ("M. I. A.")
+_INITIAL_SPACE_RE = re.compile(r"(?<=\w\.)\s+(?=\w\w)")
+
+
 def spelling_change_worth_asking(old: str, new: str) -> bool:
     """Whether spell check proposes MusicBrainz's `new` for a stored `old`
     (2026-12-02: a run proposed ~40 changes, none right). Not: a change of
@@ -452,12 +463,16 @@ def spelling_change_worth_asking(old: str, new: str) -> bool:
     2026-12-03 also not: a change of case with punctuation added ("WALCZ" ->
     "Walcz!"); the same words in another order ("... coś się dzieje" -> "...
     coś dzieje się"); a word of the dictionary (_dictionary_words()) changed
-    into one that isn't ("Starvation" -> "Starvartion")."""
+    into one that isn't ("Starvation" -> "Starvartion"). Nor the space after an
+    initial dropped ("Johnny B. Goode" -> "Johnny B.Goode", 2026-12-25)."""
     from collections import Counter
     from config.constants import SPELL_CHECK_PROPOSAL_MIN_SIMILARITY
 
     old, new = old or "", new or ""
     if not new.strip() or old == new or old.casefold() == new.casefold():
+        return False
+    if ("".join(old.split()) == "".join(new.split())
+            and len(_INITIAL_SPACE_RE.findall(new)) < len(_INITIAL_SPACE_RE.findall(old))):
         return False
     old_letters, new_letters = _letters(old), _letters(new)
     if old_letters != new_letters and old_letters.casefold() == new_letters.casefold():

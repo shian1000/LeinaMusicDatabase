@@ -108,7 +108,8 @@ def _song(session, title, album, **fields):
 
 
 def _match(album, source=YEARS_MODULE, year=1973, **fields):
-    return dm.AlbumMatch(album, 3, year=year, album_type="album", album_ids=GROUP_ID, source=source, **fields)
+    return dm.AlbumMatch(album, 3, year=year, source=source,
+                         **{"album_type": "album", "album_ids": GROUP_ID, **fields})
 
 
 def test_the_year_type_and_ids_go_into_the_empty_fields(session):
@@ -301,6 +302,29 @@ def test_an_album_title_another_artist_has_gets_a_row_of_its_own(session):
     fill_albums._save_album_details([(song, _match("Crazy World", year=1990))])
 
     assert song.album_entry not in (None, first.album_entry) and song.album_entry.artist is song.artist
+
+
+@pytest.mark.parametrize("title, row, own", [
+    ("Ghost Stories", {}, True),
+    ("Ghost Stories", {"spotify_album_id": "sp"}, False),           # that very album
+    ("Greatest Hits", {}, False),
+    ("Shrek OST", {}, False),
+])
+def test_a_spotify_album_gets_a_row_beside_another_artists(session, title, row, own):
+    # Coldplay's "Ghost Stories" got none beside Gary Numan's (2026-12-25)
+    first = _by(session, "Gary Numan", "Ghost Song", title)
+    for field, value in row.items():
+        setattr(first.album_entry, field, value)
+    song = _by(session, "Coldplay", "A Sky Full of Stars", title)
+    assert song.album_entry is None
+
+    match = _match(title, source="spotify_fetcher", album_type=None, album_ids={"spotify_album_id": "sp"}, year=2014)
+    fill_albums._save_album_details([(song, match)])
+
+    assert (song.album_entry is not None) is own
+    if own:
+        assert song.album_entry.artist is song.artist and song.album_entry.spotify_album_id == "sp"
+        assert song.album_entry is not first.album_entry
 
 
 @pytest.mark.parametrize("shared_id, credited, match", [

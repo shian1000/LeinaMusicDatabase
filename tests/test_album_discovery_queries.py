@@ -40,6 +40,10 @@ ALBUM_QUERY_REGRESSION_CASES = [
     ("feat_inside_a_word_later", "Breaking Benjamin", "Without You Defeated", "Breaking Benjamin",
      "Without You Defeated"),
     ("feat_still_cut", "Sabrina Carpenter", "Feather feat. Someone", "Sabrina Carpenter", "Feather"),
+    # a title or artist starting with a bracket was searched for as "" (2026-12-25)
+    ("leading_bracket", "Beastie Boys", "(You Gotta) Fight For Your Right (To Party)", "Beastie Boys",
+     "(You Gotta) Fight For Your Right (To Party)"),
+    ("leading_bracket_artist", "(G)I-DLE", "Tomboy", "(G)I-DLE", "Tomboy"),
 ]
 
 

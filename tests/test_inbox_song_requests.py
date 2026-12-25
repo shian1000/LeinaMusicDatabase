@@ -3765,3 +3765,65 @@ def test_a_joined_request_is_the_song_crediting_everyone_and_a_known_video_alway
         {"title": "Wizje feat. Rogucki", "artist": "MIUOSH, SMOLIK"},  # a surname is the guest too
         {"title": "Wizje feat. Nobody", "artist": "MIUOSH, NOSPR", "youtube_video_id": "chrom"}])
     assert joined.existing.id == wizje.id and by_video.existing.id == 1
+
+
+# ==================== batch of 2026-12-25: five songs offered nothing ====================
+
+def _one(env, artist, title, video=None):
+    _request(env["inbox"], "2026-12-25_16-37-34_081.db",
+             [{"title": title, "artist": artist, "youtube_video_id": "v1" if video else None}])
+    if video:
+        env["videos"]["v1"] = video
+    _, [case] = _cases(env)
+    return case
+
+
+def test_a_polish_official_video_tail_is_cut(env):
+    assert _one(env, "Happysad", "Zanim pójdę - oficjalne video").suggested == ("Happysad", "Zanim pójdę")
+
+
+@pytest.mark.parametrize("artist, video_title, expected", [
+    ("Whitesnake TV", "Whitesnake - Here I Go Again (Official Music Video)", ("Whitesnake", "Here I Go Again")),
+    ("familyboombox TV", "BoomBox - Here I Go Again", None),                     # the title names another name
+    ("BoomBox TV", "BoomBox - Here I Go Again", ("Бумбокс", "Here I Go Again")),  # as the database spells it
+    ("Rhymesayers TV", "Atmosphere - Here I Go Again", None),                    # a label's channel
+    ("Whitesnake TV", "Here I Go Again", None),
+])
+def test_a_tv_channel_is_the_artist_its_videos_title_names(env, artist, video_title, expected):
+    case = _one(env, artist, "Here I Go Again", {"title": video_title, "channel": artist})
+    assert case.suggested == expected
+    assert (case.suggested_from == rd.SUGGESTED_FROM_TV_CHANNEL) is (expected is not None)
+
+
+@pytest.mark.parametrize("artist, title, expected", [
+    ("Behind Blue Eyes - Okean Elzy", "Tradução PT-BR e Clip.", ("Okean Elzy", "Behind Blue Eyes")),
+    ("Okean Elzy - Behind Blue Eyes", "Tradução PT-BR e Clip.", ("Okean Elzy", "Behind Blue Eyes")),
+    ("Behind Blue Eyes - Nobody", "Tradução PT-BR e Clip.", None),       # no side known
+    ("Elise Trouw - Okean Elzy", "Tradução PT-BR e Clip.", None),        # both are
+])
+def test_a_title_and_its_artist_in_the_artist_field_are_split(env, artist, title, expected):
+    case = _one(env, artist, title)
+    assert case.suggested == expected
+    assert (case.suggested_from == rd.SUGGESTED_FROM_ARTIST_FIELD) is (expected is not None)
+
+
+def test_a_real_title_leaves_the_artist_field_alone(env):
+    assert rd.artist_field_reading("Behind Blue Eyes - Okean Elzy", "Obiymy", env["matcher"]) is None
+
+
+def test_a_live_marker_said_twice_finds_the_song(env):
+    case = _one(env, "Elise Trouw", "Chromatic na Żywo (Live)")
+    assert case.pending and case.possible[0].id == 1 and case.possible_doubt  # offered, not pre-selected
+
+
+def test_the_videos_whole_title_is_a_songs(env):
+    session = env["session"]
+    session.add(Song(id=3, title="KOF XIV Main Theme Follow Me", artist=Artist(id=40, name="KOF XIV OST")))
+    session.commit()
+    case = _one(env, "SNK", "KOF XIV", {"title": "KOF XIV｜Main Theme｜FOLLOW ME (Full)", "channel": "SNK OFFICIAL"})
+    assert case.possible is None  # nobody asked for the video's data
+    rc._api_infos["v1"] = env["videos"]["v1"]
+    assert rs.video_titled_song(case, rs.TitleIndex(session))[0].id == 3
+    session.add(Song(id=4, title="KOF XIV - Main Theme: Follow Me", artist=session.get(Artist, 30)))
+    session.flush()
+    assert rs.video_titled_song(case, rs.TitleIndex(session)) is None  # two songs titled so

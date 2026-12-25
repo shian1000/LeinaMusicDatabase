@@ -59,7 +59,7 @@ def _save_album_details(saved, modules=()):
         album = song.album_entry
         year = match.year if match.source in year_sources else None
         if (not version_needing_own_release(song) and not getattr(match, "year_held", False)
-                and year_after_the_song(year, song.artist.name, song.title, modules, source=match.source)):
+                and year_after_the_song(year, song.artist.name, song.title, modules, source=match.source) is not False):
             year = None
         if song.year is None and (album is not None and album.year or year):
             edit_db_entry(song, "year", str(album.year if album is not None and album.year else year))
@@ -133,6 +133,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
     # most likely the original's (lookup_fits_version())
     cover_finds = []
     known_works = listed = None  # read at the first song no module found an album for
+    again = []  # songs MusicBrainz didn't answer about, looked up once more at the end, then asked about
     looked_at = []  # the songs whose lookup ended (not one a stop cut short)
 
     print("Preparing fetch modules . . . ")
@@ -150,6 +151,13 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
             print(f"Checking for {YELLOW}{label}{RESET}")
             found[id(song)] = (song, None, None)
             match = discover_album(song, discovery_modules, album_cache)
+            if getattr(match, "unchecked", False) and not any(song is other for other in again):
+                print(f"Found album {YELLOW}{match.album}{RESET}, but MusicBrainz didn't answer whether the song is "
+                      "older - looked up again at the end")
+                del found[id(song)]
+                again.append(song)
+                songs_objects.append(song)
+                continue
             if _is_originals_album(song, match):
                 del found[id(song)]  # done with: not among the ones to fill in by hand
             elif getattr(match, "needs_review", False):

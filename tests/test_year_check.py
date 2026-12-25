@@ -64,7 +64,7 @@ def _run(session, monkeypatch, room=50, tick=lambda choices: [c.value for c in c
               "Club Foot": 2004, "Fire": 2009, "Runaway": 2004}
     asked, tagged, shown = [], [], []
 
-    def first_appearance_year(artist, title, raise_errors=False):
+    def first_appearance_year(artist, title):
         asked.append(title)
         if title == "Failing":
             raise ConnectionError("no network")
@@ -156,7 +156,7 @@ def test_unattended_only_the_owners_rule_changes_a_stored_year(session, monkeypa
     assert songs["reissue"].year == 2007 and songs["reissue"].id in tagged
 
 
-def test_first_appearance_year_raises_on_a_failed_request_only_when_asked_to(monkeypatch):
+def test_first_appearance_year_raises_on_a_failed_request(monkeypatch):
     import musicbrainzngs
     from utils.discoveries.discovery_modules import music_brainz_fetcher as mb
 
@@ -164,9 +164,8 @@ def test_first_appearance_year_raises_on_a_failed_request_only_when_asked_to(mon
         raise musicbrainzngs.NetworkError("down")
     monkeypatch.setattr(mb.musicbrainzngs, "search_recordings", search_recordings)
 
-    assert mb.first_appearance_year("Maanam", "Cykady na Cykladach") is None
     with pytest.raises(musicbrainzngs.WebServiceError):
-        mb.first_appearance_year("Maanam", "Cykady na Cykladach", raise_errors=True)
+        mb.first_appearance_year("Maanam", "Cykady na Cykladach")
 
 
 # ==================== step 1: songs with no album, projects' recordings ====================
@@ -206,3 +205,27 @@ def test_songs_without_an_album_and_projects_recordings_get_years(session, monke
     assert plain.year == 1991 and unplugged_song.year == 1994 and lao_song.year is None
     assert shown == ["Nirvana - MTV Unplugged (Where Did You Sleep Last Night?): 1994  (a release of MTV Unplugged)"]
     assert looked_up == 3 and set(touched) == {edition, plain, unplugged_song}
+
+
+def test_a_year_musicbrainz_didnt_answer_about_is_asked_once_more_then_left_for_the_next_run(session, monkeypatch):
+    artist = Artist(name="Beastie Boys")
+    later, never = Song(title="Later", artist=artist), Song(title="Never", artist=artist)
+    session.add_all([later, never])
+    session.flush()
+    asked, done = [], []
+
+    def discover(artist, query, single, modules, synonyms=None, **kw):
+        asked.append(query)
+        return YearDiscoveryResult(year=1986, unchecked=query == "Never" or asked.count(query) == 1)
+    monkeypatch.setattr(years, "load_discovery_modules", lambda kind: ["module"])
+    monkeypatch.setattr(years, "discover_release_year_result", discover)
+    monkeypatch.setattr(years, "release_year_from_stored_link", lambda songs: None)
+    monkeypatch.setattr(years, "close_global_driver", lambda: None)
+    monkeypatch.setattr(years, "load_max_songs_per_fetch", lambda: 100)
+    monkeypatch.setattr(years, "done_ids", lambda step: set())
+    monkeypatch.setattr(years, "mark_done", lambda step, ids: done.extend(ids))
+
+    touched, _ = years._fill_empty_years([later, never], None)
+
+    assert asked == ["Later", "Never", "Later", "Never"]
+    assert (touched, later.year, never.year, done) == ([later], 1986, None, [later.id])

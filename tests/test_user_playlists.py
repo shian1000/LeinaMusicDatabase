@@ -157,6 +157,34 @@ def test_playlist_songs_keeps_order_repeats_and_lists_missing(users_env, music_s
     assert [(t.position, t.title) for t in missing] == [(1, "Never matched"), (3, "Deleted since")]
 
 
+def test_a_track_saved_before_its_song_is_found_by_its_video(users_env, music_session):
+    from types import SimpleNamespace
+    from utils.database.datatables import AdditionalYoutubeVideo, BadYoutubeVideo, SettledSongRequest
+    from utils.database.user_playlists import playlist_songs, playlist_videos
+
+    users.create_user("ania", "secret1")
+    karma, teksanski = (music_session.query(Song).filter(Song.title == t).one() for t in ("Karma", "Teksański"))
+    music_session.add_all([
+        AdditionalYoutubeVideo(video_id="extra", song_id=karma.id, source="playlist"),
+        SettledSongRequest(title="x", youtube_video_id="asked", song_id=teksanski.id),
+        # a song's own link wins, and a video found wrong for the song isn't it
+        SettledSongRequest(title="x", youtube_video_id="vid1", song_id=teksanski.id),
+        SettledSongRequest(title="x", youtube_video_id="wrong", song_id=karma.id),
+        BadYoutubeVideo(video_id="wrong", song_id=karma.id, reason="wrong_song")])
+    music_session.flush()
+    videos = ["vid1", "extra", "asked", "wrong", "unknown", None]
+    playlist_id = save_playlist("ania", "Mix", [SimpleNamespace(
+        song_id=None, title="Karma", artist="Hey", youtube_video_id=video, duration_s=None) for video in videos])
+
+    songs, missing = playlist_songs(music_session, "ania", playlist_id)
+    assert songs == [karma, karma, teksanski]
+    # Never by its names
+    assert [t.youtube_video_id for t in missing] == ["wrong", "unknown", None]
+    assert playlist_videos(music_session, "ania", playlist_id) == [
+        (karma.id, "vid1"), (karma.id, "extra"), (teksanski.id, "asked")]
+    assert list_playlists("ania", music_session)[0][2:4] == (6, 3)
+
+
 def test_find_songs_by_title_across_artists(music_session):
     from utils.discoveries.import_engine import find_songs_by_title
 

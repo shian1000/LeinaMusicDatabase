@@ -83,7 +83,7 @@ each step's questions logged),
 Resolve new requests (`requests status|auto|list|answer <answers.json>|repoint <id> <song id>`), Pending questions
 (`pending list|answer <answers.json>`), the song / artist
 editor (`song show|find|set|artist|kind|cover|add-video|remove-video|trim|feat|add|merge|delete`, `artist
-show|find|rename|set|delete|split`), `share submit` and `share publish` (GitHub), answering in JSON
+show|find|rename|set|delete|split`), one album's tracklist (`album fill`), a library file's song (`file show|set`), `share submit` and `share publish` (GitHub), answering in JSON
 on stdout (messages on stderr; an answer's `case_id` is compared in NFC - a listed id may hold
 decomposed Hangul). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
 file: [`docs/runbooks/agent-cli.md`](docs/runbooks/agent-cli.md).

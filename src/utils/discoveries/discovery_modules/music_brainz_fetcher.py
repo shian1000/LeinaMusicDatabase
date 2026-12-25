@@ -86,7 +86,8 @@ def _pick_release(recordings, artist: str | None = None, title: str | None = Non
     last). Compilations, live albums, remixes, blacklisted titles, another
     artist's release and another song's single never count; a reissue
     (_is_reissue()) only when nothing else is left, and never a "Various
-    Artists" one (a later soundtrack or compilation collecting the song):
+    Artists" one (a later soundtrack or compilation collecting the song) nor
+    one that isn't an album, an EP or a single:
     no album rather than a clearly wrong one.
     """
     release_title, recording, _release = _pick_release_with_entry(recordings, artist, title)
@@ -169,7 +170,12 @@ def _pick_among(recordings, counts, album_rank) -> tuple:
         for recording in recordings:
             candidates = [release for release in recording.get("release-list", [])
                           if counts(release, recording, reissues) and not _is_other_songs_single(release, recording)
-                          and not (reissues and _is_various_artists_release(release))]
+                          # Out long after the song, only an EP or a single may be its own: "Bravo
+                          # Elvis 85" (2019), of type "Other", for a 1963 song; an album left
+                          # over here is a sampler or a best-of the choice above refused
+                          and not (reissues and (_is_various_artists_release(release)
+                                                 or release.get("release-group", {}).get("primary-type")
+                                                 not in FALLBACK_RELEASE_TYPE_RANK))]
             if candidates:
                 best = min(candidates, key=lambda release: (
                     FALLBACK_RELEASE_TYPE_RANK.get(release.get("release-group", {}).get("primary-type", ""),
@@ -571,23 +577,17 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
     return found
 
 
-def first_appearance_year(artist: str, title: str, raise_errors: bool = False) -> int | None:
+def first_appearance_year(artist: str, title: str) -> int | None:
     """The earliest year a recording of `title` by `artist` is on any release
     MusicBrainz knows (a compilation, someone else's), None when it knows
     none dated. The manager holds other modules' years against it
     (discoveries_manager.year_after_the_song()), Fill missing data ->
-    "Years" the stored ones (raise_errors: a failed request
-    raises, so the song isn't taken as unknown). One request."""
+    "Years" the stored ones. One request; a failed one raises, so the song
+    isn't taken as unknown."""
     query = f'recording:{lucene_quote(title)} AND artist:{lucene_quote(artist)}'
     if not _names_live_version(title):  # 25 of a famous song's hits were often all concerts
         query += _WITHOUT_LIVE_RECORDINGS
-    try:
-        hits, _ = _search_recordings(query, MUSICBRAINZ_ALBUM_SEARCH_LIMIT, title)
-    except musicbrainzngs.WebServiceError as e:
-        flog(f"[MusicBrainz] error for the first release of '{artist} - {title}': {e}")
-        if raise_errors:
-            raise
-        return None
+    hits, _ = _search_recordings(query, MUSICBRAINZ_ALBUM_SEARCH_LIMIT, title)
     recordings = [r for r in hits if _is_queried_song(r, title)]
     return min(_first_appearances(recordings).values(), default=None)
 

@@ -308,11 +308,12 @@ def test_song_uses_count_playlists_moods_and_files(tmp_path):
     db = sqlite3.connect(user)
     db.executescript("""
         CREATE TABLE playlists (id INTEGER PRIMARY KEY, deleted_at INTEGER);
-        CREATE TABLE playlist_tracks (playlist_id INTEGER, position INTEGER, song_id INTEGER);
+        CREATE TABLE playlist_tracks (playlist_id INTEGER, position INTEGER, song_id INTEGER, youtube_video_id TEXT);
         CREATE TABLE tags (id INTEGER PRIMARY KEY, kind TEXT, deleted_at INTEGER);
         CREATE TABLE song_tags (song_id INTEGER, tag_id INTEGER);
         INSERT INTO playlists VALUES (1, NULL), (2, NULL), (3, 5);
-        INSERT INTO playlist_tracks VALUES (1, 0, 7), (1, 1, 7), (2, 0, 7), (3, 0, 7), (2, 1, 8);
+        INSERT INTO playlist_tracks VALUES (1, 0, 7, NULL), (1, 1, 7, NULL), (2, 0, 7, NULL), (3, 0, 7, NULL),
+            (2, 1, 8, NULL);
         INSERT INTO tags VALUES (1, 'mood', NULL), (2, 'marker', NULL), (3, 'mood', 9);
         INSERT INTO song_tags VALUES (7, 1), (7, 2), (7, 3);
     """)
@@ -370,3 +371,36 @@ def test_lyrics_follow_merges_and_deletions(env):
         assert "lyrics.db" in sr.apply_song_id_changes(tag_session, force=True)
     with lyrics_store.lyrics_db_session(lyrics_db) as lyrics:
         assert [r.song_id for r in lyrics.query(lyrics_store.SongLyrics)] == [ids[0]]
+
+
+def test_song_uses_counts_a_track_saved_before_its_song_was_here(tmp_path):
+    import sqlite3
+    from sqlalchemy import create_engine
+    from utils.database.datatables import AdditionalYoutubeVideo, Artist, Base, Song
+    from sqlalchemy.orm import Session
+
+    music, user = tmp_path / "music.db", tmp_path / "user.db"
+    engine = create_engine(f"sqlite:///{music}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        song = Song(title="Karma", artist=Artist(name="Hey"), youtube_video_id="own")
+        session.add_all([song, Song(title="Other", artist=song.artist, youtube_video_id="else")])
+        session.flush()
+        session.add(AdditionalYoutubeVideo(video_id="extra", song_id=song.id, source="playlist"))
+        song_id = song.id
+        session.commit()
+    db = sqlite3.connect(user)
+    db.executescript("""
+        CREATE TABLE playlists (id INTEGER PRIMARY KEY, deleted_at INTEGER);
+        CREATE TABLE playlist_tracks (playlist_id INTEGER, position INTEGER, song_id INTEGER, youtube_video_id TEXT);
+        CREATE TABLE tags (id INTEGER PRIMARY KEY, kind TEXT, deleted_at INTEGER);
+        CREATE TABLE song_tags (song_id INTEGER, tag_id INTEGER);
+        INSERT INTO playlists VALUES (1, NULL), (2, NULL), (3, 5), (4, NULL);
+        INSERT INTO playlist_tracks VALUES (1, 0, NULL, 'own'), (2, 0, NULL, 'extra'), (3, 0, NULL, 'own'),
+            (4, 0, NULL, 'else'), (4, 1, NULL, NULL);
+    """)
+    db.commit()
+    db.close()
+
+    missing = tmp_path / "missing.db"
+    assert sr.song_uses(song_id, user_dbs=[user], tag_db=missing, files_db=missing, music_db=music).playlists == 2

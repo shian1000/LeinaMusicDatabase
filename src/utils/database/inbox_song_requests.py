@@ -69,6 +69,7 @@ from utils.database.song_request_case import (
 from utils.database.song_request_musicbrainz import MusicBrainzLookups, suggest_from_musicbrainz
 from utils.database.song_request_readings import (
     BRACKETED,
+    SUGGESTED_FROM_ARTIST_FIELD,
     SUGGESTED_FROM_CHANNEL_START,
     SUGGESTED_FROM_CLEANED,
     SUGGESTED_FROM_CO_ARTIST,
@@ -77,6 +78,7 @@ from utils.database.song_request_readings import (
     SUGGESTED_FROM_SPOTIFY,
     SUGGESTED_FROM_SWAP,
     SUGGESTED_FROM_TITLE,
+    artist_field_reading,
     cleaned_reading,
     co_artist_reading,
     guessed_against_video,
@@ -102,6 +104,7 @@ from utils.database.song_request_songs import (
     possible_song,
     recording_as_long,
     song_in_database,
+    video_titled_song,
 )
 
 
@@ -173,7 +176,8 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
         # Last, with the video data the steps above fetched
         case.possible = ((performers_cover_inside(case, matcher, by_channel=True) if fetch else None)
                          or case.possible or named_artist_song(case, names, titles, fetch)
-                         or library_file_song(case, matcher, lookups.files, names, fetch))
+                         or library_file_song(case, matcher, lookups.files, names, fetch)
+                         or video_titled_song(case, titles))
         case.possible = recording_as_long(case, case.possible, lookups.files)
         if case.possible is not None:
             case.possible_doubt = possible_doubt(case, case.possible[0], names, fetch) or case.possible_doubt
@@ -231,6 +235,8 @@ def fill_video_lengths(session, cases, ask_youtube: bool = True) -> None:
 def _suggestion_source(case: SongRequestCase, matcher) -> str:
     """Where suggested_artist_title()'s reading of the case comes from."""
     artist, title = case.latest.artist, case.latest.title
+    if artist_field_reading(artist, title, matcher) is not None:
+        return SUGGESTED_FROM_ARTIST_FIELD
     if BRACKETED.sub("", case.suggested[1]).strip() == artist:
         return SUGGESTED_FROM_SWAP
     if (title and case.suggested[1] == title and (known := known_at_channel_start(artist, matcher)) is not None

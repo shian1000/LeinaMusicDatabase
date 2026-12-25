@@ -146,6 +146,8 @@ class SongEntry(dict):
                  without it)
     title_checked - the title is spelt as MusicBrainz has it (a track of its
                  tracklist): the import doesn't look its spelling up
+    artist_id  - the artist's row when it is known (an album's track): the
+                 import takes it and never asks which artist of the name
     """
 
     def __init__(self, metadata: Optional[dict] = None, *, source: Optional[str] = None,
@@ -162,6 +164,7 @@ class SongEntry(dict):
         self.removed = list(removed or [])
         self.song_id = None
         self.title_checked = False
+        self.artist_id = None
 
     @property
     def hints(self) -> Hints:
@@ -178,6 +181,7 @@ class SongEntry(dict):
         copy = SongEntry(self, source=self.source, raw_text=self.raw_text, originals=self.originals,
                          parsed_by=self.parsed_by, channel=self.channel, file=self.file, removed=self.removed)
         copy.title_checked = self.title_checked and "title" not in changes
+        copy.artist_id = None if "artist" in changes else self.artist_id
         for attribute, value in changes.items():
             if attribute not in METADATA_KEYS:
                 raise AttributeError(f"SongEntry has no field {attribute!r}")

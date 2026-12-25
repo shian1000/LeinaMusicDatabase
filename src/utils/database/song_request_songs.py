@@ -44,6 +44,7 @@ from utils.database.song_request_case import (
     fetched_video_infos,
     is_generic_channel_artist,
     is_generic_title,
+    known_video_infos,
     song_artist_name,
     video_channel,
     video_info,
@@ -761,6 +762,9 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
         live = f' - the request names {named} ("{version.label or version.kind}"), maybe another ' \
                f"recording" if version is not None else ""
         title = version.title if version is not None else entry.title
+        if version is not None and version.kind == VERSION_LIVE:
+            # Said twice: "Wizje na Żywo (Live)" is "Wizje" (2026-12-25)
+            title = _LIVE_TAIL_RE.sub("", title)
         for variant, how in _title_variants(title, report.artist, entry.artist):
             wanted = entry.copy_with(title=variant)
             song = matcher.match(wanted) or matcher.match_similar(wanted, title_guesses=True)
@@ -780,6 +784,8 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
     return song, f'the only song titled "{song.title}" - the request\'s artist "{report.artist}" {_UPLOADER_READING}'
 
 
+# "Live" itself may be the title's last word ("Long Live"), these never are
+_LIVE_TAIL_RE = re.compile(r"(?<=\S)\s+(?:na [żz]ywo|en vivo|ao vivo|dal vivo)\s*$", re.IGNORECASE)
 _OWN_LONG_MIX_WORDS = {"original", "extended", "long", "full", "mix", "version", "12", "inch"}
 
 
@@ -1278,6 +1284,21 @@ def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIn
     case.possible_doubt = possible_doubt(case, found[0], names, fetch=True)
     drop_implausible_readings(case)
     return True
+
+
+def video_titled_song(case: SongRequestCase, titles: "TitleIndex") -> tuple | None:
+    """(song, why) when the whole title of the request's video, brackets
+    aside, is that of the one song of the database titled so, at least
+    SONG_REQUEST_JOINED_TITLE_MIN_CHARS long and 3 words or more: "SNK" /
+    "KOF XIV" of "KOF XIV｜Main Theme｜FOLLOW ME (Full)", cut at its first bar,
+    is "KOF XIV Main Theme Follow Me" (2026-12-25). Asks nothing: only of
+    videos whose data this run has. None for none or several."""
+    for info in known_video_infos(case):
+        key = _core_title(info.get("title"))
+        songs = _kind_fits(case, titles.songs(key))
+        if len(songs) == 1 and len(key) >= SONG_REQUEST_JOINED_TITLE_MIN_CHARS and len(key.split()) >= 3:
+            return songs[0], f'the only song titled "{songs[0].title}", as its video\'s whole title'
+    return None
 
 
 def described_song(case: SongRequestCase, titles: "TitleIndex") -> tuple | None:

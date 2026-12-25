@@ -66,7 +66,7 @@ def test_years_found_before_ctrl_c_are_saved(monkeypatch):
     monkeypatch.setattr(module, "release_year_from_stored_link", lambda songs: None)
     monkeypatch.setattr(module, "artist_match_synonyms", lambda artist: [])
     monkeypatch.setattr(module, "cyrillic_search_variant", lambda *a: None)
-    answers = iter([SimpleNamespace(year=1999, needs_review=False, source_url=None)])
+    answers = iter([SimpleNamespace(year=1999, needs_review=False, source_url=None, unchecked=False)])
 
     def discover(*args, **kwargs):
         try:
@@ -103,7 +103,7 @@ def test_a_title_year_is_offered_when_no_module_finds_one(monkeypatch, capsys):
     monkeypatch.setattr(module, "_finish", lambda touched: None)
     monkeypatch.setattr(module, "_check_stored_years",  # the whole catalog's step only
                         lambda room, skip: (_ for _ in ()).throw(AssertionError("stored years checked")))
-    found = {"Found": SimpleNamespace(year=1999, needs_review=False, source_url=None)}
+    found = {"Found": SimpleNamespace(year=1999, needs_review=False, source_url=None, unchecked=False)}
     monkeypatch.setattr(module, "discover_release_year_result", lambda artist, query, *a, **k: found.get(query))
     shown = []
     monkeypatch.setattr(questionary, "checkbox",
@@ -140,7 +140,7 @@ def test_a_version_naming_its_year_is_offered_that_year_not_looked_up(monkeypatc
     monkeypatch.setattr(module, "_finish", lambda touched: None)
     looked_up = []
     monkeypatch.setattr(module, "discover_release_year_result", lambda artist, query, *a, **k: looked_up.append(
-        query) or SimpleNamespace(year=2017, needs_review=False, source_url=None))
+        query) or SimpleNamespace(year=2017, needs_review=False, source_url=None, unchecked=False))
     shown = []
     monkeypatch.setattr(questionary, "checkbox",
                         lambda message, choices: shown.extend(c.title for c in choices) or SimpleNamespace(ask=lambda: [0]))

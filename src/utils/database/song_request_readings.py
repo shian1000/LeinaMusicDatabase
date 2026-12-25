@@ -106,6 +106,8 @@ SUGGESTED_FROM_CO_ARTIST = "the title starts with another known artist"
 SUGGESTED_FROM_TAGGED = "the request's artist is the start of the video's title, the channel its artist"
 SUGGESTED_FROM_DESCRIBED = "the title only describes the song, the artist part is its title, the channel its artist"
 SUGGESTED_FROM_PIPE = "the video's title names them at its \"|\""
+SUGGESTED_FROM_ARTIST_FIELD = "the request's artist is a title and its artist, its title only describes the upload"
+SUGGESTED_FROM_TV_CHANNEL = "the video's title starts with the artist whose TV channel it is on"
 SUGGESTED_FROM_CHANNEL_SPELLING = "the request's artist is the video's channel name spelt otherwise"
 # What separates the artist from the title inside a video's title
 TITLE_ARTIST_SEPARATOR = re.compile(r"\s+[-–—]\s+")
@@ -149,9 +151,13 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
     ("Gothic" / "REMIX" out of "[REMIX] SIEKAM CEBULKĘ" / "GOTHIC REMIX",
     2026-12-02), nor one for a request whose artist starts with a junk tag
     ("[REMIX] ...": the start of a video title, read by
-    tagged_channel_suggestion() instead)."""
+    tagged_channel_suggestion() instead). An artist that is a title and its
+    artist is split when the title only describes the upload
+    (artist_field_reading())."""
     if leading_tag(artist) is not None:
         return None
+    if (split := artist_field_reading(artist, title, matcher)) is not None:
+        return split
     reading = _suggested_artist_title(artist, title, matcher)
     if reading is None or is_version_only(reading[1]) or not BRACKETED.sub("", reading[0] or "").strip():
         return None
@@ -160,6 +166,22 @@ def suggested_artist_title(artist: str | None, title: str | None, matcher) -> tu
     if not all(_brackets_balanced(side) for side in reading):
         return None
     return None if _no_title_left(reading[1]) else reading
+
+
+def artist_field_reading(artist: str | None, title: str | None, matcher) -> tuple | None:
+    """(artist, title) out of a request's artist "<title> - <artist>" (or the
+    other way round), when its title says only what the upload is and the
+    database knows exactly one side as an artist: Leina Radio cut "Behind
+    Blue Eyes - Limp Bizkit -- Tradução PT-BR e Clip." at its last dash
+    (2026-12-25). None otherwise."""
+    if not (_subtitle_upload_only(title or "") or normalize(title or "") in CLIP_WORDS):
+        return None
+    sides = _split_title(artist or "", colon=False)
+    known = [known_exactly(side, matcher) for side in sides or ()]
+    if sum(k is not None for k in known) != 1:
+        return None
+    at = 0 if known[0] is not None else 1
+    return known[at].name, sides[1 - at]
 
 
 # What leaves no title: punctuation, and years beside a bracket ("(Audio
@@ -340,7 +362,8 @@ def _known_by_other_name(artist: str | None, matcher):
 
 # A channel's name around an artist's (owner's cases 2026-11-26:
 # "PomplamooseMusic", "OfficialClutch") - only these affixes: "Records",
-# "TV", "Band" also end real names. Spaced any case, or run on CamelCase
+# "TV", "Band" also end real names ("... TV" only when the video's title names
+# the rest: tv_channel_suggestion()). Spaced any case, or run on CamelCase
 _CHANNEL_AFFIX_RES = (
     re.compile(r"^official[\s_.-]+(?P<name>\S.*)$", re.IGNORECASE),
     re.compile(r"^(?:Official|OFFICIAL)(?P<name>[A-Z0-9].*)$"),
@@ -686,6 +709,23 @@ def channel_suggestion(case: SongRequestCase) -> tuple | None:
     return None
 
 
+_TV_CHANNEL_RE = re.compile(r"^(?P<name>.*\S)\s+TV$", re.IGNORECASE)
+
+
+def tv_channel_suggestion(case: SongRequestCase, matcher) -> tuple | None:
+    """(artist, title) for a request by a channel "<artist> TV" the database
+    knows no artist by, whose video's title starts with "<artist> - ":
+    "Whitesnake TV" / "Here I Go Again" is Whitesnake's (2026-12-25), known
+    to the database or not. None otherwise ("Rhymesayers TV")."""
+    channel = _TV_CHANNEL_RE.match((case.latest.artist or "").strip())
+    if channel is None or known_exactly(case.latest.artist, matcher) is not None:
+        return None
+    named = TITLE_ARTIST_SEPARATOR.split((video_info(case) or {}).get("title") or "", maxsplit=1)
+    if len(named) < 2 or not name_key(named[0]) or name_key(named[0]) != name_key(channel["name"]):
+        return None
+    return _database_spelling(named[0].strip(), matcher), case.latest.title
+
+
 def description_suggestions(session, credits: list[str], title: str, matcher) -> list[tuple]:
     """(artist, title) with each credited artist as the main one and the
     others featured in the title, the one with most songs in the database
@@ -821,6 +861,8 @@ def video_readings(session, case: SongRequestCase, matcher):
         yield [(_database_spelling(reading[0], matcher), reading[1])], SUGGESTED_FROM_CHANNEL
     elif found := tagged_channel_suggestion(case, matcher) or described_channel_suggestion(case, matcher):
         yield [found[0]], found[1]
+    elif reading := tv_channel_suggestion(case, matcher):
+        yield [reading], SUGGESTED_FROM_TV_CHANNEL
     elif reading := pipe_title_suggestion(case, matcher):
         yield [reading], SUGGESTED_FROM_PIPE
 

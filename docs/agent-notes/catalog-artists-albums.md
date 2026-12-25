@@ -104,7 +104,8 @@ good, 2026-12-08) - and one only its title gives away ("The Reader's Digest Favo
 typed Album, added 21 songs), with one song of it here at most, starts unticked and waits for the owner: fact
 `may_be_compilation` (`text_utils.looks_like_compilation()`), which `prompts.tick_items(hold=)` keeps from every
 rule not naming it; a title alone never refuses an album ("Mellow Gold"; 2026-12-25) -, "Fetch albums" only warns (one whose changes nobody ticked waits in the pending questions, asked again by the step
-once answered "again" there). `inbox_album_requests.py` reads
+once answered "again" there). `mdcli album fill <id>` does the same for one album (`fill_albums()`). Tracks added
+to an album that has a row are its artist's (`SongEntry.artist_id`), without "Which artist is ...?". `inbox_album_requests.py` reads
 Leina Radio's `album_requests` (a "[album]" line of a song list file): never decided by the
 automatic pass, the review asks them before the songs to add (fetch / correct / reject / skip),
 a rejection goes to music.db's public `rejected_album_requests`
@@ -129,7 +130,8 @@ to fix swapped artist/title songs (`artist_identity.py`), the usual reason a tit
 performer stays on the album, which becomes a various artists' one (`_keeps_current_album()`,
 "GTA 2 OST", 2026-12-22). A song just looked up gets a row of its artist's own when MusicBrainz has the album as
 that artist's and the title put it on an artist-less row or on none (`give_own_album()`: R.E.M.'s "Green",
-2026-12-25) - not from the row of that very release group, nor from songs sharing an artist with it; the artist's
+2026-12-25) - also when only Spotify knows it as an album or EP (its album id; Coldplay's "Ghost Stories" beside Gary
+Numan's), but then never off a row it is on, nor by a compilation's or soundtrack's title - not from the row of that very release group, nor from songs sharing an artist with it; the artist's
 own row wins over an artist-less one for later songs too. Rules, the "Singles" one-song albums, stable ids:
 `docs/data-model.md`.
 

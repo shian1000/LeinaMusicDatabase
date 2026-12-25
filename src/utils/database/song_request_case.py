@@ -274,6 +274,11 @@ def fetched_video_infos(case: SongRequestCase) -> list[dict]:
     return [info for v in case.youtube_video_ids if (info := _video_infos.get(v))]
 
 
+def known_video_infos(case: SongRequestCase) -> list[dict]:
+    """fetched_video_infos() and what the Data API told ask_api_about_videos(); asks nothing."""
+    return [info for v in case.youtube_video_ids if (info := _video_infos.get(v) or _api_infos.get(v))]
+
+
 def video_info(case: SongRequestCase) -> dict | None:
     """The metadata of the case's first YouTube video whose data can
     be had (once per video per run); None without one."""
