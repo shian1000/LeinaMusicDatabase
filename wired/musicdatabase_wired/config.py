@@ -11,6 +11,10 @@ ENV_FILE = WIRED_DIR / ".env"
 DEFAULT_PORT = 8002
 DEFAULT_CATALOG_REPO = "shian1000/LeinaMusicDatabase"
 SYNC_ADDON = "sync"
+# Of server_rules.MAX_CONNECTIONS, so one address can't take every place
+DEFAULT_CONNECTIONS_PER_ADDRESS = 16
+# Requests are refused ("inbox full", the phone sends them later) before the machine's disk fills up
+DEFAULT_MIN_FREE_MB = 300
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,8 @@ class Config:
     catalog_repo: str = DEFAULT_CATALOG_REPO
     catalog_updates: bool = True
     addons: frozenset[str] = frozenset()
+    connections_per_address: int = DEFAULT_CONNECTIONS_PER_ADDRESS
+    min_free_mb: int = DEFAULT_MIN_FREE_MB
 
 
 def read_env_file(path: Path = ENV_FILE) -> dict[str, str]:
@@ -56,6 +62,10 @@ def load_config(args=None) -> Config:
     def option(name):
         return getattr(args, name, None) if args is not None else None
 
+    def number(name: str, default: int) -> int:
+        given = option(name)
+        return given if given is not None else int(env.get(f"WIRED_{name.upper()}") or default)
+
     return Config(
         catalog_dir=Path(option("catalog") or data_dir / "catalog"),
         users_dir=Path(option("users") or data_dir / "users"),
@@ -70,4 +80,6 @@ def load_config(args=None) -> Config:
         catalog_repo=env.get("WIRED_CATALOG_REPO") or DEFAULT_CATALOG_REPO,
         catalog_updates=not option("no_catalog_updates") and env.get("WIRED_CATALOG_UPDATES", "").lower() != "off",
         addons=frozenset(option("addon") or _words(env.get("WIRED_ADDONS", ""))),
+        connections_per_address=number("connections_per_address", DEFAULT_CONNECTIONS_PER_ADDRESS),
+        min_free_mb=number("min_free_mb", DEFAULT_MIN_FREE_MB),
     )

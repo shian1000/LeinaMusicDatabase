@@ -298,7 +298,7 @@ def test_a_request_mdhs_already_took_is_already_here(server, tmp_path, folder):
     put, inbox = server
     data = request_bytes(tmp_path, REQUEST + SONGS + GOOD_SONG)
     assert put(data) == 201
-    (inbox / folder).mkdir()
+    (inbox / folder).mkdir(exist_ok=True)
     _stored(inbox).rename(inbox / folder / NAME)
     assert put(data) == 200
     assert not _stored(inbox).exists()

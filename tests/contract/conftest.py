@@ -42,7 +42,9 @@ def _mdhs_command(server: "ContractServer") -> list[str]:
 def _mdw_command(server: "ContractServer") -> list[str]:
     command = [str(REPO / "wired/venv/bin/python"), str(REPO / "wired/mdw.py"), "serve",
                "--catalog", str(server.share), "--users", str(server.users), "--inbox", str(server.inbox),
-               "--port", str(server.port), "--address", "127.0.0.1", "--no-catalog-updates"]
+               "--port", str(server.port), "--address", "127.0.0.1", "--no-catalog-updates",
+               # Every test connects from one address
+               "--connections-per-address", "64"]
     command += ["--tls-dir", str(server.tls_dir)] if server.tls else ["--no-tls"]
     return command
 

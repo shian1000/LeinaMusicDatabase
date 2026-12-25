@@ -31,6 +31,8 @@ def main() -> int:
     serve.add_argument("--address", action="append", help="an exact address to listen on; repeatable")
     serve.add_argument("--port", type=int)
     serve.add_argument("--request-timeout", type=float, help="seconds a connection may stay silent")
+    serve.add_argument("--connections-per-address", type=int, help="how many connections one address may have")
+    serve.add_argument("--min-free-mb", type=int, help="take no requests with less free disk space than this")
     serve.add_argument("--addon", action="append", help="an add-on to load; repeatable")
     serve.add_argument("--no-catalog-updates", action="store_true", help="don't look for a newer catalog")
     args = parser.parse_args()

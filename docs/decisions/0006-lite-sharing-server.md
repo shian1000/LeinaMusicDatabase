@@ -310,6 +310,9 @@ which need a permission, aren't taken. Trusting chosen accounts would be a new d
 
 ### Needed before it faces the internet
 
+Built 2026-12-25, except that the installation (`wired/deploy/`) hasn't run on a real server yet. The limits are in
+`wired/README.md`.
+
 - A cap on password checks running at once: each takes about 16 MB (scrypt), and the login limiter counts
   a failure only after the check, so many at once could use up a 1 GB machine.
 - A limit per user on what waits, so one account can't fill the shared 100 MB.
@@ -319,6 +322,8 @@ which need a permission, aren't taken. Trusting chosen accounts would be a new d
 - A systemd service on an account without admin rights, restarted after a failure and at boot; a firewall
   for IPv4 and IPv6; SSH by key only; the system's security updates installed by themselves.
 - Tests under load, with a full disk and after being killed mid-write.
+- Found while building: fetched requests need a limit of their own; a full disk mustn't make a good request look
+  damaged, or count one as received that wasn't stored; one address mustn't take every connection.
 
 The playlist cover rule isn't needed here: it belongs to the `sync` add-on.
 
@@ -336,7 +341,7 @@ out together and has to change first. The server's address goes into git-ignored
 2. Fetching in MDHS, tried against a folder on the same machine. Built 2026-12-25 with the command it
    runs (`mdw.py handover`), and tried over a local sshd: the server or MDHS killed midway lost and
    doubled nothing.
-3. The list above, in MDW.
+3. The list above, in MDW. Built 2026-12-25.
 4. The trial on the rented server with a test account.
 5. The app: "Serwer Leina" works for requests, with its own login.
 

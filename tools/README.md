@@ -33,3 +33,17 @@ Linux/macOS only): "yes" for an open app, "no, but … writing now" while the au
 holds it, "unknown" (treat as running) when
 the lock can't be checked. It takes the lock exclusively for an instant, so an app starting at
 that moment waits that long; it never creates the lock file.
+
+## `audit_wired_packages.py`
+
+**What it does:** asks OSV (osv.dev) whether any package pinned in `wired/requirements.txt` has a known vulnerability,
+and in which version it's fixed.
+
+**When to use it:** before installing or updating MusicDatabaseWired on a server, and after changing its packages. An
+upgrade it suggests is still the owner's decision (`wired/DEPENDENCIES.md`).
+
+**Invocation:** `python3 tools/audit_wired_packages.py` (exit code 0 none, 1 some, 2 couldn't ask).
+
+**Files or data it may change:** none. It sends the packages' names and versions, nothing else.
+
+**Known limitations:** only what has been published; not Debian's own packages (its security updates cover those).

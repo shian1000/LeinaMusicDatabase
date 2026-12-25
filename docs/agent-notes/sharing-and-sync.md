@@ -178,8 +178,20 @@ correctable field of the app's requests needs a model there too, or those reques
 (the inbox's folders are `request_folders.py`; the programs share only that layout)
 (`CORRECTABLE_FIELDS` in the core mirrors `inbox_field_corrections.FIELDS`). Pytest runs from
 this program's venv and treats MDW as a black box (`tests/test_wired.py`).
-Its first public use takes requests only; the ADR's addendum has why, and what is still missing before it
-may face the internet. MDHS's side of it is built:
+Its first public use takes requests only; the ADR's addendum has why. `wired/deploy/` installs that on a rented
+Debian 13 server (not run on a real one yet), from a bundle without `addons/`. Rules that are easy to break:
+
+- The phone never sends a request again once it's answered 200 / 201, nor after a 400, 409, 411 or 413. So 201
+  only after the file and its folder are fsynced, and our own trouble (a full disk) is 503 / 507, never
+  "refused": `vet_request()` turns SQLite
+  errors of our own writing into `OSError`, and `receive()` then takes the file out of `new/`, or the next try
+  would be "already received".
+- `handover.py` is another process moving files out of `valid/` while the server counts and compares them.
+- Every kind of file that can pile up needs a limit; `processed/` isn't in the inbox's, so it has its own.
+- `tests/test_wired_hardening.py` fills a real 4 MB disk (a tmpfs in a user namespace; skipped where those aren't
+  allowed), kills the server mid-write and logs in 40 times at once.
+
+MDHS's side:
 
 - `src/utils/database/leina_server.py` fetches them over ssh (Settings → Server → "Leina server", Manage
   database → "Fetch requests from the Leina server", and the automation once switched on there, off by

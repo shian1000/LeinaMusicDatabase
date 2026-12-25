@@ -29,6 +29,7 @@ here and an edit of `requirements.txt` and of `DIRECT_IMPORTS` in `tests/test_wi
 
 ## Decisions
 
+- **Checked for known vulnerabilities** with `tools/audit_wired_packages.py`: none on 2026-12-25.
 - **The newest FastAPI, with its telemetry off** (owner, 2026-11-08). Since 0.142.0 it requires
   `opentelemetry-api`. That package alone can't send anything: it has no network code (read 2026-11-08)
   and does nothing without an SDK. No SDK or exporter is installed, `tests/test_wired_imports.py` keeps

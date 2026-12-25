@@ -566,6 +566,7 @@ the note, then read that section, not the whole file).
 - `tools/db_inspect.py` — read-only report of both DBs (row counts, applied migrations, whether
   `main.py` is running). Run it before any direct, out-of-band DB read/write instead of retyping
   an ad-hoc `sqlite3` one-liner.
+- `tools/audit_wired_packages.py` - known vulnerabilities in `wired/`'s packages; run it before installing a server.
 - Don't create a tool for a one-line command — see `tools/README.md`'s own header for the bar.
 
 ## Git policy

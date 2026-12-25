@@ -5,6 +5,8 @@ is tests/contract/.
 A handler takes the raw Request, since FastAPI reads a declared body before anything else runs:
 the token must be checked first, so a stranger's upload is never read."""
 
+import asyncio
+import ipaddress
 from collections.abc import Callable
 from http import HTTPStatus
 
@@ -27,6 +29,11 @@ ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]
 # FastAPI requires opentelemetry-api; set here, so no environment variable can turn it on
 NO_TELEMETRY = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
 
+# Checking a password takes 16 MB and a while (scrypt): this many at once, a few waiting, the rest told to come back
+LOGINS_AT_ONCE = 2
+LOGINS_WAITING = 10
+LOGIN_BUSY_RETRY_SECONDS = 10
+
 INBOX_ANSWERS = {
     request_folders.STORED: (HTTPStatus.CREATED, "stored"),
     request_folders.NOTHING_TO_DO: (HTTPStatus.CREATED, "nothing left to do"),
@@ -45,11 +52,27 @@ class LoginBody(BaseModel):
     device: object = None
 
 
+def login_address(host: str) -> str:
+    """What a failed login counts against: one IPv6 customer has a whole /64 to pick addresses from."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return host
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((address, 64), strict=False))
+
+
 def create_app(config: Config) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=NO_TELEMETRY)
     app.add_middleware(HostCheck, names=config.server_names)
     limiter = LoginLimiter()
-    requests = request_folders.RequestFolders(config.inbox_dir, config.catalog_dir / "music.db")
+    login_slots = asyncio.Semaphore(LOGINS_AT_ONCE)
+    logins = 0
+    requests = request_folders.RequestFolders(config.inbox_dir, config.catalog_dir / "music.db",
+                                              min_free_bytes=config.min_free_mb * 1024 * 1024)
     users_dir = str(config.users_dir)
     def data_available() -> bool:
         return config.users_dir.is_dir()
@@ -91,7 +114,13 @@ def create_app(config: Config) -> FastAPI:
 
     # ---- logging in ----
 
+    def refuse_locked_out(keys) -> None:
+        wait = limiter.retry_after(keys)
+        if wait:
+            raise Refuse(HTTPStatus.TOO_MANY_REQUESTS, "too many failed logins", {"Retry-After": str(wait)})
+
     async def login(request: Request):
+        nonlocal logins
         data = await read_body(request, LOGIN_MAX_BODY_BYTES)
         try:
             body = LoginBody.model_validate_json(data)
@@ -100,10 +129,10 @@ def create_app(config: Config) -> FastAPI:
         if not data_available():
             raise Refuse(HTTPStatus.SERVICE_UNAVAILABLE)
         address = request.client.host
-        keys = [("address", address), ("user", body.username.strip().lower())]
-        wait = limiter.retry_after(keys)
-        if wait:
-            raise Refuse(HTTPStatus.TOO_MANY_REQUESTS, "too many failed logins", {"Retry-After": str(wait)})
+        keys = [("address", login_address(address)), ("user", body.username.strip().lower())]
+        refuse_locked_out(keys)
+        if logins >= LOGINS_AT_ONCE + LOGINS_WAITING:
+            raise Refuse(HTTPStatus.SERVICE_UNAVAILABLE, "busy", {"Retry-After": str(LOGIN_BUSY_RETRY_SECONDS)})
 
         def check():
             name = account_auth.check_login(users_dir, body.username, body.password)
@@ -115,13 +144,20 @@ def create_app(config: Config) -> FastAPI:
             print(f"User {name} logged in from {address}{f' ({device})' if device else ''}", flush=True)
             return {"username": name, "token": token, "permissions": account_auth.user_permissions(users_dir, name)}
 
+        logins += 1
         try:
-            answer = await run_in_threadpool(check)
+            async with login_slots:
+                # Those that waited may have been locked out meanwhile: many at once are no more guesses
+                refuse_locked_out(keys)
+                answer = await run_in_threadpool(check)
+                if answer is None:
+                    limiter.failed(keys)
         except OSError as exc:
             print(f"Storing a token failed: {exc}", flush=True)
             raise Refuse(HTTPStatus.SERVICE_UNAVAILABLE) from None
+        finally:
+            logins -= 1
         if answer is None:
-            limiter.failed(keys)
             print(f"Failed login from {address}", flush=True)
             raise Refuse(HTTPStatus.UNAUTHORIZED, "wrong username or password")
         return _json(request, HTTPStatus.OK, answer)
@@ -167,8 +203,8 @@ def create_app(config: Config) -> FastAPI:
             print(f"Refused request {name}: {received.reason}", flush=True)
             raise Refuse(HTTPStatus.BAD_REQUEST, received.reason)
         if received.outcome == request_folders.STORED:
-            print(f"Received request {name} ({len(data)} bytes){f': held, {received.reason}' if received.reason else ''}",
-                  flush=True)
+            held = f": held, {received.reason}" if received.reason else ""
+            print(f"Received request {name} ({len(data)} bytes){held}", flush=True)
         status, detail = INBOX_ANSWERS[received.outcome]
         raise Refuse(status, detail)
 

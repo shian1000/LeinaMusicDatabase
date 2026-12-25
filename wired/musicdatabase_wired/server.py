@@ -27,26 +27,34 @@ from .request_folders import NotPrivateError, RequestFolders
 # Ciphers every phone since Android 5 offers, without the old CBC ones
 TLS_CIPHERS = "ECDHE+AESGCM:ECDHE+CHACHA20"
 CATALOG_CHECK_SECONDS = 24 * 60 * 60
+CLEAN_UP_SECONDS = 24 * 60 * 60
+# A request must be whole within this many of the times a connection may stay silent (5 minutes),
+# or one byte a minute would hold a place for good
+REQUEST_TIMEOUTS = 5
 
 
-def capped_protocol(request_timeout: float) -> type[H11Protocol]:
+def capped_protocol(request_timeout: float, per_address: int) -> type[H11Protocol]:
     class CappedProtocol(H11Protocol):
-        """Over MAX_CONNECTIONS a new connection is closed at once, and one that goes
-        silent gives its place back, whether it sent nothing, stopped mid-request or
-        stopped reading a download. Idle clients can't use the server up."""
+        """Over MAX_CONNECTIONS, or `per_address` from one address, a new connection is
+        closed at once, and one that goes silent gives its place back, whether it sent
+        nothing, stopped mid-request or stopped reading a download; so does one whose
+        request never ends. Idle clients can't use the server up."""
 
         refused = False
         idle_timer = None
         last_seen = 0.0
         last_buffered = 0
+        request_since = 0.0
 
         def connection_made(self, transport):
-            if len(self.connections) >= MAX_CONNECTIONS:
+            address = (transport.get_extra_info("peername") or ("",))[0]
+            from_address = sum(1 for other in self.connections if other.client and other.client[0] == address)
+            if len(self.connections) >= MAX_CONNECTIONS or from_address >= per_address:
                 self.refused = True
                 transport.abort()
                 return
             super().connection_made(transport)
-            self.last_seen = self.loop.time()
+            self.last_seen = self.request_since = self.loop.time()
             self.idle_timer = self.loop.call_later(request_timeout, self.check_silence)
 
         def connection_lost(self, exc):
@@ -62,6 +70,10 @@ def capped_protocol(request_timeout: float) -> type[H11Protocol]:
             self.last_seen = self.loop.time()
             super().data_received(data)
 
+        def on_response_complete(self):
+            self.request_since = self.loop.time()
+            super().on_response_complete()
+
         def check_silence(self):
             if self.transport.is_closing():
                 return
@@ -72,7 +84,9 @@ def capped_protocol(request_timeout: float) -> type[H11Protocol]:
             silent_for = self.loop.time() - self.last_seen
             working = self.cycle is not None and not self.cycle.response_complete and buffered == 0 \
                 and self.cycle.response_started
-            if silent_for >= request_timeout and not working:
+            answering = self.cycle is not None and self.cycle.response_started and not self.cycle.response_complete
+            endless = self.loop.time() - self.request_since >= REQUEST_TIMEOUTS * request_timeout and not answering
+            if (silent_for >= request_timeout and not working) or endless:
                 self.transport.close()
                 return
             self.idle_timer = self.loop.call_later(max(request_timeout - silent_for, 0.05), self.check_silence)
@@ -104,6 +118,16 @@ def _update_catalog_daily(config: Config) -> None:
         except CatalogError as exc:
             print(f"Couldn't update the catalog: {exc}", flush=True)
         time.sleep(CATALOG_CHECK_SECONDS)
+
+
+def _clean_up_daily(requests: RequestFolders) -> None:
+    while True:
+        try:
+            if removed := requests.clean_up():
+                print(f"Removed {removed} old file(s) from the inbox", flush=True)
+        except OSError as exc:
+            print(f"Cleaning the inbox failed: {exc}", flush=True)
+        time.sleep(CLEAN_UP_SECONDS)
 
 
 def _listening_socket(address: str, port: int) -> socket.socket:
@@ -151,6 +175,7 @@ def run(config: Config) -> int:
         print(f"Can't listen on {config.addresses} port {config.port}: {exc}", file=sys.stderr, flush=True)
         return 2
 
+    threading.Thread(target=_clean_up_daily, args=(requests,), name="clean-up", daemon=True).start()
     if SYNC_ADDON in config.addons and config.catalog_updates:
         threading.Thread(target=_update_catalog_daily, args=(config,), name="catalog", daemon=True).start()
 
@@ -158,7 +183,8 @@ def run(config: Config) -> int:
     for address in config.addresses:
         print(f"Serving on {scheme}://{address}:{config.port}/", flush=True)
     server = uvicorn.Server(uvicorn.Config(
-        create_app(config), http=capped_protocol(config.request_timeout), ws="none", lifespan="off",
+        create_app(config), http=capped_protocol(config.request_timeout, config.connections_per_address),
+        ws="none", lifespan="off",
         # This server is reached directly: a forwarded header is only what a client claims,
         # and the login limits go by the address
         proxy_headers=False, server_header=False, access_log=False, log_level="warning",

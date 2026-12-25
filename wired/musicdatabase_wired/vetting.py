@@ -391,12 +391,18 @@ def vet_request(data: bytes, sender: str | None, catalog_db: Path, work_dir: Pat
         reports = {table: rows for table, rows in reports.items() if rows}
         if not reports:
             return Vetted(EMPTY)
-        return Vetted(ACCEPTED, clean=_rewrite(folder / "clean.db", request_rows[0], sender, reports))
+        try:
+            return Vetted(ACCEPTED, clean=_rewrite(folder / "clean.db", request_rows[0], sender, reports))
+        except sqlite3.Error as exc:
+            # Our own writing failed (a full disk): no fault of the request, so the phone must send it again
+            raise OSError(f"the checked copy can't be written: {exc}") from exc
     except _Refuse as exc:
         return Vetted(REFUSED, reason=str(exc))
     except _Hold as exc:
         return Vetted(HELD, reason=str(exc))
     except sqlite3.Error as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            raise OSError(str(exc)) from exc
         return Vetted(REFUSED, reason=f"unreadable: {type(exc).__name__}")
     finally:
         shutil.rmtree(folder, ignore_errors=True)

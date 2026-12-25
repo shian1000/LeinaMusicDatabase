@@ -1,0 +1,51 @@
+[Unit]
+Description=MusicDatabaseWired - takes requests from Leina Player
+After=network-online.target
+Wants=network-online.target
+# Tries for good: after a full disk or a missing address it comes back by itself
+StartLimitIntervalSec=0
+
+[Service]
+User=mdw
+Group=mdw
+ExecStart=/opt/musicdatabase-wired/wired/venv/bin/python /opt/musicdatabase-wired/wired/mdw.py serve
+WorkingDirectory=/var/lib/musicdatabase-wired
+Restart=always
+RestartSec=5
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+# Whoever broke in through the server gets this account, one folder and nothing to gain rights with
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/musicdatabase-wired
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# The machine stays usable whatever happens here
+MemoryMax=400M
+TasksMax=100
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target
