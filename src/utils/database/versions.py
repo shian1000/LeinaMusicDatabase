@@ -158,6 +158,17 @@ def mark_new_song_version(session, song: Song, duration_s: int | None = None) ->
     song.title = reading.title
 
 
+def link_new_versions(session, songs: list[Song]) -> None:
+    """An import's end: its new versions (`songs`: all it added) without an
+    original get theirs, when exactly one fits (original_of()). None was there
+    when a remix was created before its original, or under a joined artist
+    ("Major Lazer feat. Nyla & Fuse ODG") split only at the end (2026-12-25).
+    The caller commits."""
+    for song in songs:
+        if song.version_kind and song.version_of is None:
+            set_version([song], song.version_kind, song.version_label, original_of(session, song, song.title))
+
+
 def versions_of(session, song: Song) -> list[Song]:
     """The original's versions (`song` being the original or one of them),
     the original first, `song` itself left out."""

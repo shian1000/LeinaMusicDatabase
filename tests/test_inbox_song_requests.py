@@ -3827,3 +3827,30 @@ def test_the_videos_whole_title_is_a_songs(env):
     session.add(Song(id=4, title="KOF XIV - Main Theme: Follow Me", artist=session.get(Artist, 30)))
     session.flush()
     assert rs.video_titled_song(case, rs.TitleIndex(session)) is None  # two songs titled so
+
+
+@pytest.mark.parametrize("title, file_name, offered", [
+    # 2026-12-25: the original's file is as long as its remix's video
+    ("Stressed Out (Tomsize Remix)", "twenty one pilots - Stressed Out.mp3", False),
+    ("Stressed Out (Tomsize Remix)", "twenty one pilots - Stressed Out (Tomsize Remix).mp3", True),
+    ("Stressed Out (Official Clip) x", "twenty one pilots - Stressed Out.mp3", True),
+])
+def test_a_library_file_of_the_original_isnt_offered_for_a_remix(env, monkeypatch, title, file_name, offered):
+    song = _add(env["session"], "twenty one pilots", "Stressed Out")
+    _library(monkeypatch, (204, song, f"13. List/{file_name}", "twenty one pilots", "Stressed Out"))
+    [case] = _real_cases(env, [{"title": title, "artist": "twenty one pilots", "duration_s": 204}])
+    assert case.pending
+    assert (case.possible is not None) == offered
+
+
+@pytest.mark.parametrize("title, offered", [
+    ("Sing Me to Sleep", False),                     # 2026-12-25: was offered the remix #4816
+    ("Sing Me to Sleep (Marshmello Remix) by Alan Walker", True),
+])
+def test_a_remix_isnt_offered_for_the_plain_title(env, title, offered):
+    remix = _add(env["session"], "Alan Walker", "Sing Me to Sleep")
+    remix.version_kind, remix.version_label = "remix", "Marshmello Remix"
+    env["session"].commit()
+    [case] = _real_cases(env, [{"title": title, "artist": "Alan Walker"}])
+    assert case.pending
+    assert (case.possible is not None and case.possible[0].id == remix.id) == offered

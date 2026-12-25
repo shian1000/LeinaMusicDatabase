@@ -1991,6 +1991,9 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
     batch.add_deferred()
     batch.review_songs()
     batch.split_new_artists()
+    from utils.database.versions import link_new_versions
+    link_new_versions(music_session, batch.added)
+    music_session.commit()
     # A new song whose album title another artist already uses was left
     # without an album row (utils/database/albums.py) - settle those now
     with trace.phase("Albums shared with other artists"):

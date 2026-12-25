@@ -457,3 +457,31 @@ def test_a_field_that_is_only_a_site_name_is_emptied_only_where_something_else_n
                                           source=source), source)
     assert (entry["artist_name"] or None) == ("dylan.pl" if kept else None)
     assert entry["title"] == "Adam dał imiona zwierzętom (Bob Dylan's 'Man Gave Names to All the Animals')"
+
+
+@pytest.mark.parametrize("title, expected", [
+    # 2026-12-25: a site's name took the bracket it opens with it ("Feel It Still acoustic sessions)")
+    ("Feel It Still (VK.com acoustic sessions)", "Feel It Still (acoustic sessions)"),
+    ("Song [live at y2meta.com]", "Song [live at]"),
+    ("Song (greenmp3.com)", "Song"),
+    ("Song [greenmp3.com] (Live)", "Song (Live)"),
+    ("Song (greenmp3.com", "Song"),
+    # An upload's quality, a clip named outside a bracket, a slash left at the end
+    ("We Are Your Friends [HQ Sound]", "We Are Your Friends"),
+    ("Letting Go [Live] [High Quality]", "Letting Go [Live]"),
+    ("Kickapoo (High Definition) Pick Of Destiny", "Kickapoo Pick Of Destiny"),
+    ("Catch & Release (Deepend remix) - Lyrics Video", "Catch & Release (Deepend remix)"),
+    ("Full Lyrics Video", "Full Lyrics Video"),
+    ("Don't Be So Shy (Filatov & Karas Remix) /", "Don't Be So Shy (Filatov & Karas Remix)"),
+    ("Dance with Somebody (UK Radio Edit)", "Dance with Somebody"),
+    # ... but nothing a stored title may be made of
+    ("Lambada 1989", "Lambada 1989"),
+    ("Bumerang (PL)", "Bumerang (PL)"),
+    ("Rodox Video", "Rodox Video"),
+    ("Sad :/", "Sad :/"),
+    ("Live (HD)", "Live"),
+    ("Song (Hatchie HD Remix)", "Song (Hatchie HD Remix)"),
+])
+@pytest.mark.parametrize("source", [s.SOURCE_REQUEST, s.SOURCE_TRACKLIST, s.SOURCE_YOUTUBE])
+def test_upload_junk_goes_and_the_brackets_stay_whole(source, title, expected):
+    assert s.sanitize_field(title, s.TITLE, source) == expected

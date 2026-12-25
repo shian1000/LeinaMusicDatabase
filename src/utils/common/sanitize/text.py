@@ -20,8 +20,20 @@ from utils.common.title_patterns import PIPE, YEAR, YOUTUBE_BRACKET_PAIRS, YOUTU
 
 # ==================== Download-site names, separators, encodings ====================
 
-_SITE_NAME_RE = re.compile(
-    r"[(\[]?\s*\b[\w-]+(?:\.[\w-]+)*\.(?:" + "|".join(SITE_NAME_TLDS) + r")\b\s*[)\]]?", re.IGNORECASE)
+def _junk_in_brackets_re(junk: str) -> re.Pattern:
+    """`junk` with the brackets around it, when nothing else is in them, or
+    alone: "Feel It Still (VK.com acoustic sessions)" keeps both of its
+    (it was stored as "Feel It Still acoustic sessions)", 2026-12-25)."""
+    return re.compile(rf"[(\[]\s*{junk}\s*(?:[)\]]|$)|\s*{junk}\s*", re.IGNORECASE)
+
+
+def _cut_junk(pattern: re.Pattern, text: str) -> str:
+    """`text` with a space for each `pattern`, none beside a bracket's inside."""
+    return pattern.sub(lambda m: "" if text[:m.start()][-1:] in ("(", "[") or text[m.end():][:1] in (")", "]")
+                       else " ", text)
+
+
+_SITE_NAME_RE = _junk_in_brackets_re(r"\b[\w-]+(?:\.[\w-]+)*\.(?:" + "|".join(SITE_NAME_TLDS) + r")\b")
 _EDGE_SEPARATORS_RE = re.compile(r"^[\s\-–—_|:]+|[\s\-–—_|:]+$")
 # What Y2Mate appends to a file name: the video id, the bitrate and a
 # timestamp in ms ("...Blues)-AzEBH6DZJVk-160k-1645418932557")
@@ -43,14 +55,14 @@ def _junk_words_re():
     if not words:
         return None
     alternatives = "|".join(re.escape(w) for w in words)
-    return re.compile(r"[(\[]?\s*(?<![\w.])(?:" + alternatives + r")(?![\w.])\s*[)\]]?", re.IGNORECASE)
+    return _junk_in_brackets_re(r"(?<![\w.])(?:" + alternatives + r")(?![\w.])")
 
 
 def _drop_junk(text: str) -> str:
     text = _CONVERTER_SUFFIX_RE.sub("", text)
-    text = _SITE_NAME_RE.sub(" ", text)
+    text = _cut_junk(_SITE_NAME_RE, text)
     if (words := _junk_words_re()) is not None:
-        text = words.sub(" ", text)
+        text = _cut_junk(words, text)
     return _trim(text)
 
 
@@ -60,8 +72,10 @@ def _trim(text: str) -> str:
 
 
 # A separator left dangling at the end: an underscore (a "?" a file name
-# couldn't hold, "Da li želiš_") or a dash / bar / colon after a space
-_DANGLING_SEPARATOR_RE = re.compile(r"(?:\s+[-–—|:]+|_+)\s*$")
+# couldn't hold, "Da li želiš_"), or a dash / bar / colon or one slash after a
+# space ("Don't Be So Shy (Filatov & Karas Remix) /", a cut-off second title;
+# a " :/" stays)
+_DANGLING_SEPARATOR_RE = re.compile(r"(?:\s+(?:[-–—|:]+|/)|_+)\s*$")
 
 
 def trim_dangling_separator(text: str) -> str:
@@ -252,6 +266,8 @@ YOUTUBE_TITLE_JUNK_PHRASES = [
     "Video Clip",
     "Original Radio Edit",
     "Radio Edit",
+    "UK Radio Edit",
+    "US Radio Edit",
     "Radio Version",
     "Album Version",
     "Original Mix",
@@ -370,6 +386,11 @@ YOUTUBE_TITLE_JUNK_MARKER_WORDS_ANYWHERE = [
     # Bollywood label uploads (real case: "T-Series - Criminal (Full Song)
     # Ra.One") - the whole track, as opposed to a teaser/promo cut.
     "Full Song",
+    # An upload's quality ("[HQ Sound]", "(High Definition)"): no catalog title's bracket
+    # held one but "( HQ 320 Kbps )" (2026-12-25). Not "HD", which names bands
+    "HQ",
+    "High Definition",
+    "High Quality",
 ]
 YOUTUBE_TITLE_JUNK_MARKER_ANYWHERE_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(w) for w in YOUTUBE_TITLE_JUNK_MARKER_WORDS_ANYWHERE) + r")\b",

@@ -61,7 +61,10 @@ between words of letters ("2_00", "#ВІЛЬНА_КАСА" stay);
 `edge_separators` is `sanitize.text.trim_dangling_separator()` - a "_" or a
 spaced dash left at the end ("Da li želiš_", "... - Piano Solo -"), not a
 styled "- I m p u l s i o n -", "暁月夜-アカツキヅクヨ-" or ":/" - and
-`site_names` changes only a name holding a site (`has_site_name()`). The
+`site_names` changes only a name holding a site (`has_site_name()`), taking the brackets only when the site
+is all there is in them ("(VK.com acoustic sessions)" lost its opening one, 2026-12-25). Left alone on
+purpose: a bare year at the end ("Lambada 1989" - 46 catalog titles end so, "Miami 1999"), a bare "Video"
+("Rodox Video") and "(PL)", which may tell a language version apart. The
 steps that take something out (`pipe_suffix`, `junk_brackets_anywhere`,
 `hashtags`, `media_extension`) leave a name alone when there is nothing to
 take out, since their functions collapse every whitespace - two spaces are

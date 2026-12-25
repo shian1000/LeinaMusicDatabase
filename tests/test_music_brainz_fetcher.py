@@ -1034,3 +1034,57 @@ def test_a_late_release_of_type_other_is_no_last_resort():
     assert _pick_release([hits, single], title=title)[0] == title
     early = _yu_recording(title, [_yu_release("Bravo", "1964", "rg-o", "Other")])
     assert _pick_release([hits, early], title=title)[0] == "Bravo"
+
+
+# The 2026-12-25 misses, from the real hits: a guest's album, and a yearly sampler typed a soundtrack
+
+def test_the_first_artists_release_comes_before_a_guests_album():
+    route, jess = ("route-id", "Route 94"), ("jess-id", "Jess Glynne")
+    guest_album = _by(_release("I Cry When I Laugh", "Album", "2015-07-31"), jess)
+    single = _by(_release("My Love", "Single", "2014-02-28"), route, jess)
+    recording = {"title": "My Love", "artist-credit": _credit(route, jess), "release-list": [guest_album, single]}
+    assert _pick_release([recording], "Route 94", "My Love")[0] == "My Love"
+    # ... stored under the guest, the guest's own album
+    assert _pick_release([recording], "Jess Glynne", "My Love")[0] == "I Cry When I Laugh"
+
+    robin, blunt = ("robin-id", "Robin Schulz"), ("blunt-id", "James Blunt")
+    ok = {"title": "OK", "artist-credit": _credit(robin, blunt),
+          "release-list": [_by(_release("The Afterlove", "Album", "2017-03-24"), blunt),
+                           _by(_release("Uncovered", "Album", "2017-09-29"), robin)]}
+    assert _pick_release([ok], "Robin Schulz", "OK")[0] == "Uncovered"
+    # nothing else left: the guest's
+    ok["release-list"].pop()
+    assert _pick_release([ok], "Robin Schulz", "OK")[0] == "The Afterlove"
+
+
+def test_a_joint_artists_album_is_either_ones():
+    queen, bowie = ("queen-id", "Queen"), ("bowie-id", "David Bowie")
+    recording = {"title": "Under Pressure", "artist-credit": _credit(queen, bowie),
+                 "release-list": [_by(_release("Under Pressure", "Single", "1981"), queen, bowie),
+                                  _by(_release("Hot Space", "Album", "1982"), queen)]}
+    for artist in ("Queen", "David Bowie"):
+        assert _pick_release([recording], artist, "Under Pressure")[0] == "Hot Space"
+
+
+def test_a_later_search_doesnt_bring_the_guests_album_back(monkeypatch):
+    route, jess = ("route-id", "Route 94"), ("jess-id", "Jess Glynne")
+    single = {"title": "My Love", "artist-credit": _credit(route, jess),
+              "release-list": [_by(_release("My Love", "Single", "2014"), route, jess)]}
+    album = {**single, "release-list": [_by(_release("I Cry When I Laugh", "Album", "2015"), jess)]}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings",
+                        lambda query, limit: {"recording-list": [single if limit == 100 else album]})
+    assert music_brainz_fetcher._search_album("Route 94", "My Love").album == "My Love"
+
+
+def test_a_various_artists_soundtrack_named_with_its_year_is_a_sampler():
+    perry, various = ("perry-id", "Mike Perry"), (VARIOUS_ARTISTS, "Various Artists")
+
+    def hits(title, date):
+        return [{"title": "The Ocean", "artist-credit": _credit(perry),
+                 "release-list": [_by(_release(title, "Album", date, ["Soundtrack"]), various),
+                                  _by(_release("The Ocean", "Single", "2016-04-15"), perry)]}]
+    assert _pick_release(hits("Berlin Tag & Nacht: Party & Feiern 2017", "2016-11-25"),
+                         "Mike Perry", "The Ocean")[0] == "The Ocean"
+    # a film's own soundtrack, its lead single out first ("Can't Stop the Feeling!")
+    for film in ("Trolls: Original Motion Picture Soundtrack", "Cyberpunk 2077"):
+        assert _pick_release(hits(film, "2016-09-23"), "Mike Perry", "The Ocean")[0] == film

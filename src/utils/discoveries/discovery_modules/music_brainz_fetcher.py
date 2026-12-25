@@ -81,7 +81,7 @@ def _pick_release(recordings, artist: str | None = None, title: str | None = Non
     The earliest Album wins (its release group's earliest year among the
     hits, result order on a tie), of a recording titled like
     `title` before one titled otherwise, the artist's own before a "Various
-    Artists" one (a soundtrack). Otherwise the best-ranked other release of
+    Artists" one (a soundtrack), any before a guest's (_is_guests_release()). Otherwise the best-ranked other release of
     the first recording that has any, by type then earliest date (undated
     last). Compilations, live albums, remixes, blacklisted titles, another
     artist's release and another song's single never count; a reissue
@@ -104,9 +104,11 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
         group = release.get("release-group", {})
         # A "Various Artists" album is a sampler nobody typed Compilation, unless
         # a soundtrack: "Music of the Millennium II" for U2's "Pride", "Trivial
-        # Pursuit Music-Edition" for The Champs' "Tequila" (2026-12-25)
+        # Pursuit Music-Edition" for The Champs' "Tequila"
+        # (2026-12-25); nor is a soundtrack named with its year: the TV series'
+        # "Berlin Tag & Nacht: Party & Feiern 2017" for Mike Perry's "The Ocean"
         if (group.get("primary-type") == "Album" and _is_various_artists_release(release)
-                and "Soundtrack" not in _secondary_types(group)):
+                and ("Soundtrack" not in _secondary_types(group) or _is_yearly_sampler(release))):
             return False
         return (_release_counts(release, recording, artist)
                 and _is_reissue(release, recording, recordings, first_appearances) == reissues)
@@ -125,11 +127,17 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
     # The song's own recordings before a version's, even a reissue of its
     # album: Muse's "Sing for Absolution" got "Black Holes and Revelations"
     # (2006), a bonus Glastonbury live track ("live, 2004-06-27: ..."), over
-    # the 2020 "Absolution" edition the first 5 hits had (2026-12-01)
+    # the 2020 "Absolution" edition the first 5 hits had (2026-12-01).
+    # And a guest's release only when the artist has none, a single included:
+    # "My Love" (Route 94 feat. Jess Glynne) got her album (2026-12-25)
     for own_song in (True, False):
-        found = _pick_among([r for r in recordings if _is_queried_song(r, title) == own_song], counts, album_rank)
-        if found[0] is not None:
-            return found
+        queried = [r for r in recordings if _is_queried_song(r, title) == own_song]
+        for guests in (False, True):
+            found = _pick_among(queried, lambda release, recording, reissues: (
+                counts(release, recording, reissues)
+                and _is_guests_release(release, recording, artist) == guests), album_rank)
+            if found[0] is not None:
+                return found
     return None, None, None
 
 
@@ -392,8 +400,28 @@ def _is_other_artists_release(release, recording) -> bool:
     return not release_ids & _artist_ids(recording.get("artist-credit"))
 
 
+def _is_guests_release(release, recording, artist: str | None) -> bool:
+    """A release credited only to others of the recording's artists than its
+    first one and `artist`, the one asked about: Pitbull's "Global Warming"
+    for Jennifer Lopez's "Dance Again". By the credit's order, not its "feat.":
+    MusicBrainz has that recording as "Jennifer Lopez & Pitbull". "Hot Space"
+    is Queen's and David Bowie's "Under Pressure"'s, whoever is asked."""
+    credits = [c for c in recording.get("artist-credit") or [] if isinstance(c, dict)]
+    asked = _credited_name_like(recording, artist) if artist else None
+    own = _artist_ids(credits[:1] + [c for c in credits if asked and asked in (c.get("name"), c.get("artist", {}).get("name"))])
+    release_ids = _artist_ids(release.get("artist-credit"))
+    return bool(own and release_ids) and not _is_various_artists_release(release) and not release_ids & own
+
+
 def _is_various_artists_release(release) -> bool:
     return MUSICBRAINZ_VARIOUS_ARTISTS_ID in _artist_ids(release.get("artist-credit"))
+
+
+def _is_yearly_sampler(release) -> bool:
+    """Is the release named with the year it came out in, or the next one
+    ("... 2017", out in 2016)? Not "Cyberpunk 2077", nor a year alone."""
+    named, year = re.search(r"\S\s+((?:19|20)\d\d)$", _release_title(release)), _release_year(release)
+    return bool(named and year) and int(named[1]) - year in (0, 1)
 
 
 def _is_other_songs_single(release, recording) -> bool:
@@ -563,7 +591,8 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
         result, result_recording, result_release = _pick_release_with_entry(recordings, artist, song)
         slog(result)
         if result:
-            rank = (result_release.get("release-group", {}).get("primary-type") == "Album",
+            rank = (not _is_guests_release(result_release, result_recording, artist),
+                    result_release.get("release-group", {}).get("primary-type") == "Album",
                     not _is_various_artists_release(result_release),
                     not _is_reissue(result_release, result_recording, recordings, _first_appearances(recordings)),
                     _is_queried_song(result_recording, song))

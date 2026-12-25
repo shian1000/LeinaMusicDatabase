@@ -1587,6 +1587,8 @@ TITLE_JUNK_SUFFIXES = [
     "official audio",
     "music video",
     "lyric video",
+    "full lyrics video",  # a whole title: stays, not "Full"
+    "lyrics video",
     "video clip",
     "videoclip",
     # Written as one word, e.g. Cody Lee's "...Green Onion(MusicVideo)"

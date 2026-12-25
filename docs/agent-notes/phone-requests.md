@@ -167,6 +167,10 @@ them offered nothing ("Dante2Sparda" / "X/1999 eX dream (opening theme song)"). 
 228 right, 24 others - mostly a live / remix file stored as the plain song, which `possible_doubt()`
 keeps from being pre-selected. Only offered, never settled; it holds the automatic adding back
 (`case.possible`). `RequestLookups.files` reads files.db once per run.
+A request naming a version isn't offered the plain song, unless its file's name or tag names that kind
+("Stressed Out (Tomsize Remix)" was offered the original, as long; 2026-12-25). The other way round,
+`_credited_title_song()` offers a plain title no remix or edit ("Sing Me to Sleep") - only a live or an
+extended recording, doubted.
 Since 2026-12-23 also a file whose song is titled as the request's unknown *artist* ("World Of Sloth" /
 "SMT if... (PSX OST)"), and a number counts apart from its letters ("72go" = "72 - go"). `recording_as_long()`
 then swaps an offered plain song for the one of the same artist and title whose file is as long as the

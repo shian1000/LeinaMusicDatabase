@@ -33,7 +33,7 @@ from utils.common.text_utils import (
 from utils.common.script_utils import matching_key
 from utils.common.title_patterns import BRACKETED as TITLE_BRACKETED
 from utils.common.title_patterns import FEAT_WORD, YEAR
-from utils.common.version_names import names_same_recording, read_version
+from utils.common.version_names import names_same_recording, names_version_kind, read_version
 from utils.database.additional_videos import additional_video_ids, song_for_video
 from utils.database.datatables import Song
 from utils.database.latin_names import artist_synonyms
@@ -376,12 +376,15 @@ def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names
     a video title "<song> - <what it is from>", 2026-12-23). 2026-12-22: 17 of a playlist's 18 requests were
     songs imported from mp3s ripped from the very videos asked for (lengths
     equal to the second), 10 of them offered nothing: "Dante2Sparda" /
-    "X/1999 eX dream (opening theme song)", "CalgryFlame" / "Adiemus". None
-    for none or several songs."""
+    "X/1999 eX dream (opening theme song)", "CalgryFlame" / "Adiemus". For a
+    request naming a version only a song or a file that is one
+    (_fits_version()): "Stressed Out (Tomsize Remix)" was offered the
+    original, as long (2026-12-25). None for none or several songs."""
     near = files.as_long_as(case.duration_s)
     if not near:
         return None
     texts = _request_texts(case, fetch, names)
+    wanted = _wanted_version(case, texts)
     asked_words = set(_plain_words(" ".join(texts)))
     asked_title = _core_title(case.latest.title)
     uploader = not case.latest.artist or matcher.artist(case.latest.artist) is None
@@ -389,7 +392,8 @@ def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names
     by_name, by_title, by_artist = {}, {}, {}
     for song_id, path, artist, title in near:
         song = files.session.get(Song, song_id)
-        if song is None or not _kind_fits(case, [song]):
+        if song is None or not _kind_fits(case, [song]) or (wanted is not None and not (
+                _fits_version(song, wanted) or names_version_kind(f"{Path(path).stem} {title or ''}", wanted.kind))):
             continue
         for name in (Path(path).stem, f"{artist or ''} {title or ''}" if artist and title else "",
                      f"{song_artist_name(song)} {song.title}"):
@@ -1384,12 +1388,16 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
     by CeZik" is its #382 "Ona tańczy dla mnie", a cover of Weekend
     (2026-12-09: the review offered to add it again). Else the same with the
     part numbered otherwise (_part_key()): "Oxygene, Pt. 4" is "Oxygène
-    (Part 4)" before "Oxygène, Part IV" (2026-12-25). None for none or
-    several."""
+    (Part 4)" before "Oxygène, Part IV" (2026-12-25). Never a version the
+    request doesn't name (_fits_version()): "Sing Me to Sleep" isn't its
+    remix - only an extended one, the same recording longer, is, with
+    possible_doubt()'s doubt. None for none or several."""
+    from config.constants import VERSION_EXTENDED
     from utils.common.cover_names import read_cover
     from utils.database.latin_names import song_titles
 
     title = case.metadata().title or case.latest.title or ""
+    wanted = _wanted_version(case, [known.name, title])
     if (reading := read_cover(known.name, title)) is not None and reading.title:
         title = reading.title
     key = normalize(title)
@@ -1402,7 +1410,8 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
     why = f'with a cover credit or "by {known.name}" added'
     for by in (normalize, _part_key, lambda text: _part_key(text, numerals=True)):
         songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or []
-                                  if by(key) in {by(t) for t in song_titles(s)}])
+                                  if (_fits_version(s, wanted) or wanted is None and s.version_kind == VERSION_EXTENDED)
+                                  and by(key) in {by(t) for t in song_titles(s)}])
         if songs:
             break
         why = "with the part written otherwise"

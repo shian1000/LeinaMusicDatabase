@@ -1001,3 +1001,32 @@ def test_a_request_answered_as_a_full_album_finds_the_full_album(env):
 
     assert added == [] and session.query(Song).count() == 1
     assert album.youtube_video_id == "O5XgrGiGZ3s"
+
+
+def test_a_remix_added_before_its_original_or_under_a_joined_artist_gets_its_original(env, monkeypatch):
+    # 2026-12-25: Diplo's "Revolution", Major Lazer's "Light It Up"
+    session = env["session"]
+    major = Artist(name="Major Lazer")
+    light = Song(title="Light It Up", artist=major)
+    twice = [Song(title="Lean On", artist=major), Song(title="Lean on", artist=major)]
+    session.add_all([light, *twice])
+    session.commit()
+
+    def split(artists):
+        joined = next(a for a in artists if a.name.startswith("Major Lazer"))
+        for song in list(joined.songs):
+            song.artist = major
+        session.flush()
+    monkeypatch.setattr(ie, "review_artist_splits", split)
+    env["answers"].append(False)  # the plain "Revolution" isn't its remix
+    ie.run_import_batch([_entry("Diplo", "Revolution (Sean&Bobo Remix)"),
+                         _entry("Diplo", "Revolution"),
+                         _entry("Major Lazer feat. Nyla", "Light It Up (Remix)"),
+                         _entry("Major Lazer feat. Nyla", "Lean On (Dillon Francis Remix)")])
+
+    def version(title):
+        return session.query(Song).filter(Song.version_kind == "remix", Song.title == title).one()
+    revolution = session.query(Song).filter_by(title="Revolution", version_kind=None).one()
+    assert version("Revolution").version_of == revolution.id
+    assert (version("Light It Up").version_of, version("Light It Up").version_label) == (light.id, None)
+    assert version("Lean On").version_of is None  # two could be it

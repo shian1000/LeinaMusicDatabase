@@ -59,6 +59,11 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     # Mad Professor's, matched to the studio song (2026-12-24)
     ("Inertia Creeps (Floating On Dubwise)", ("Inertia Creeps", "remix", "Floating On Dubwise")),
     ("Song (Club Mix)", ("Song", "remix", "Club Mix")),
+    # "ver." is "version" (2026-12-25); a "UK Mix" is a mix of its own
+    ("CIRCUS (Korean Ver.)", ("CIRCUS", "other", "Korean Ver.")),
+    ("BLUE [short ver.]", ("BLUE", "other", "short ver.")),
+    ("Song (UK Mix)", ("Song", "remix", "UK Mix")),
+    ("Song (German Single Version)", ("Song", "other", "German Single Version")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)
@@ -80,6 +85,8 @@ def test_read_version(title, expected):
     "Song (Studio Version)", "Song (Studio)", "Song (Squeaky Clean Version)", "Song (Censored)",
     "Song (Album Mix)", "Song (Radio Mix)", "Song (Original Mix)", "Song (Single Mix)",
     "Last Rhythm (Original Club Mix)",
+    "Dance with Somebody (UK Radio Edit)", "Song (US Album Version)", "Song (European Single Edit)",
+    "Volverte a ver", "Nada a Ver",
 ])
 def test_not_a_version(title):
     assert read_version(title) is None

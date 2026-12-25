@@ -932,8 +932,18 @@ a soundtrack), then 25 without live ones. Never `NOT secondarytype:live`: it dro
 of whose releases is live, the studio one too. A hit whose comment says live or re-recorded
 (`_OTHER_TAKE_COMMENT_RE`) is skipped, unless the title asked is a live version's. A "Various Artists"
 Album counts only as a soundtrack - any other is a sampler nobody typed Compilation; "Promo Only"
-releases, which MusicBrainz credits otherwise, are in `blacklist.txt`. Measured on 48 songs: 46 right
+releases, which MusicBrainz credits otherwise, are in `blacklist.txt`, and a soundtrack named with its
+own or the next year is one too (`_is_yearly_sampler()`: "Berlin Tag & Nacht: Party & Feiern 2017", out 2016;
+a film's soundtrack still beats its lead single, "Can't Stop the Feeling!"). Measured on 48 songs: 46 right
 in 84 requests, before 35 in 141.
+
+**A guest's album only when nothing else is left** (2026-12-25, `_is_guests_release()`): a release credited
+to none but the recording's later artists loses to any of its first artist's or of the artist asked about, a
+single included, in each search and between them ("My Love" by Route 94 got Jess Glynne's album, "Dance
+Again" Pitbull's). By the order of the credit, not its "feat.": MusicBrainz has "Jennifer Lopez & Pitbull".
+So a truly joint song on only the second artist's album gets its single (David Guetta, Anne-Marie & Coi
+Leray's "Baby Don't Hurt Me", not Anne-Marie's "UNHEALTHY"). Of 70 stored songs with several artists 3
+changed their album; the others are that one, "Symphony" (Clean Bandit's own album) and "Panamera Flow".
 
 **A title starting with a bracket is searched whole** (`text_utils.unbracketed()`, the queries and iTunes): "(You
 Gotta) Fight For Your Right (To Party)" without its brackets' text was once cut to nothing and searched as such.

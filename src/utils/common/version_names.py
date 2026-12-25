@@ -40,7 +40,7 @@ _REMIX_BY_RE = re.compile(r"\s+((?:remix|rmx) by \S[^()\[\]【】（）［］]*)
 # caught only real markers ("(gyvai)", "(наживо на розмінованому полі)", "(Srpska verzija)").
 # Not "živě" ("zive"): Slovak "živé" is any "alive".
 # A plain "version": which one is a guess (song_kinds.sure_version())
-PLAIN_VERSION_WORDS = (r"version|versio|versione|versao|wersj\w*|versij\w*|verzij\w*|verze|verzia|verzio"
+PLAIN_VERSION_WORDS = (r"version|ver|versio|versione|versao|wersj\w*|versij\w*|verzij\w*|verze|verzia|verzio"
                        r"|fassung|верси\w*|версі\w*")
 # An arrangement is another recording, though of no kind of its own: "(Harp Arrangement)",
 # "(T. Stirnos aranžuotė)" (song_kinds.sure_version() keeps it apart from the original)
@@ -71,7 +71,11 @@ _KIND_RES = [(kind, re.compile(rf"(?:^| )(?:{words})(?: |$)")) for kind, words i
 _SAME_RECORDING_RE = re.compile(
     r"^(?:\d{4} )?(?:radio|album|single|original|(?:squeaky )?clean|explicit|explicit album|censored|uncensored"
     r"|mono|stereo|lp|ep|directors edit|original club(?= mix$)|studio(?! mix))"
-    r"(?: (?:edit|version|mix|cut))?$|remaster")
+    r"(?: (?:edit|version|mix|cut))?$"
+    # A country's release: "(UK Radio Edit)" - not a "UK Mix", nor a word that
+    # is a language too ("German Single Version" may be sung in it)
+    r"|^(?:uk|us|usa|u s|u k|eu|euro|european|american|british|australian|canadian)"
+    r" (?:radio|album|single) (?:edit|version)$|remaster")
 # Brackets other readings own: a cover credit, a featured artist
 _OTHER_CREDIT_RE = re.compile(r"(?:^| )(?:cover|covered|feat|ft|featuring|with)(?: |$)")
 
