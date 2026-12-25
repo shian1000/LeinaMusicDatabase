@@ -145,6 +145,12 @@ Zulu - so the setting only matters for playlist pages.
    the signal is the two-digit number. One digit is left out for `"Symphony #5 - Allegro"`, and a
    version or annotation after the number keeps it a title (`"Funk #49 - Live"`). Known miss:
    `"Symphony #40 - Allegro"` reads as an album.
+   `split_channel_pipes()` reads `"<Channel> | <Title> | <branding>"` when the first part is the
+   channel's own name ("Robert Plant | 'Darkness Darkness' | Official Music Video"; it gave the channel's
+   name as the title, 2026-12-24) - any other first part is the title, the rest branding. A track number
+   before a split artist goes ("8. Waglewski Fisz Emade", `_without_track_number()`) unless the channel or
+   an artist of the database is named so ("5. element"). Of batch 2's 629 titles these, `" -- "` and
+   "feat.X" (`FEAT_GAP`) changed 19, all for the better.
    Before everything else, even the title cleanup (whose `pipe_suffix` step would cut all after the
    first `"|"`): `split_episode_soundtrack_title()` for a series' soundtrack listed by episode
    (real case, channel "Ugly Tuber": `"The Umbrella Academy Soundtrack | S01E04 | Mirage | TORO Y

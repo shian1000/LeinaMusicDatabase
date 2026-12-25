@@ -204,6 +204,54 @@ def test_list_gives_every_case_with_its_option_keys(env):
 
 # ==================== requests answer ====================
 
+def test_list_leaves_the_songs_as_they_were_and_answer_keeps_its_checks(env, monkeypatch):
+    # 2026-12-24: the link check committed what settling a request had set
+    # on a song, before the listing's rollback
+    from utils.database.datatables import BadYoutubeVideo, SettledSongRequest
+    from utils.youtube import manage_youtube_playlists as yt
+    monkeypatch.setattr(review, "check_link_cases", pr.check_link_cases)
+    monkeypatch.setattr(yt, "search_video_ytdlp", lambda *a, **kw: None)
+    monkeypatch.setattr(yt, "videos_exist_via_api", lambda ids, **kw: {v: v != "dead0" for v in ids})
+    monkeypatch.setattr(yt, "video_playability", lambda video_id: False)
+    path = _request(env["inbox"], dead=[(4601, "Chromatic", "dead0", "new0")], songs=[("Elise Trouw", "Losing Sleep")])
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE song_requests SET youtube_video_id = 'asked0'")
+    conn.close()
+
+    def stored():
+        with env["factory"]() as s:
+            return ({i: v for i, v in s.query(Song.id, Song.youtube_video_id)}, s.query(SettledSongRequest).count(),
+                    {v for (v,) in s.query(BadYoutubeVideo.video_id)})
+    before = stored()
+
+    _, result = _run("requests", "list")
+
+    assert [c["song_id"] for c in result["settled"]] == [4602]
+    assert _case(result, "dead:4601:dead0")["videos"][0]["plays"] is False
+    assert stored() == before
+    _answer(env, [{"case_id": "dead:4601:dead0", "option": "skip"}])
+    assert stored() == ({**before[0], 4602: "asked0"}, 1, {"dead0", "new0"})
+
+
+def test_repoint_changes_only_the_settled_requests_song(env):
+    from utils.database.datatables import SettledSongRequest
+    with env["factory"]() as s:
+        s.add(SettledSongRequest(id=7, artist="Solo One", title="Obsession", youtube_video_id="v1", song_id=4601,
+                                 settled_at=WHEN))
+        s.commit()
+
+    assert _run("requests", "repoint", 7, 999)[1]["code"] == "not_found"
+    assert _run("requests", "repoint", 8, 4603)[1]["code"] == "not_found"
+    code, result = _run("requests", "repoint", 7, 4603)
+
+    assert code == 0 and (result["old"]["id"], result["new"]["id"]) == (4601, 4603)
+    with env["factory"]() as s:
+        row = s.get(SettledSongRequest, 7)
+        assert (row.song_id, row.settled_at, row.title) == (4603, WHEN, "Obsession")
+        assert s.get(Song, 4603).youtube_video_id is None and s.get(Song, 4601).youtube_video_id == "dead0"
+    assert not (env["inbox"] / "decisions.json").exists()
+
+
 def test_answers_reach_the_database_and_finish_the_file(env):
     env["suggestions"]["Dean Town Live"] = ("Vulfpeck", "Dean Town")
     _request(env["inbox"], dead=[(4601, "Chromatic", "dead0", "new0")], found=[(4602, "Losing Sleep", "found1")],

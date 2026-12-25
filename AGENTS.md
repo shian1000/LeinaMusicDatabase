@@ -80,7 +80,7 @@ GPLv2-only or proprietary).
 `mdcli.py` / `mdcli.sh` at the root, code in `src/agent_cli/` (a sibling of `src/menu/`, ADR-0001):
 `run-all [--steps a,b] [--answers file]` (Manage database → "Run all clean-ups and lookups in order",
 each step's questions logged),
-Resolve new requests (`requests status|auto|list|answer <answers.json>`), Pending questions
+Resolve new requests (`requests status|auto|list|answer <answers.json>|repoint <id> <song id>`), Pending questions
 (`pending list|answer <answers.json>`), the song / artist
 editor (`song show|find|set|artist|kind|cover|add-video|remove-video|trim|feat|add|merge|delete`, `artist
 show|find|rename|set|delete|split`), `share submit` and `share publish` (GitHub), answering in JSON

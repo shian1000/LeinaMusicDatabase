@@ -21,8 +21,9 @@ from utils.youtube.manage_youtube_playlists import (
 from utils.common.artist_credits import feat_credits, split_feat_credits
 from utils.common.normalizer import fold_diacritics, name_key, split_artist_title
 from utils.common.soundtrack_names import soundtrack_work
+from utils.common.text_utils import strip_track_number_prefix
 from utils.common.title_patterns import FEAT_WORD, PIPE
-from utils.discoveries.import_engine import ImportResult, find_matching_artist, run_import_batch
+from utils.discoveries.import_engine import ImportResult, find_matching_artist, run_import_batch, same_name_artists
 from utils.database.database_getter import get_artists_from_db_session
 from utils.database.latin_names import artist_synonyms
 # The title cleanup itself lives in sanitize (its "youtube" steps)
@@ -135,6 +136,28 @@ def is_junk_only_title(text: str | None) -> bool:
     if not words or any(w not in _JUNK_ONLY_WORDS for w in words):
         return False
     return len(words) > 1 or words[0] in _JUNK_ONLY_SINGLE_WORDS
+
+
+def split_channel_pipes(title: str, channel: str) -> tuple | None:
+    """Return (artist, title) from a "<Channel> | <Title> | <branding>" video
+    title - "Robert Plant | 'Darkness Darkness' | Official Music Video" by
+    "Robert Plant" -, or None when the first part isn't the channel's own
+    name (the rest is branding then: "Song | Label"), only an upload
+    annotation follows it, or a " - " names the artist."""
+    parts = [part for part in _PIPE_SPLIT_RE.split(title) if part and not is_junk_only_title(part)]
+    if len(parts) < 2 or name_key(parts[0]) != name_key(channel) or _SPACED_DASH_RE.search(title):
+        return None
+    return parts[0], parts[1]
+
+
+def _without_track_number(artist: str | None, channel: str) -> str | None:
+    """`artist` without the track number heading the video title ("8.
+    Waglewski Fisz Emade"), unless that is a name: the channel's, or an
+    artist's in the database ("5. element")."""
+    bare = strip_track_number_prefix(artist or "")
+    if bare == (artist or "") or name_key(artist) == name_key(channel) or same_name_artists(artist):
+        return artist
+    return bare
 
 
 def split_quoted_title_feat_credit(title: str) -> tuple | None:
@@ -686,6 +709,9 @@ def build_metadata_from_item(item: dict, artist_title_override: tuple | None = N
             artist = re.sub(r"\s*-\s*topic$", "", channel, flags=re.IGNORECASE).strip()
             song_title = parse_title.strip()
             how = "Topic channel"
+        elif channel_pipes := split_channel_pipes(re.sub(r"\s+", " ", title).strip(), channel):
+            artist, song_title = channel_pipes
+            how = "Channel | Title"
         elif quoted_credit := split_quoted_title_feat_credit(parse_title):
             artist, song_title = quoted_credit
             how = "quoted title with ft. credit"
@@ -694,6 +720,7 @@ def build_metadata_from_item(item: dict, artist_title_override: tuple | None = N
             how = "Artist - Album #NN - Title"
         else:
             artist, song_title = split_artist_title(parse_title)
+            artist = _without_track_number(artist, channel)
             how = "split Artist - Title"
             if (channel.strip() and artist and is_junk_only_title(song_title)
                     and name_key(artist) != name_key(channel)):

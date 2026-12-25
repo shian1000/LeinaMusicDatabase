@@ -56,6 +56,9 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     # Another mix of the recording: Akira Yamaoka's 281 s "I Want Love (Studio
     # Mix)" next to the 166 s soundtrack track (2026-12-20)
     ("I Want Love (Studio Mix)", ("I Want Love", "remix", "Studio Mix")),
+    # Mad Professor's, matched to the studio song (2026-12-24)
+    ("Inertia Creeps (Floating On Dubwise)", ("Inertia Creeps", "remix", "Floating On Dubwise")),
+    ("Song (Club Mix)", ("Song", "remix", "Club Mix")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)
@@ -76,6 +79,7 @@ def test_read_version(title, expected):
     # The release's own recording: a studio version, a clean / censored one, the album's / radio's mix
     "Song (Studio Version)", "Song (Studio)", "Song (Squeaky Clean Version)", "Song (Censored)",
     "Song (Album Mix)", "Song (Radio Mix)", "Song (Original Mix)", "Song (Single Mix)",
+    "Last Rhythm (Original Club Mix)",
 ])
 def test_not_a_version(title):
     assert read_version(title) is None

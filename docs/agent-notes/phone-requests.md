@@ -12,7 +12,9 @@ session)`, so a failed commit leaves the case open; ids in a phone file are chec
 `videos_exist_via_api(details=)` call - in the case's `videos` and `auto_checks.json`, shown next
 to every link in the review, and read by `link_facts()` for our search's video too, which Leina
 Radio sent nothing about; a search yt-dlp didn't answer is the case's `search_failed`, never
-"found nothing", and isn't saved, so the next pass searches again);
+"found nothing", and isn't saved, so the next pass searches again; it doesn't commit - the review's
+`_check()` and the pass do right after it, `mdcli requests list` rolls back, and `mark_checked_videos()`
+saves the bad videos of its checks when `answer` reuses them);
 
 ## Where the code is
 
@@ -142,6 +144,20 @@ requested song"). Videos found bad (gone, unplayable, or wrong for a song) are r
 music.db's `bad_youtube_videos` (migration 0010, `inbox_requests.mark_bad_videos()`), so a later
 request naming one is turned down without asking YouTube again, and the phone, which reads the
 table, stops using them. A trigger on `song_id_changes` keeps its `song_id` current.
+
+**A match by names that isn't sure goes to the owner** - `song_in_database()` settles a request by a
+known video or its names; `_unsure_match()` holds one the names reach only loosely (the matcher drops
+every bracket and looks a joined artist up by its first name, right for files): only the stored title has
+a bracket saying something (not junk, a guest, a year, the release), the request credits a main or guest
+artist the song doesn't, or - only when artist and title aren't the very same - the length is
+`SONG_REQUEST_FAR_LENGTH_RATIO` off every known one of the song (videos, library files). It becomes
+`case.possible`, not pre-selected, and nothing is added or settled by itself. Why: "When we split up"
+was settled as the street take "... (Vilnius Temperature (-9 °C)", "MIUOSH, SMOLIK, NOSPR - Wizje" as
+Miuosh's with others (2026-12-24). Of ~910 past requests found by names it holds 13, 10 of them for an
+artist our song merely lacks as a credit. The length never counts alone (clips, radio edits):
+with their own videos left out, loosely named right requests were up to 0.25 off, the one wrong 0.33, and
+right ones of the very same names up to 0.36. A request
+settled wrongly already is moved with `mdcli requests repoint`; a settled row wins over the video's song.
 
 **Library files** - `library_file_song()` (`song_request_songs.py`), after every other way of finding
 the song: the request is offered the song of a library file as long as it (1 s either way) whose name,

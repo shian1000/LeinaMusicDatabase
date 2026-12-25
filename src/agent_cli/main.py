@@ -37,6 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
     answer.add_argument("answers", help="the answers JSON file")
     answer.add_argument("--no-fill", action="store_true", help="don't fill missing albums / years of added songs")
 
+    repoint = sub.add_parser("repoint", help="a settled request is another song (settled_song_requests, nothing else)")
+    repoint.add_argument("id", type=int, help="settled_song_requests.id")
+    repoint.add_argument("song_id", type=int)
+
     pending = groups.add_parser("pending", help="Manage database -> Pending questions (what the steps left)")
     sub = pending.add_subparsers(dest="action", required=True, parser_class=_Parser)
     sub.add_parser("list", help="every question waiting, with its proposals and answers")
@@ -155,6 +159,8 @@ def _dispatch(args) -> dict:
         return requests.list_cases(lookups=not args.no_lookups)
     if key == ("requests", "answer"):
         return requests.answer(args.answers, fill_missing=False if args.no_fill else None)
+    if key == ("requests", "repoint"):
+        return requests.repoint(args.id, args.song_id)
     if key[0] == "pending":
         from agent_cli import pending
         if key[1] == "rules":

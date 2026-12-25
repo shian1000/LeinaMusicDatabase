@@ -94,6 +94,7 @@ from utils.database.inbox_requests import (
     apply_dead_link_decision,
     auto_report,
     check_link_cases,
+    mark_checked_videos,
     collect_dead_link_cases,
     describe_files,
     finish_request_files,
@@ -364,10 +365,14 @@ def _show_settled(cases: list, what: str, describe) -> None:
             show(f"    {describe(case)}")
 
 
-def _check(cases: list, what: str) -> None:
-    """The automatic pass's check, while fresh; YouTube only for the rest."""
+def _check(cases: list, what: str, save: bool = True) -> None:
+    """The automatic pass's check, while fresh; YouTube only for the rest.
+    The videos found not to play are saved at once; not `save`: left to the
+    caller to roll back (`mdcli requests list`)."""
     load_case_checks(cases, INBOX_CHECK_MAX_AGE_HOURS)
     unchecked = [c for c in cases if not c.checked_at]
+    if save:
+        mark_checked_videos([c for c in cases if c.checked_at])
     if not unchecked:
         return
     show(f"\nLooking for videos for {len(unchecked)} {what}...")
@@ -375,6 +380,8 @@ def _check(cases: list, what: str) -> None:
         unchecked,
         on_case=lambda i, case: show(f"  [{i}/{len(unchecked)}] {escape(case.song.artist.name)} - {escape(case.song.title)}"),
     )
+    if save:
+        submit_global_database_session()
     _print_check_stats(stats)
 
 

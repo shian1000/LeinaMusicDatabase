@@ -5,8 +5,10 @@ their patterns from these."""
 import re
 
 # A featured-artist credit's word ("feat.", "ft", "featuring"); with "with"
-# too where it stands inside a bracket ("(with B)")
+# too where it stands inside a bracket ("(with B)"). FEAT_GAP: what follows
+# it, a space or nothing after its full stop ("feat.Shing02")
 FEAT_WORD = r"(?:feat\.?|ft\.?|featuring)"
+FEAT_GAP = r"(?:\s+|(?<=\.)(?=\w))"
 FEAT_OR_WITH_WORD = r"(?:feat\.?|ft\.?|featuring|with)"
 
 # One "(...)" or "[...]" group, no nesting, its content captured

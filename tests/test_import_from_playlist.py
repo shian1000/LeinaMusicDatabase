@@ -277,6 +277,38 @@ def test_an_events_pipes_name_the_artist_and_the_song(title, artist, song):
     assert (metadata["artist_name"], metadata["title"]) == (artist, song)
 
 
+@pytest.mark.parametrize("title, channel, artist, song, feat", [
+    # Real cases 2026-12-24: the title was the channel's name again
+    ("Robert Plant | 'Darkness Darkness' | Official Music Video", "Robert Plant", "Robert Plant", "Darkness Darkness", None),
+    ("Golan | Rocket Love (feat. lowe)", "GOLAN", "Golan", "Rocket Love", ["lowe"]),
+    ("Song | Golan", "GOLAN", "GOLAN", "Song", None),               # the channel as the branding
+    ("Golan | Official Video", "GOLAN", "GOLAN", "Golan", None),    # no other title
+])
+def test_a_title_after_the_channels_own_name_and_a_pipe(title, channel, artist, song, feat):
+    metadata = _build(title, channel=channel)
+    assert (metadata["artist_name"], metadata["title"], metadata.get("feat_artists")) == (artist, song, feat)
+
+
+@pytest.mark.parametrize("title, artist, song", [
+    ("8. Waglewski Fisz Emade - Niebo bez dziur", "Waglewski Fisz Emade", "Niebo bez dziur"),
+    ("5. element - Hvezdy", "5. element", "Hvezdy"),    # an artist of the database
+    ("7. Kanal - Song", "7. Kanal", "Song"),            # the channel's name
+    ("50 Cent - In Da Club", "50 Cent", "In Da Club"),
+])
+def test_a_track_number_before_the_artist_goes_unless_it_is_the_name(monkeypatch, title, artist, song):
+    monkeypatch.setattr(m, "same_name_artists", lambda name: [_fake_artist(name)] if name == "5. element" else [])
+    metadata = _build(title, channel="7. Kanal")
+    assert (metadata["artist_name"], metadata["title"]) == (artist, song)
+
+
+def test_a_double_dash_separates_the_artist_and_a_feat_may_touch_its_name():
+    metadata = _build("Johannes Brahms -- Hungarian Dance No.5 - Hungarian Symphony Orchestra Budapest", channel="MelosKonzerte")
+    assert metadata["artist_name"] == "Johannes Brahms"
+    assert metadata["title"] == "Hungarian Dance No.5 - Hungarian Symphony Orchestra Budapest"
+    metadata = _build("Nujabes - Luv(sic) Part 3 feat.Shing02 [Official Audio]", channel="Nujabes")
+    assert (metadata["title"], metadata["feat_artists"]) == ("Luv(sic) Part 3", ["Shing02"])
+
+
 def test_pipes_listing_artists_are_only_for_a_title_still_to_be_split():
     # A stored or tagged title has no artists in it, so its "| ..." stays a suffix
     assert sanitize.sanitize_field("Song | Label - Records", sanitize.TITLE, sanitize.SOURCE_YOUTUBE) == "Song"

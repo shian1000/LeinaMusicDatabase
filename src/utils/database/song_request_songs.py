@@ -11,19 +11,29 @@ from pathlib import Path
 from config.constants import (
     ARTIST_JOINING_WORDS,
     GENERIC_TOPIC_CHANNELS,
+    SONG_REQUEST_FAR_LENGTH_RATIO,
     SONG_REQUEST_JOINED_TITLE_MIN_CHARS,
     SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S,
     SONG_REQUEST_LIBRARY_FILE_MIN_CHARS,
     SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS,
     SONG_REQUEST_RESEMBLING_TITLE_MIN_RATIO,
     SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY,
+    SPELLING_CHECK_THRESHOLD,
 )
+from utils.common.artist_credits import propose_artist_split, strip_feat_credits
 from utils.common.debug import flog
 from utils.common.normalizer import name_key, normalize
-from utils.common.text_utils import remove_brackets, strip_track_number_prefix
-from utils.common.title_patterns import FEAT_WORD
-from utils.common.version_names import read_version
-from utils.database.additional_videos import song_for_video
+from utils.common.text_utils import (
+    remove_brackets,
+    scaled_similarity_threshold,
+    similarity,
+    strip_track_number_prefix,
+)
+from utils.common.script_utils import matching_key
+from utils.common.title_patterns import BRACKETED as TITLE_BRACKETED
+from utils.common.title_patterns import FEAT_WORD, YEAR
+from utils.common.version_names import names_same_recording, read_version
+from utils.database.additional_videos import additional_video_ids, song_for_video
 from utils.database.datatables import Song
 from utils.database.latin_names import artist_synonyms
 from utils.database.song_request_case import (
@@ -52,13 +62,108 @@ from utils.database.song_request_readings import (
 )
 
 
-def song_in_database(session, case: SongRequestCase, matcher) -> Song | None:
+def song_in_database(session, case: SongRequestCase, matcher, files: "LibraryFiles") -> Song | None:
+    """The song the request surely is: by its video, else by its names. One
+    its names reach only loosely (_unsure_match()) isn't it by itself: it
+    becomes the case's possible song, not pre-selected, for the owner."""
     for video_id in case.youtube_video_ids:
         song = song_for_video(session, video_id)
         if song is not None:
             return song
-    song = _song_by_names(case, matcher)
-    return None if song is not None and _names_another_version(case, song) else song
+    song, reading = _song_by_names(case, matcher) or (None, None)
+    if song is None or _names_another_version(case, song):
+        return None
+    if (doubt := _unsure_match(session, case, reading, song, files)) is None:
+        return song
+    case.possible = song, f'{song_artist_name(song)}\'s "{song.title}" - found by the request\'s names'
+    case.possible_doubt = doubt
+    return None
+
+
+def _unsure_match(session, case: SongRequestCase, reading, song: Song, files: "LibraryFiles") -> str | None:
+    """Why `song`, found by the names of `reading` (the case's metadata() as
+    matched), may be another recording, so the owner is asked; None when
+    nothing says so. The matcher drops every bracket and looks a joined
+    artist up by its first name, which suits a file, not a request settled
+    for good (2026-12-24: The Ball & Chain's "When we split up" became their
+    street take "When We Split Up (Vilnius Temperature (-9 °C)", "MIUOSH,
+    SMOLIK, NOSPR - Wizje feat. Piotr Rogucki" Miuosh's "Wizje" with others):
+    - only the song's title has a bracket saying something (_unasked_bracket());
+    - the request credits an artist the song doesn't (_uncredited_artist());
+    - the names aren't the very same and the request's length is far from
+      every known one of the song (_length_far_off()). Never the length alone:
+      a clip or a radio edit is the same song."""
+    if (bracket := _unasked_bracket(case, reading, song)) is not None:
+        return f'only its title says "({bracket})"'
+    if (name := _uncredited_artist(reading, song)) is not None:
+        return f'the request also credits "{name}"'
+    from utils.database.latin_names import song_titles
+    from utils.discoveries.import_engine import _artist_names
+    same_names = (normalize(reading.title or "") in {normalize(t) for t in song_titles(song)}
+                  and normalize(reading.artist or "") in {normalize(n) for n in _artist_names(song, split_parts=False)})
+    return None if same_names else _length_far_off(session, case, song, files)
+
+
+_BRACKET_TEXT_RE = re.compile(TITLE_BRACKETED)
+_YEAR_ONLY_RE = re.compile(rf"^\W*{YEAR}\W*$")
+
+
+def _unasked_bracket(case: SongRequestCase, reading, song: Song) -> str | None:
+    """What a bracket of `song`'s title says that the request doesn't, when
+    the request has the title only without it; None for upload junk, a
+    guest, a year or the release ("(Radio Edit)")."""
+    from utils.database.latin_names import song_titles
+    from utils.discoveries.import_engine import _title_core
+    from utils.youtube.import_from_playlist import _junk_annotation_only
+
+    asked = set(_plain_words(" ".join(filter(None, (case.latest.artist, case.latest.title, reading.artist, reading.title)))))
+    found = None
+    for title in song_titles(song):
+        if _title_core(title) != _title_core(reading.title):
+            continue
+        saying = [b for b in _BRACKET_TEXT_RE.findall(title)
+                  if not names_same_recording(b) and not _YEAR_ONLY_RE.match(b) and strip_feat_credits(f"x ({b})") != "x"
+                  and not _junk_annotation_only(f"({b})") and not set(_plain_words(b)) <= asked]
+        if not saying:
+            return None
+        found = found or saying[0].strip()
+    return found
+
+
+def _uncredited_artist(reading, song: Song) -> str | None:
+    """An artist `reading` credits (each of a joined name, the title's
+    guests) that `song` doesn't, by any of its artists' names; None when it
+    has them all."""
+    from utils.discoveries.import_engine import _artist_names
+
+    def same(a, b):  # "Rogucki" / "Piotr Rogucki", "Adderly" / "Adderley"
+        return related_keys(a, b, ending=True) or similarity(a, b) >= scaled_similarity_threshold(a, b, SPELLING_CHECK_THRESHOLD)
+
+    credited = {matching_key(n) for n in _artist_names(song)}
+    split = propose_artist_split(reading.artist or "")
+    if matching_key(reading.artist or "") in credited:
+        split = None
+    in_title = f" {matching_key(song.title)} "
+    return next((name for name in [*(split.names if split else ()), *reading.feat_artists]
+                 if (key := matching_key(name)) and f" {key} " not in in_title
+                 and not any(same(key, known) for known in credited)), None)
+
+
+def _length_far_off(session, case: SongRequestCase, song: Song, files: "LibraryFiles") -> str | None:
+    """How far the request's length is from the nearest known one of `song`
+    (its videos', its library files'), when it is far for a clip or an edit
+    of one recording: SONG_REQUEST_FAR_LENGTH_RATIO of the longer or more."""
+    from utils.database.video_durations import stored_video_durations
+
+    known = [*stored_video_durations(session, [song.youtube_video_id, *additional_video_ids(session, song.id)]).values(),
+             *files.lengths(song.id)]
+    known = [length for length in known if length]
+    if not case.duration_s or not known:
+        return None
+    near = min(known, key=lambda length: abs(length - case.duration_s))
+    if abs(near - case.duration_s) < SONG_REQUEST_FAR_LENGTH_RATIO * max(near, case.duration_s):
+        return None
+    return f"the request lasts {case.duration_s} s, the song {near} s"
 
 
 def _names_another_version(case: SongRequestCase, song: Song):
@@ -128,16 +233,15 @@ def _artists_first_name(case: SongRequestCase, song: Song) -> bool:
                     for n in (song.artist.name, song.artist.name_latin, *artist_synonyms(song.artist))))
 
 
-def _song_by_names(case: SongRequestCase, matcher) -> Song | None:
+def _song_by_names(case: SongRequestCase, matcher) -> tuple | None:
+    """(song, the reading of the request that found it), or None."""
     metadata = case.metadata()
     readings = [case.metadata(*suggestion) for suggestion in case.suggestions]
     for reading in readings:
         song = matcher.match(reading)
         if song is not None:
-            return song
-    if is_generic_channel_artist(metadata.artist):
-        return _without_request_junk(readings, matcher)
-    if not metadata.artist:
+            return song, reading
+    if is_generic_channel_artist(metadata.artist) or not metadata.artist:
         return _without_request_junk(readings, matcher)
     readings.append(metadata)
     song = matcher.match(metadata)
@@ -157,16 +261,17 @@ def _song_by_names(case: SongRequestCase, matcher) -> Song | None:
         found = {s.id: s for a in known_side_by_side(metadata.artist, matcher) or ()
                  if (s := matcher.match(metadata.copy_with(artist=a.name)))}
         song = next(iter(found.values())) if len(found) == 1 else None
-    return song or _without_request_junk(readings, matcher)
+    return (song, metadata) if song is not None else _without_request_junk(readings, matcher)
 
 
-def _without_request_junk(readings: list, matcher) -> Song | None:
-    """The song one of `readings` is with its title's request junk cut
-    (title_without_request_junk()) - tried last, after the names as read."""
+def _without_request_junk(readings: list, matcher) -> tuple | None:
+    """_song_by_names() of the first of `readings` that is a song with its
+    title's request junk cut (title_without_request_junk()) - tried last,
+    after the names as read."""
     for reading in readings:
         cut = title_without_request_junk(reading.title, reading.artist)
         if cut != reading.title and (song := matcher.match(reading.copy_with(title=cut))) is not None:
-            return song
+            return song, reading.copy_with(title=cut)
     return None
 
 
@@ -211,11 +316,8 @@ class LibraryFiles:
         self.session = session
         self._by_length = None
 
-    def as_long_as(self, duration_s: int | None) -> list[tuple]:
-        """(song id, path, tag artist, tag title) of the files as long as that,
-        give or take SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S."""
-        if not duration_s:
-            return []
+    def by_length(self) -> dict:
+        """files_index.song_files_by_length(), empty when it can't be read."""
         if self._by_length is None:
             from utils.database.files_index import song_files_by_length
             try:
@@ -223,9 +325,20 @@ class LibraryFiles:
             except Exception as exc:
                 flog(f"Song requests: the library's file lengths couldn't be read: {exc!r}")
                 self._by_length = {}
+        return self._by_length
+
+    def lengths(self, song_id: int) -> list[int]:
+        """The lengths of the song's files."""
+        return [length for length, files in self.by_length().items() if any(file[0] == song_id for file in files)]
+
+    def as_long_as(self, duration_s: int | None) -> list[tuple]:
+        """(song id, path, tag artist, tag title) of the files as long as that,
+        give or take SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S."""
+        if not duration_s:
+            return []
         margin = SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S
         return [file for length in range(duration_s - margin, duration_s + margin + 1)
-                for file in self._by_length.get(length, ())]
+                for file in self.by_length().get(length, ())]
 
 
 def library_file_song(case: SongRequestCase, matcher, files: LibraryFiles, names: "ArtistNames",

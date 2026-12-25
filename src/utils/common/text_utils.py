@@ -6,7 +6,7 @@ import pyperclip
 import base64
 import sys
 from utils.common.normalizer import normalize
-from utils.common.title_patterns import BRACKETED, FEAT_WORD
+from utils.common.title_patterns import BRACKETED, FEAT_GAP, FEAT_WORD
 from utils.common import spellcheck_cache
 from utils.common.musicbrainz_client import mb_get, MBStats
 from utils.common.soundtrack_names import soundtrack_work
@@ -488,7 +488,7 @@ def similarity(a: str, b: str) -> float:
 
 # A featured artist credited at the end of a title without brackets:
 # "Шкідлива звичка feat. YanGo" - artist information, like "(feat. YanGo)"
-_TRAILING_FEAT_RE = re.compile(r"\s+" + FEAT_WORD + r"\s+.*$", re.IGNORECASE)
+_TRAILING_FEAT_RE = re.compile(r"\s+" + FEAT_WORD + FEAT_GAP + r".*$", re.IGNORECASE)
 
 
 def strip_trailing_feat(title: str) -> str:
@@ -569,11 +569,26 @@ def name_numbers(name: str) -> list[int]:
     return numbers
 
 
+# Not numerals in a title: "in C minor", "Vitamin D"
+_LONE_NUMERAL_LETTER = re.compile(r"\b[CDLM]\b")
+
+
+def numbers_conflict(a: str, b: str) -> bool:
+    """Does each of two titles hold a number the other doesn't: "Hungarian
+    Dance No.5" / "Hungarian Dance No. 1 in G Minor"? Not when only one side
+    has one more ("Song" / "Song, Pt. 1", "03 Song 2" / "Song 2"), and never
+    for a year ("(2011 Remaster)")."""
+    first, second = ({n for n in name_numbers(_LONE_NUMERAL_LETTER.sub(" ", title or "")) if not 1900 <= n <= 2099}
+                     for title in (a, b))
+    return bool(first - second and second - first)
+
+
 def title_resembles(query: str, candidate: str, allow_subtitle: bool = True) -> bool:
     """Is `candidate` (a title a fetcher matched) the `query` we searched for?
     Equal after normalize() always counts - a short title with a stray mark
     ("Cope" vs "Cope™", similarity 0.89) would otherwise miss the raised
-    short-string threshold - then the usual similarity check.
+    short-string threshold - then the usual similarity check, unless their
+    numbers say they are two pieces (numbers_conflict()).
 
     `allow_subtitle` also accepts a candidate that only adds a bracketed
     subtitle: "Berjozkele (Kołysanki Jidysz – Yiddish Lullabies)" is the
@@ -585,6 +600,8 @@ def title_resembles(query: str, candidate: str, allow_subtitle: bool = True) -> 
         return True
     if allow_subtitle and query_norm and query_norm == normalize(candidate.split("(")[0]):
         return True
+    if numbers_conflict(query, candidate):
+        return False
     if similarity(query, candidate) >= scaled_similarity_threshold(query, candidate, SPELLING_CHECK_THRESHOLD):
         return True
     return resembles_across_scripts(query, candidate)

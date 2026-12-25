@@ -543,7 +543,7 @@ def _files_report(requests) -> dict:
 
 def _check_links(cases: list, what: str, lookups: bool) -> None:
     if lookups:
-        review._check(cases, what)
+        review._check(cases, what, save=False)
         ir.save_case_checks(cases, merge=True)
     else:
         ir.load_case_checks(cases, INBOX_CHECK_MAX_AGE_HOURS)
@@ -559,8 +559,9 @@ def _check_corrections(cases: list, lookups: bool) -> None:
 
 def list_cases(lookups: bool = True) -> dict:
     """Every case the review would ask about, nothing answered: the YouTube
-    checks made for it are kept for `answer` (auto_checks.json), the rest
-    rolled back."""
+    checks made for it are kept for `answer` (auto_checks.json), nothing is
+    saved in music.db (_check_links() mustn't commit: the songs' links
+    settling set would go with it, 2026-12-24)."""
 
     _inbox()
     with database(write=True) as session:
@@ -600,6 +601,25 @@ def _settled_json(kind: str, case) -> dict:
     return {"case_id": case_id(kind, case), "kind": kind,
             "status": case.note if kind == "album_request" else case.status,
             **({"song_id": song.id} if song is not None else {})}
+
+
+def repoint(request_id: int, song_id: int) -> dict:
+    """Points one settled request (a settled_song_requests row) at another
+    song: a later request like it settles as that one. Nothing else changes -
+    not the songs' videos, nor the answer recorded."""
+    from utils.database.datatables import SettledSongRequest, Song
+
+    with database(write=True) as session:
+        row, new = session.get(SettledSongRequest, request_id), session.get(Song, song_id)
+        if row is None:
+            raise CliError(f"no settled request #{request_id}", code="not_found")
+        if new is None:
+            raise CliError(f"no song #{song_id}", code="not_found")
+        old = _song(session.get(Song, row.song_id)) or {"id": row.song_id}
+        row.song_id = new.id
+        return {"request": {"id": row.id, "artist": row.artist, "title": row.title,
+                            "youtube_video_id": row.youtube_video_id, "spotify_track_id": row.spotify_track_id},
+                "old": old, "new": _song(new)}
 
 
 def read_answers(path: str) -> dict:

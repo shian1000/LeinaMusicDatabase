@@ -1083,8 +1083,10 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
        unknown (None), never as playing - an ended stream is listed fine.
     The dead link itself isn't played again; only the API's answer is kept.
     A video found bad before is never our candidate, and what this finds gone
-    or not playing goes to bad_youtube_videos - committed here, so the
-    phones learn it with the next copy of music.db.
+    or not playing goes to bad_youtube_videos, so the phones learn it
+    with the next copy of music.db. The caller commits, right away (the
+    checks are slow) - but the read-only `mdcli requests list`, whose checks
+    mark_checked_videos() takes from auto_checks.json later.
     `on_case(i, case)` is called before each search, for progress. Fills
     checked_at, and `videos` (each video's YouTube title and channel, from
     the same API call), so save_case_checks() can keep them for the review.
@@ -1153,8 +1155,18 @@ def check_link_cases(cases: list[LinkCase], on_case=None) -> dict:
     marked = mark_bad_videos(session, removed, BAD_VIDEO_REMOVED)
     marked += mark_bad_videos(session, [v for v, plays in known.items() if plays is False and v not in removed],
                               BAD_VIDEO_UNPLAYABLE)
-    session.commit()
     return {"api": api is not None, "blocked": blocked, "marked": marked}
+
+
+def mark_checked_videos(cases: list[LinkCase]) -> None:
+    """Remembers in bad_youtube_videos what an earlier check, loaded by
+    load_case_checks(), found not playing (one already there stays). The
+    caller commits."""
+    for case in cases:
+        session = object_session(case.song)
+        if case.dead_still_plays is False:
+            mark_bad_videos(session, [case.dead_video_id], BAD_VIDEO_REMOVED)
+        mark_bad_videos(session, [v for v, plays in case.plays.items() if plays is False], BAD_VIDEO_UNPLAYABLE)
 
 
 def videos_correct_together(case: LinkCase) -> list[str]:

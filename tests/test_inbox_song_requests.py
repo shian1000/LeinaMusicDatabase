@@ -476,7 +476,10 @@ def test_a_generic_topic_channel_suggests_the_artists_its_description_credits(en
 
 
 def test_the_description_suggestion_finds_a_song_in_the_database(env):
+    from utils.database.datatables import AdditionalSongArtist
     _fisz_emade_tworzywo(env, songs=("Śniadanie",))
+    env["session"].add_all([AdditionalSongArtist(song_id=40, artist_id=i, role="main") for i in (41, 42, 44)])
+    env["session"].commit()
     _request(env["inbox"], "2026-10-26_16-26-30_031.db",
              [{"title": "Śniadanie", "artist": "Release", "youtube_video_id": "sn1"}])
 
@@ -1159,6 +1162,7 @@ def test_a_title_with_request_junk_is_found_in_the_database(env, artist, title, 
     session.add_all([Song(id=3758, title="Bloom", artist=kites), Song(id=3742, title="Czarne lustra", artist=pokahontaz),
                      Song(id=6971, title="Adam dał imiona zwierzętom", artist=dylan),
                      Song(id=3800, title="Szósty zmysł", artist=pezet)])
+    _credit(session, 3742, "Bob One")
     session.commit()
     _request(env["inbox"], "2026-11-22_12-26-15_013.db", [{"title": title, "artist": artist}])
 
@@ -1632,6 +1636,11 @@ def _real_cases(env, rows, fetch=False, name="shianman_2026-12-02_10-00-00_001.d
     session = env["session"]
     return sr.collect_song_request_cases(session, pr.read_new_requests(), lookups=sr.RequestLookups(session, RealLocalSongMatcher(session)),
                                          fetch=fetch)
+
+
+def _credit(session, song_id, name, role="feat"):
+    from utils.database.datatables import AdditionalSongArtist
+    session.add(AdditionalSongArtist(song_id=song_id, artist=Artist(name=name), role=role))
 
 
 def _add(session, artist, *titles, **kw):
@@ -3057,6 +3066,7 @@ def test_a_title_artist_swap_with_a_cover_and_guest_credit_is_the_channels_song(
     session = env["session"]
     gaga = _add(session, "Lady Gaga", "Poker Face")
     song = _add(session, "Walk off the Earth", "The Edge of Glory")
+    _credit(session, song.id, "Roomie")
     _add(session, "Walk off the Earth", "Somebody That I Used to Know")
     if marked_cover:
         song.covered_artist_id = gaga.artist.id
@@ -3618,3 +3628,48 @@ def test_the_original_artist_of_a_cover_credit_is_no_other_performer(env, origin
     [case] = _reviewed_cases(env, [row])
     assert case.pending and case.possible[0].id == song.id
     assert bool(case.possible_doubt) != sure and _first_choice_is(case, song) == sure
+
+
+# ==================== Old YouTube playlists, batch 2, 2026-12-24 ====================
+
+@pytest.mark.parametrize("artist, title, length, stored, length_known, doubt", [
+    # Only the song's title says which recording it is
+    ("The Ball & Chain", "When we split up", 259, "When We Split Up (Vilnius Temperature (-9 °C)", 209, "Vilnius"),
+    ("The Ball & Chain", "I Got You", 168, "I Got You (I Feel Good)", 168, "I Feel Good"),
+    # ... or only what every recording may: junk, a guest, a year, the release; or the request says it too
+    ("The Ball & Chain", "I Got You", None, "I Got You (Official Video)", None, None),
+    ("The Ball & Chain", "I Got You", None, "I Got You (feat. Muse)", None, None),
+    ("The Ball & Chain", "I Got You", None, "I Got You (2011 Remaster)", None, None),
+    ("The Ball & Chain", "I Got You (Radio Edit)", None, "I Got You", None, None),
+    ("The Ball & Chain", "I Got You (I Feel Good) Lyrics", None, "I Got You (I Feel Good)", None, None),
+    # Artists the song doesn't credit
+    ("The Ball & Chain, Smolik", "I Got You", None, "I Got You", None, "Smolik"),
+    ("The Ball & Chain", "I Got You feat. Piotr Rogucki", None, "I Got You", None, "Rogucki"),
+    # The length counts only for names that aren't quite the song's
+    ("The Ball & Chain", "I Got You", 400, "I Got You", 200, None),
+    ("The Ball & Chain", "I Got You (whatever)", 400, "I Got You", 200, "400 s"),
+    ("The Ball & Chain", "I Got You (whatever)", 230, "I Got You", 200, None),
+])
+def test_a_request_its_names_reach_loosely_is_only_offered(env, monkeypatch, artist, title, length, stored,
+                                                           length_known, doubt):
+    song = _add(env["session"], "The Ball & Chain", stored)
+    _library(monkeypatch, *([(length_known, song, "x.mp3")] if length_known else []))
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "duration_s": length}])
+    if doubt is None:
+        assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
+        return
+    assert case.pending and case.possible[0].id == song.id
+    assert doubt in case.possible_doubt and not _first_choice_is(case, song)
+    assert env["session"].query(SettledSongRequest).count() == 0
+
+
+def test_a_joined_request_is_the_song_crediting_everyone_and_a_known_video_always_is(env):
+    session = env["session"]
+    wizje = _add(session, "Miuosh", "Wizje")
+    _credit(session, wizje.id, "Smolik", "main")
+    _credit(session, wizje.id, "Piotr Rogucki")
+    session.commit()
+    joined, by_video = _real_cases(env, [
+        {"title": "Wizje feat. Rogucki", "artist": "MIUOSH, SMOLIK"},  # a surname is the guest too
+        {"title": "Wizje feat. Nobody", "artist": "MIUOSH, NOSPR", "youtube_video_id": "chrom"}])
+    assert joined.existing.id == wizje.id and by_video.existing.id == 1

@@ -245,11 +245,11 @@ def split_artist_title(name: str) -> tuple[str, str] | tuple[None, None]:
     convention but aren't backed by a file at all).
 
     Three stages, each tried only when the one before finds no separator:
-    a spaced " - " / " – " / " — " / " _ ", then a bare "-" / "~" / "_"
+    a spaced " - " / " – " / " — " / " _ " / " -- ", then a bare "-" / "~" / "_"
     (_bare_separator()), then two or more spaces. Both parts come back
     stripped; (None, None) when no stage finds one, or either part is empty.
     """
-    parts = re.split(r" [–—\-_] ", name, maxsplit=1)
+    parts = re.split(r" (?:[–—\-_]|-{2,}) ", name, maxsplit=1)
     if len(parts) < 2:
         at = _bare_separator(name)
         if at is not None:

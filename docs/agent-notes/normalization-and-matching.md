@@ -151,7 +151,8 @@ first "|" (`lists_artists_with_pipes()`, "MIUOSH | SMOLIK | NOSPR - Wizje"):
 cutting it left "MIUOSH", which the channel fallback read as a title by
 "FDGREC". Of the 23 titles with a "|" in the logs (2026-11-05) only that form
 changes. A title with no " - " at all ("Golan | Strong Faith") is still cut -
-except an event's "<event 2018> | <artist> | <song>[ | <channel>]"
+except one starting with its channel's own name (the YouTube import's
+`split_channel_pipes()`) and an event's "<event 2018> | <artist> | <song>[ | <channel>]"
 (`split_event_pipes()`, a year in the first of three or four parts; "FRYDERYKI
 2018 | Daria Zawiałow & Krzysztof Zalewski | Malinowy chruśniak + Polsko | Gala
 Fryderyk" was cut to the event, 2026-11-21), rewritten to "artist - song".
@@ -296,7 +297,11 @@ default `allow_subtitle=True` it also accepts a candidate that only adds a
 bracketed subtitle ("Berjozkele (Kołysanki Jidysz – Yiddish Lullabies)" for the
 stored "Berjozkele", similarity 0.34). A caller choosing among several candidates
 should prefer `allow_subtitle=False` matches first, as MusicBrainz's album loop
-does, so that "AM (Live)" can't date "AM".
+does, so that "AM (Live)" can't date "AM". Titles each holding a number the other
+doesn't never resemble (`numbers_conflict()`: "Hungarian Dance No.5" / "... No. 1 in
+G Minor", 2026-12-24); years and a number on one side only don't count. On the catalog
+it turned down 161 of 601,298 pairs of one artist's songs, all different pieces, and
+none of 4,045 file tags, 1,347 requests and 3,148 other titles of the same song.
 
 ## `split_artist_title(name)` — three ordered fallback stages
 
@@ -312,7 +317,7 @@ splitting logic directly on a YouTube video title (not backed by a file at all)
 playlist" section.
 
 1. **Spaced separator required** — ` - `, ` – ` (en dash, U+2013), ` — ` (em
-   dash, U+2014), or ` _ `. En dash and em dash are visually near-identical but
+   dash, U+2014), ` _ ` or ` -- ` ("Johannes Brahms -- Hungarian Dance No.5 - <orchestra>"). En dash and em dash are visually near-identical but
    distinct codepoints, and real-world filenames use both (e.g. `Zdob și Zdub —
    La mijloc...`).
 2. **Bare `-` / `_` / `~`, no surrounding spaces required** — recovers

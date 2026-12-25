@@ -27,7 +27,7 @@ from utils.database import inbox_auto as ia
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as pr
 from utils.database import migrations
-from utils.database.datatables import Artist, Base, Song
+from utils.database.datatables import Artist, BadYoutubeVideo, Base, Song
 
 REQUEST_SQL = """
 CREATE TABLE request (format INTEGER NOT NULL, created_at TEXT NOT NULL, user_name TEXT, app TEXT NOT NULL);
@@ -249,6 +249,21 @@ def test_dead_link_left_for_review_with_a_note(env, ours, suggested, plays, note
     pr.load_case_checks([case], max_age_hours=24)
     assert note in case.auto_note
     assert case.checked_at and case.our_video_id == ours
+
+
+def test_the_check_is_saved_before_the_rest_of_the_pass(env, monkeypatch):
+    def check(cases, on_case=None):
+        pr.mark_bad_videos(env["session"], ["gone1"], "removed")
+        monkeypatch.setattr(ia, "link_blocker", lambda case: 1 / 0)
+        return {"api": True, "blocked": 0}
+    monkeypatch.setattr(ia, "check_link_cases", check)
+    _request(env["inbox"], "2026-10-14_09-00-00_001.db", links=[(1, "Chromatic", "dead1", "new1")])
+
+    with pytest.raises(ZeroDivisionError):
+        ia.auto_resolve(env["session"], pr.read_new_requests())
+
+    env["session"].rollback()
+    assert [b.video_id for b in env["session"].query(BadYoutubeVideo)] == ["gone1"]
 
 
 def test_an_old_check_is_not_reused(env):

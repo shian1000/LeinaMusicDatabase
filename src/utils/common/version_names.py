@@ -57,7 +57,7 @@ _KIND_WORDS = (
     (VERSION_INSTRUMENTAL, r"instrumental|instrumentalna"),
     (VERSION_DEMO, r"demo"),
     # "slowed + reverb", "sped up", "nightcore": the recording itself changed, like a remix
-    (VERSION_REMIX, r"remix|rmx|rework|bootleg|mashup|mix|dub|slowed|sped up|nightcore"),
+    (VERSION_REMIX, r"remix|rmx|rework|bootleg|mashup|mix|dub|dubwise|slowed|sped up|nightcore"),
     (VERSION_EXTENDED, r"extended|long version|long mix"),
     (VERSION_EDIT, r"edit"),
     (VERSION_OTHER, rf"{PLAIN_VERSION_WORDS}|{ARRANGEMENT_WORDS}"),
@@ -70,7 +70,7 @@ _KIND_RES = [(kind, re.compile(rf"(?:^| )(?:{words})(?: |$)")) for kind, words i
 # Version" is the TV cut the soundtrack has ("The Cruel Angel's Thesis", 2026-12-22)
 _SAME_RECORDING_RE = re.compile(
     r"^(?:\d{4} )?(?:radio|album|single|original|(?:squeaky )?clean|explicit|explicit album|censored|uncensored"
-    r"|mono|stereo|lp|ep|directors edit|studio(?! mix))"
+    r"|mono|stereo|lp|ep|directors edit|original club(?= mix$)|studio(?! mix))"
     r"(?: (?:edit|version|mix|cut))?$|remaster")
 # Brackets other readings own: a cover credit, a featured artist
 _OTHER_CREDIT_RE = re.compile(r"(?:^| )(?:cover|covered|feat|ft|featuring|with)(?: |$)")
@@ -95,6 +95,11 @@ def version_kind_of(marker: str) -> str | None:
     if not key or _SAME_RECORDING_RE.search(key) or _OTHER_CREDIT_RE.search(key):
         return None
     return next((kind for kind, words in _KIND_RES if words.search(key)), None)
+
+
+def names_same_recording(marker: str) -> bool:
+    """Does a marker only name a release of the same recording ("Radio Edit", "2011 Remaster")?"""
+    return bool(_SAME_RECORDING_RE.search(normalize(marker)))
 
 
 def _reading(title: str, start: int, end: int, marker: str) -> VersionReading | None:

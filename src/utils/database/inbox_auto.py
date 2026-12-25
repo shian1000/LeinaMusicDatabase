@@ -400,6 +400,7 @@ def _resolve(session, requests: list[RequestFile], on_case, result: AutoResult) 
         # One batch, so the Data API is asked once for everything
         result.check_stats = check_link_cases(
             to_check, on_case=(lambda i, case: on_case(i, len(to_check), case)) if on_case else None)
+        session.commit()  # the videos found not to play
     for question, cases, kind in (("dead_link_same_video", open_dead, "dead_link"),
                                   ("found_link_same_video", open_found, "found_link")):
         for case in cases:

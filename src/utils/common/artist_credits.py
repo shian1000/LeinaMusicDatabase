@@ -11,18 +11,18 @@ from dataclasses import dataclass, field
 from config.constants import ARTIST_JOINING_WORDS
 from utils.common.normalizer import normalize
 from utils.common.text_utils import is_soundtrack_artist
-from utils.common.title_patterns import BRACKETED, FEAT_OR_WITH_WORD, FEAT_WORD, PIPE
+from utils.common.title_patterns import BRACKETED, FEAT_GAP, FEAT_OR_WITH_WORD, FEAT_WORD, PIPE
 
 # One "(...)" / "[...]" group with the whitespace before it
 BRACKET_RE = re.compile(r"\s*" + BRACKETED)
 # A bracket's content that starts a credit: "(feat. X)", "(with X)"
-FEAT_WORD_RE = re.compile(r"^\s*" + FEAT_OR_WITH_WORD + r"\s", re.IGNORECASE)
+FEAT_WORD_RE = re.compile(r"^\s*" + FEAT_OR_WITH_WORD + FEAT_GAP, re.IGNORECASE)
 
 
 # ==================== A joined artist name ====================
 
 # "A feat. B", "A ft. B", "A featuring B", "A (feat. B)" - everything after is a guest
-_FEAT = re.compile(r"\s*\(?\s*\b" + FEAT_WORD + r"\s+", re.IGNORECASE)
+_FEAT = re.compile(r"\s*\(?\s*\b" + FEAT_WORD + FEAT_GAP, re.IGNORECASE)
 # Between equal artists. " x " is lowercase-only on purpose: an uppercase X is
 # usually part of a name ("Final Fantasy X", "Malcolm X"). "and"/"i" are left
 # out - too many band names ("Hall and Oates" style) use them. "|" lists a
@@ -157,7 +157,7 @@ def title_heading_artists(title: str, artist: str) -> tuple[str, str] | None:
 # A credit ends at a " - ": "17 Bas Feat. J Cole - Tribe" credits J Cole, and
 # "Tribe" is no part of the guest's name
 _CREDIT_END = r"(?=\s+[-–—]\s|$)"
-_FEAT_CREDIT_RE = re.compile(r"(?:^|\s)" + FEAT_WORD + r"\s+(.+?)" + _CREDIT_END, re.IGNORECASE)
+_FEAT_CREDIT_RE = re.compile(r"(?:^|\s)" + FEAT_WORD + FEAT_GAP + r"(.+?)" + _CREDIT_END, re.IGNORECASE)
 
 
 def feat_credits(title: str) -> list[str]:
@@ -179,7 +179,7 @@ def feat_credits(title: str) -> list[str]:
 
 
 # An unbracketed credit up to the next bracket: "(Remix)" after it stays
-_UNBRACKETED_FEAT_RE = re.compile(r"(?:^|\s)" + FEAT_WORD + r"\s+[^()\[\]]+?(?=\s+[-–—]\s|\s*[()\[\]]|$)", re.IGNORECASE)
+_UNBRACKETED_FEAT_RE = re.compile(r"(?:^|\s)" + FEAT_WORD + FEAT_GAP + r"[^()\[\]]+?(?=\s+[-–—]\s|\s*[()\[\]]|$)", re.IGNORECASE)
 
 
 def split_feat_credits(title: str) -> tuple[str, list[str]]:

@@ -26,8 +26,8 @@ deleted_song_requests() (song_request_rejections.py).
 Cases: one per song, by normalized artist + title, from every report of
 every file. Settled without asking (the automatic pass too):
 - the song is in the database already (the phone's music.db was older, or
-  the phone didn't recognise it) - LocalSongMatcher, or its YouTube video is
-  a song's link; the request's videos become that song's (its link when it
+  the phone didn't recognise it) - LocalSongMatcher (a loose match is only
+  offered, song_in_database()), or its YouTube video is a song's link; the request's videos become that song's (its link when it
   has none, else additional videos, as plan_video_links() allows), so Leina
   Radio recognises them from the next copy on (owner's choice, 2026-11-17:
   "Renata Przemyk - Aniolek" was settled so, its video kept nowhere, and
@@ -156,14 +156,14 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
                     case.possible = song, SUGGESTED_FROM_JOINED
         if not case.suggested and (cleaned := cleaned_reading(case)) is not None:
             case.suggested, case.suggested_from = cleaned, SUGGESTED_FROM_CLEANED
-        if _settle(session, case, known, matcher, video_check):
+        if _settle(session, case, known, lookups, video_check):
             continue
         case.possible = case.possible or possible_song(case, matcher, titles)
         if not fetch:
             continue
         for readings, source in video_readings(session, case, matcher):
             (case.suggested, *case.also_suggested), case.suggested_from = readings, source
-            if _settle(session, case, known, matcher, video_check) or source != SUGGESTED_FROM_PIPE:
+            if _settle(session, case, known, lookups, video_check) or source != SUGGESTED_FROM_PIPE:
                 break
         else:
             _drop_channel_titled(case)
@@ -319,7 +319,7 @@ def unplayable_videos(session, case: SongRequestCase, video_ids: list | None = N
     return [v for v in ids if v in case.videos_unplayable]
 
 
-def _settle(session, case: SongRequestCase, known: tuple, matcher, video_check=None) -> bool:
+def _settle(session, case: SongRequestCase, known: tuple, lookups: "RequestLookups", video_check=None) -> bool:
     """Settle the case if it was rejected before, settled before or is in
     the database already (by any of its suggestions too; it then goes to
     settled_song_requests and its videos are saved on that song, flushed -
@@ -333,7 +333,7 @@ def _settle(session, case: SongRequestCase, known: tuple, matcher, video_check=N
         case.status = REJECTED_BEFORE
         return True
     case.existing = (next((song for k in keys if k in settled and (song := session.get(Song, settled[k]))), None)
-                     or song_in_database(session, case, matcher))
+                     or song_in_database(session, case, lookups.matcher, lookups.files))
     if case.existing is not None:
         case.status = ALREADY_IN_DATABASE
         record_settled_request(session, case, case.existing.id)

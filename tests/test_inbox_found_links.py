@@ -298,8 +298,7 @@ def test_check_remembers_what_is_gone_and_never_offers_a_bad_video_as_ours(env, 
 
     assert set(youtube["api_calls"][0]) == {"gone1", "ours1", "noplay2"}  # no dead link to ask about
     assert [c.our_video_id for c in cases] == ["ours1", None]
-    # Committed by the check itself
-    env["session"].rollback()
+    env["session"].commit()  # the caller's: mdcli's listing rolls it back instead
     assert _bad(env)["gone"] == {"gone1": BAD_VIDEO_REMOVED, "noplay2": BAD_VIDEO_UNPLAYABLE}
     assert stats["marked"] == 2
 

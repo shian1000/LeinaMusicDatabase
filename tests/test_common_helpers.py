@@ -266,3 +266,21 @@ def test_retries_1_is_a_single_try(client):
 ])
 def test_lucene_quote(text, quoted):
     assert mb.lucene_quote(text) == quoted
+
+
+@pytest.mark.parametrize("a, b, resembles", [
+    # Real case 2026-12-24: 0.7 alike, two pieces
+    ("Hungarian Dance No.5", "Hungarian Dance No. 1 in G Minor", False),
+    ("Oxygène, Part II", "Oxygène, Part V", False),
+    ("Revolution 1 (2009 Remaster)", "Revolution 9 (2009 Remaster)", False),
+    ("Hungarian Dance No.5", "Hungarian Dance No. 5 in G Minor", True),
+    # One side with a number more, a year, a Roman spelling, a key's letter
+    ("Synesthesia", "Synesthesia, Pt. 1", True),
+    ("03. Song Number 2", "Song Number 2", True),
+    ("Song Number 2 (2009 Remaster)", "Song Number 2 (2011 Remaster)", True),
+    ("Oxygène, Part 4", "Oxygène, Part IV", True),
+    ("Sonata No. 2 in Minor", "Sonata in C Minor", True),
+])
+def test_titles_with_other_numbers_dont_resemble(a, b, resembles):
+    from utils.common.text_utils import title_resembles
+    assert title_resembles(a, b) is resembles and title_resembles(b, a) is resembles

@@ -29,7 +29,7 @@ from utils.database import inbox_requests as pr
 from utils.database import song_request_readings as rd
 from utils.database import song_request_case as rc
 from utils.database.additional_videos import additional_video_ids
-from utils.database.datatables import AdditionalYoutubeVideo, Artist, Base, RejectedSongRequest, Song
+from utils.database.datatables import AdditionalYoutubeVideo, Artist, BadYoutubeVideo, Base, RejectedSongRequest, Song
 from utils.discoveries import import_engine as ie
 from utils.ui import inbox_request_review as review
 
@@ -354,6 +354,18 @@ def _checked_as(monkeypatch, our_video, plays=None, dead_gone=True, streams=(), 
             case.checked_at = WHEN
         return {"api": True, "blocked": 0}
     monkeypatch.setattr(review, "check_link_cases", check)
+
+
+def test_the_check_saves_the_bad_videos_at_once_unless_told_not_to(env, monkeypatch):
+    session = env["session"]
+    case = SimpleNamespace(song=env["songs"][4601], checked_at=None, key="dead:4601:dead0")
+    monkeypatch.setattr(review, "load_case_checks", lambda cases, hours: None)
+    monkeypatch.setattr(review, "check_link_cases", lambda cases, on_case=None: pr.mark_bad_videos(
+        session, ["gone1"], "removed") and {"api": True, "blocked": 0})
+    for save in (False, True):
+        review._check([case], "case(s)", save=save)
+        session.rollback()
+        assert session.query(BadYoutubeVideo).count() == save
 
 
 def test_a_remix_leina_radio_found_for_a_song_that_isnt_one_comes_after_our_link(env, monkeypatch, capsys):
