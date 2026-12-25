@@ -99,6 +99,13 @@ def own_checks_db(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def no_real_leina_server(monkeypatch, tmp_path):
+    # Its address and key are in .secrets/: a test must never fetch (and confirm) real requests
+    from utils.database import leina_server
+    monkeypatch.setattr(leina_server, "FOLDER", tmp_path / "no-leina-server")
+
+
+@pytest.fixture(autouse=True)
 def no_real_db_album_lookup(monkeypatch):
     # is_blacklisted_album(title, artist) asks the real music.db whether the
     # artist already has that album (albums.artist_has_album()). Tests that

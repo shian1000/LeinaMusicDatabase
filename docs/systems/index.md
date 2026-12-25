@@ -32,6 +32,7 @@ One edge per line so both directions are `grep`-able.
 - Catalog/DB search -> Discovery / Terminal UI — `inbox_auto.py` adds a requested song one of the owner's rules takes through `run_import_batch()` inside `prompts.unattended()`, whose questions then follow the owner's rules too
 - Catalog/DB search -> Shared core — the sharing server, `users.py`, `migrations.py` and `song_references.py` use its rules, and the old `utils/database/<name>.py` names redirect to it
 - MusicDatabaseWired -> Shared core — its only link to this repo's other code, besides `migrations/user/`
+- Catalog / DB search (`leina_server.py`) -> MusicDatabaseWired, over ssh only — fetches its requests; the words are the Shared core's `handover.py`
 - Everything except the shared core and MusicDatabaseWired -> Config & settings — constants, thresholds, env-based paths/secrets
 
 ## Boundaries

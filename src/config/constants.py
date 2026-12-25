@@ -146,6 +146,13 @@ PHONE_REQUEST_FORMAT = 1
 # server. Caps against zip bombs, on top of PHONE_REQUEST_MAX_BYTES per file.
 REQUEST_PACKAGE_MAX_FILES = 1000
 REQUEST_PACKAGE_MAX_BYTES = 50 * 1024 * 1024
+# The rented server that takes requests from people without a way to this one
+# (utils/database/leina_server.py, ADR-0006): its address, our ssh key and its
+# accepted one. Under .secrets/: never committed.
+LEINA_SERVER_DIR = PROJECT_ROOT / ".secrets" / "leina-server"
+LEINA_SERVER_TIMEOUT = 120
+# Failing for this long is worth telling the owner
+LEINA_SERVER_SILENT_HOURS = 24
 # The public copy of music.db / tag.db published as a GitHub Release
 # (utils/database/public_database.py; app ADR 0014). Phones download
 # https://github.com/<GITHUB_DB_REPO>/releases/download/<tag>/<file>, so the
@@ -187,6 +194,7 @@ AUTOMATION_STATE_FILE = PROJECT_ROOT / "data/automation_state.json"
 # Nothing runs more often than INBOX_AUTO_TICK
 AUTOMATION_INTERVALS = {
     "requests": ("Check new requests from Leina Radio every", 15, 5),
+    "leina_server": ("Fetch requests from the Leina server (once switched on in Settings -> Server) every", 15, 5),
     "clean_ups": ("Run the clean-ups (Run all steps without lookups) every", 15, 5),
     "lookups": ("Look up missing data on the internet (spell check, albums, years, genres, lyrics) every", 15, 5),
     # A step stops there, keeping what it found: a run of 106 songs a step

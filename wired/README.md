@@ -36,6 +36,20 @@ venv/bin/python mdw.py menu
 The menu makes users, changes passwords, logs phones out, shows the requests and the server's state. It only changes
 files the server reads, so it can be used while the server runs.
 
+## Handing requests over
+
+`mdw.py handover` gives the home server the valid requests and moves the ones it confirms to `processed/`.
+It is meant for an ssh key that can run nothing else. In MusicDatabase, Settings → Server → "Leina server" →
+"Show this computer's key" prints the key; put it as one line in `~/.ssh/authorized_keys` of the user MDW
+runs as:
+
+```
+restrict,command="/path/to/wired/venv/bin/python /path/to/wired/mdw.py handover" ssh-ed25519 AAAA... musicdatabase-fetch
+```
+
+`restrict` turns off the terminal and all forwarding, and `command` runs whatever is asked for. The command
+accepts three words (`waiting`, `take`, `done`) and reaches only the inbox. Administer the server with another key.
+
 ## What's different from the home server
 
 - No login, no requests: a request without an account is refused.

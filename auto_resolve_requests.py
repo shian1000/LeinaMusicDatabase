@@ -2,6 +2,8 @@
 user timer (installed with Settings -> Server -> "Setup this PC for database
 sharing"). Each run does only what Settings -> "Automation"'s intervals make
 due (utils/common/automation_settings.py), in this order:
+0. new requests fetched from the rented server, when switched on in Settings
+   -> Server -> "Leina server" (utils/database/leina_server.py; off by default);
 1. the automatic pass over new requests (utils/database/inbox_auto.py), by
    the built-in rules turned on there and the owner's own ("My rules") -
    which may also add a song Leina Radio asked for;
@@ -29,6 +31,7 @@ run with something to do opens a terminal window on the desktop and runs
 there (utils/common/automation_window.py; hidden as before without a desktop
 session)."""
 
+import contextlib
 import os
 import socket
 import sys
@@ -45,6 +48,34 @@ from utils.database.inbox_requests import new_request_paths
 # A change to any of these can give the clean-ups something new to do
 CLEAN_UP_INPUTS = (DB_FILES["music"], DB_FILES["tag"], AUTOMATION_CONFIG_FILE, RUN_ALL_CONFIG_FILE,
                    SANITIZE_CONFIG_FILE)
+
+
+def _fetch_from_leina_server() -> None:
+    """Never stops the run: the rest doesn't depend on that server."""
+    from utils.database import leina_server
+
+    if not leina_server.automatic() or not due("leina_server"):
+        return
+
+    @contextlib.contextmanager
+    def storing():
+        lock = try_exclusive_lock()
+        if lock is None:
+            raise leina_server.StoringPostponed("MusicDatabase was opened, fetching is left for later")
+        with lock:
+            yield
+
+    probe = try_exclusive_lock()
+    if probe is None:
+        return
+    probe.close()
+    mark_run("leina_server")
+    try:
+        result = leina_server.fetch_requests(storing)
+        print(f"Leina server: {leina_server.result_text(result)}")
+    except leina_server.LeinaServerError as exc:
+        print(f"Leina server: {exc}")
+        leina_server.report_long_silence()
 
 
 def _resolve_requests(log) -> None:
@@ -118,6 +149,7 @@ def main() -> int:
 def _main() -> int:
     from utils.database.public_database import publish_due
 
+    _fetch_from_leina_server()
     requests = due("requests") and bool(new_request_paths())
     clean_ups = due("clean_ups") and files_changed("clean_ups", CLEAN_UP_INPUTS)
     lookups = due("lookups")

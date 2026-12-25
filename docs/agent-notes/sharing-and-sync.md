@@ -178,9 +178,22 @@ correctable field of the app's requests needs a model there too, or those reques
 (the inbox's folders are `request_folders.py`; the programs share only that layout)
 (`CORRECTABLE_FIELDS` in the core mirrors `inbox_field_corrections.FIELDS`). Pytest runs from
 this program's venv and treats MDW as a black box (`tests/test_wired.py`).
-Its first public use (decided, not built) takes requests only: MDHS fetches them over SSH, and a fetched
-file never acts with an account's permissions, like a request package's - the ADR's addendum has why and
-what is still missing before it may face the internet.
+Its first public use takes requests only; the ADR's addendum has why, and what is still missing before it
+may face the internet. MDHS's side of it is built:
+
+- `src/utils/database/leina_server.py` fetches them over ssh (Settings → Server → "Leina server", Manage
+  database → "Fetch requests from the Leina server", and the automation once switched on there, off by
+  default); `wired/musicdatabase_wired/handover.py` (`mdw.py handover`) answers, and
+  `src/musicdatabase_core/handover.py` has the words both use - a change there bumps `FORMAT`.
+- A request is confirmed only after it's stored here (`request_packages.add_to_inbox()`), so any failure
+  means it's offered again and skipped as already here. Keep that order.
+- What comes back is untrusted: checked again here, and recorded in `packages.json` with `leina_server`, so
+  `RequestFile.sender` is None and no account's permissions apply. Don't give fetched files a sender: whoever
+  took the rented server over could name a file after the owner's account.
+- One that fails the checks stays on the server and is named in the result.
+- Address, our key, the server's accepted key and how it went are in `.secrets/leina-server/`; ssh runs with
+  `-F /dev/null`, so nothing from the owner's own ssh settings applies.
+- The automation holds the app's lock only while storing, never while waiting for the network.
 
 ## `public_export.py` / `public_database.py` / `github_release.py`
 

@@ -27,7 +27,8 @@ Inbox (Settings.phone_inbox_dir, on the data drive):
                 entries not shown yet at startup.
 - packages.json - the files imported from request packages (a .zip sent by
                 hand, request_packages.py): file name -> the sender name
-                typed on the phone, the package, when. Their user part is
+                typed on the phone, the package, when; also those fetched
+                from the rented server (leina_server.py). Their user part is
                 nobody's verified account, so RequestFile.sender is None for
                 them (no permission ever applies) and the review shows them
                 as from that name, from a package.
@@ -284,7 +285,9 @@ class RequestFile:
     @property
     def sender(self) -> str | None:
         """The logged-in user who sent it (from the file name); None =
-        anonymous, or imported from a package (its name is only typed)."""
+        anonymous, or imported from a package (its name is only typed) or
+        fetched from the rented server (whoever took it over could name a
+        file after any account - ADR-0006)."""
         if self.package is not None:
             return None
         match = _SENDER_RE.match(self.name)
@@ -676,7 +679,8 @@ def set_aside_unreadable(requests: list[RequestFile]) -> tuple[list[RequestFile]
 # ==================== request packages ====================
 
 def package_files() -> dict:
-    """packages.json: request file name -> {"sender", "package", "imported_at"}."""
+    """packages.json: request file name -> {"sender", "package", "imported_at"},
+    with "leina_server" for one fetched from there (leina_server.py)."""
     if INBOX_DIR is None:
         return {}
     return _load_json(PACKAGES_FILE, {})
@@ -686,6 +690,11 @@ def package_entry(name: str) -> dict | None:
     # _move() names a clash "<stem>.1.db"; it's still that package's file
     entry = package_files().get(re.sub(r"\.\d+\.db$", ".db", name))
     return entry if isinstance(entry, dict) else None
+
+
+def origin_text(entry: dict) -> str:
+    """How a packages.json entry's file got here, for the review."""
+    return "fetched from the Leina server" if entry.get("leina_server") else "imported from a package"
 
 
 def record_package_files(entries: dict) -> None:
@@ -701,7 +710,7 @@ def describe_files(names) -> str:
     for name in sorted(names):
         entry = packages.get(re.sub(r"\.\d+\.db$", ".db", name))
         if isinstance(entry, dict):
-            labels.append(f"{name} (from {entry.get('sender') or 'no name'}, imported from a package)")
+            labels.append(f"{name} (from {entry.get('sender') or 'no name'}, {origin_text(entry)})")
         else:
             labels.append(name)
     return ", ".join(labels)

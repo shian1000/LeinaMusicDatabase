@@ -52,6 +52,7 @@ from config.constants import DEBUG_VERBOSITY_LABELS
 from config.constants import BEST_GUESS_MIN_SCORE_RANGE, CLOSEST_AUTO_ACCEPT_SCORE_RANGE, MIN_AUTO_ACCEPT_ARTIST_SIMILARITY
 from settings import drive_unavailable_message, listen_addresses, settings, sharing_dir_available
 from menu.main_menu.settings.public_database import public_database_menu
+from menu.main_menu.settings.leina_server import leina_server_menu
 from menu.main_menu.settings.name_cleanup import name_cleanup_menu
 from menu.main_menu.settings.run_all_steps import run_all_steps_menu
 from menu.main_menu.settings.automation import automation_menu
@@ -150,6 +151,7 @@ def server_menu():
         "Submit database for sharing": submit_database_for_sharing,
         "Setup this PC for database sharing": setup_database_sharing,
         "Public database on GitHub": public_database_menu,
+        "Leina server": leina_server_menu,
     }
     execute_menu_item("Server", action_map, exit_label="Back")
 

@@ -252,7 +252,8 @@ By hand - Enter database -> Manage database -> Manual management -> "Add song": 
 From Leina Radio - a song it played that MusicDatabase doesn't have is sent as a
   request: Enter database -> Manage database -> "Resolve new requests" (the number in brackets
   is how many wait). Leina Radio without a server sends a .zip package instead - "Import a request
-  package" in the same menu.
+  package" in the same menu. Requests sent to a rented server are fetched there too, once
+  Settings -> Server -> "Leina server" is set up.
 While making a playlist from a folder - Users -> Enter user database -> "Create playlist from
   folder" offers to add a file nothing matched as a new song.
 

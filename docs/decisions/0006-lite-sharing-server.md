@@ -314,7 +314,7 @@ which need a permission, aren't taken. Trusting chosen accounts would be a new d
   a failure only after the check, so many at once could use up a 1 GB machine.
 - A limit per user on what waits, so one account can't fill the shared 100 MB.
 - `processed/` cleaned after 30 days.
-- The restricted command for MDHS's key.
+- The restricted command for MDHS's key put in place (`wired/README.md`, "Handing requests over").
 - An audit of the packages in `wired/DEPENDENCIES.md` for known vulnerabilities.
 - A systemd service on an account without admin rights, restarted after a failure and at boot; a firewall
   for IPv4 and IPv6; SSH by key only; the system's security updates installed by themselves.
@@ -333,7 +333,9 @@ out together and has to change first. The server's address goes into git-ignored
 ### Order
 
 1. This addendum and the app's ADR 0020.
-2. Fetching in MDHS, tried against a folder on the same machine.
+2. Fetching in MDHS, tried against a folder on the same machine. Built 2026-12-25 with the command it
+   runs (`mdw.py handover`), and tried over a local sshd: the server or MDHS killed midway lost and
+   doubled nothing.
 3. The list above, in MDW.
 4. The trial on the rented server with a test account.
 5. The app: "Serwer Leina" works for requests, with its own login.

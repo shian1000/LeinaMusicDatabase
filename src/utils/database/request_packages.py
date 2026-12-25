@@ -112,7 +112,7 @@ def _in_inbox(name: str) -> bool:
 
 def _waiting_bytes() -> int:
     total = 0
-    for folder in (inbox_requests.NEW, inbox_requests.REVIEW):
+    for folder in (inbox_requests.NEW, inbox_requests.VALID, inbox_requests.REVIEW):
         directory = inbox_requests.INBOX_DIR / folder
         if directory.is_dir():
             total += sum(p.stat().st_size for p in directory.iterdir() if p.is_file())
@@ -125,7 +125,13 @@ def import_package(path: Path) -> ImportResult:
     take it (data drive missing, inbox full)."""
     if not inbox_requests.inbox_available():
         raise PackageError(f"the inbox isn't available: {inbox_requests.inbox_unavailable_message()}")
-    files = read_package(path)
+    return add_to_inbox(read_package(path), {"package": path.name})
+
+
+def add_to_inbox(files: list[PackageFile], origin: dict) -> ImportResult:
+    """Put checked files into the inbox's new/, those already in the inbox
+    skipped. `origin` goes to packages.json with each: where it came from
+    (also leina_server.py's). PackageError when the inbox is full."""
     result = ImportResult()
     fresh = []
     for f in files:
@@ -140,8 +146,8 @@ def import_package(path: Path) -> ImportResult:
     new_dir.mkdir(parents=True, exist_ok=True)
     imported_at = now_iso()
     # Recorded before the files appear: a file must never be read as sent by an account
-    inbox_requests.record_package_files({f.name: {"sender": f.sender, "package": path.name,
-                                                  "imported_at": imported_at} for f in fresh})
+    inbox_requests.record_package_files({f.name: {"sender": f.sender, **origin, "imported_at": imported_at}
+                                         for f in fresh})
     for f in fresh:
         # Dot files are skipped by the inbox reader until renamed
         part = new_dir / f".{f.name}.part"
@@ -154,5 +160,5 @@ def import_package(path: Path) -> ImportResult:
         finally:
             part.unlink(missing_ok=True)
         result.added.append(f.name)
-    mlog(f"Request package {path.name}: {len(result.added)} file(s) added, {len(result.already_there)} already there")
+    mlog(f"Requests from {origin['package']}: {len(result.added)} file(s) added, {len(result.already_there)} already there")
     return result

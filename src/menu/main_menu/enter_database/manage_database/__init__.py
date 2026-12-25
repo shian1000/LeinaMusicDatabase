@@ -24,6 +24,8 @@ from utils.ui.soundtrack_works_menu import manage_soundtrack_works
 from utils.ui.language_review import fill_missing_languages, unify_language_and_country_names
 from utils.ui.inbox_request_review import resolve_new_requests
 from utils.ui.request_package_import import import_request_package
+from utils.ui.leina_server_fetch import fetch_from_leina_server
+from utils.database import leina_server
 from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data import fill_missing_for_import
 from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_albums import fill_missing_albums
 from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_years import fill_missing_years
@@ -482,6 +484,10 @@ def _manage_database_actions() -> dict:
         f"Pending questions{f' ({pending})' if pending else ''}":
             lambda: review_pending_questions(run_step=lambda key: RUN_ALL_STEPS[key]()),
         "Import a request package": lambda: import_request_package(after_import=fill_missing_for_import),
+        # Only once Settings -> Server -> "Leina server" is set up
+        **({} if leina_server.missing_setup() else {
+            "Fetch requests from the Leina server":
+                lambda: fetch_from_leina_server(after_import=fill_missing_for_import)}),
         "Fetch database data": fetch_database_data,
         "Fetch albums": fetch_albums,
         "Fill incomplete albums": fill_incomplete_albums,

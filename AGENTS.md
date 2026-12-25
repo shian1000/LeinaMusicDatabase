@@ -217,7 +217,7 @@ the note, then read that section, not the whole file).
   owner approved. A new request table, column or format needs a model in its `vetting.py`.
 - `public_export.py`, `public_database.py`, `github_release.py` - the public copy, an allow-list: new
   data stays private until listed in `MUSIC_SPEC` / `TAG_SPEC` on purpose. `request_packages.py`,
-  `first_run.py` - hand-sent requests, the first start.
+  `leina_server.py`, `first_run.py` - hand-sent and fetched requests (never act as an account), the first start.
 
 **Clean-ups, lookups, automation** - [clean-up-steps.md](docs/agent-notes/clean-up-steps.md)
 
@@ -360,6 +360,7 @@ the note, then read that section, not the whole file).
 - `GITHUB_DB_TOKEN` (`.env`) — fine-grained GitHub token, Contents: read and write on
   `GITHUB_DB_REPO` only, for the public database release. Same rules; GitHub errors are
   reported without it.
+- `.secrets/leina-server/` - the rented server's address, our ssh key for it, its accepted key.
 - `.secrets/client_secret.json` (Desktop-app OAuth client, Google Cloud project `<gcp-project>`
   since 2026-10-13) + `.secrets/token.json`, both `chmod 600`. `get_youtube_service()` discards a
   token issued to another client and logs in again in the browser; a refresh that fails for lack

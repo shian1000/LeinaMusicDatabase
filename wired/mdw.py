@@ -3,9 +3,11 @@
     venv/bin/python mdw.py serve            run the server
     venv/bin/python mdw.py menu             users, requests, the server's state
     venv/bin/python mdw.py update-catalog   download a newer catalog (add-on "sync")
+    venv/bin/python mdw.py handover         give the home server its requests; run by its ssh key only
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -19,7 +21,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="MusicDatabaseWired")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="run the server")
-    for name in ("menu", "update-catalog"):
+    for name in ("menu", "update-catalog", "handover"):
         commands.add_parser(name)
     serve.add_argument("--catalog", help="folder of music.db and tag.db")
     serve.add_argument("--users", help="folder of the users' accounts and data")
@@ -40,6 +42,9 @@ def main() -> int:
     if args.command == "menu":
         from musicdatabase_wired.menu import run_menu
         return run_menu(config)
+    if args.command == "handover":
+        from musicdatabase_wired.handover import run
+        return run(config, os.environ.get("SSH_ORIGINAL_COMMAND", ""))
     from musicdatabase_wired.addons.catalog import CatalogError, update_catalog
     try:
         print("Catalog updated." if update_catalog(config) else "The catalog is up to date.")

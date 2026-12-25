@@ -162,7 +162,10 @@ def link_verdict(case) -> tuple[str | None, str | None]:
 def field_correction_verdict(session, case, sender: str | None, permitted: bool) -> str | None:
     """None when the pass may save the correction, else why not."""
     if sender is None:
-        if package_entry(case.latest.file_name) is not None:
+        package = package_entry(case.latest.file_name)
+        if package is not None and package.get("leina_server"):
+            return "fetched from the Leina server - no account's permissions apply to it"
+        if package is not None:
             return "imported from a request package - its sender name isn't a login"
         return "sent without logging in"
     if not permitted:

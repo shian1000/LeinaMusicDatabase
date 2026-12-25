@@ -1192,6 +1192,14 @@ package", `utils/ui/request_package_import.py`). A `.zip` of the phone's outbox 
   request package"); the review lists it as "<file> (from <name>, imported from a package)". The
   automatic pass handles the rest as for any request (dead / found links when our search agrees).
 
+**The Leina server** (`utils/database/leina_server.py`): requests fetched from a rented server, treated like
+a package's. Set up in Settings → Server → "Leina server", in this order: "Set the address", "Show this
+computer's key" (put on the server as `wired/README.md` says), "Accept the server's key" (compare the code
+with the one the server itself prints), "Check the connection". Then "Fetch requests now", also in Manage
+database; "Turn automatic fetching on" lets the automation do it every 15 minutes (Settings → "Automation").
+After 24 hours of failures the app says so at its start, once per outage. A request stays on the server
+until it's stored here, so after an error just fetch again.
+
 ## Users' databases
 
 Users are managed from the main menu → Users (create, log in, list, rename, change password,
