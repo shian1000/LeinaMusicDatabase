@@ -444,6 +444,32 @@ def test_song_set_stores_a_field_and_clears_the_album(env):
     assert code == 1 and result["code"] == "bad_arguments"
 
 
+def test_song_set_project(env):
+    from utils.database.projects import add_project
+    s = env["factory"]()
+    add_project(s, "ESCAPE Series", aliases="ESCAPE")
+    s.commit()
+
+    code, result = _run("song", "set", 4601, "project", "escape")
+    assert code == 0 and result["changes"] == {"project": {"before": None, "after": "ESCAPE Series"}}
+    code, result = _run("song", "set", 4601, "project", "Nobody's")
+    assert code == 1 and (result["code"], result["projects"]) == ("not_found", ["ESCAPE Series"])
+    code, result = _run("song", "set", 4601, "project", "--clear")
+    assert code == 0 and result["changes"]["project"]["after"] is None
+
+
+def test_a_request_two_artists_share_the_name_of_says_why_it_is_left_out(env, monkeypatch, capsys):
+    monkeypatch.setattr(ie, "run_import_batch", lambda entries: ie.ImportResult(skipped=[
+        (ie._entry_label(entries[0]), 'Several artists go by "Hey", none picked')]))
+    _request(env["inbox"], songs=[("Hey", "Teksański")])
+
+    code, result = _answer(env, [{"case_id": "song:hey|teksanski", "option": "add"}])
+
+    [item] = result["results"]
+    assert (item["status"], 'Several artists go by "Hey"' in item["why"]) == ("left_out", True), result
+    assert "[1/1] Hey - Teksański" in capsys.readouterr().err
+
+
 def test_stdout_holds_only_the_json_in_a_real_process(tmp_path):
     # 2026-12-18: `song set ... title` showed edit_db_entry()'s "Updated title
     # for ..." before the JSON - in a tool merging stdout and stderr; in a

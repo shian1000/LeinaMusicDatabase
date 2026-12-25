@@ -217,6 +217,7 @@ def test_a_title_year_is_kept_even_behind_other_junk():
     entry = SongEntry({"artist_name": "A", "title": "Song (2020) (Official Video)"}, source=s.SOURCE_YOUTUBE)
     s.sanitize_metadata(entry, s.SOURCE_YOUTUBE)
     assert entry.title == "Song" and entry.hints.year == 2020
+    assert s.strip_title_year("Lover Boy (Top Of The Pops, 1977)") == "Lover Boy (Top Of The Pops, 1977)"
     assert s.strip_title_year("(1991)") == "(1991)" and s.strip_title_year("Song (Live 1998)") == "Song (Live 1998)"
 
 
@@ -439,6 +440,7 @@ def test_an_anime_theme_named_by_its_place_in_the_show_is_junk():
 def test_a_lyrics_upload_named_outside_a_bracket_is_junk():
     # A Leina Radio request "Dream Theater - Disappear + Lyrics" wasn't matched to "Disappear"
     assert strip_trailing_junk_suffix("Disappear + Lyrics") == "Disappear"
+    assert strip_trailing_junk_suffix("Renegade w Lyrics") == strip_trailing_junk_suffix("Renegade w/ Lyrics") == "Renegade"
     assert strip_trailing_junk_suffix("Disappear with Lyrics") == "Disappear"
     # A bare "lyrics" may be the title's own word
     assert strip_trailing_junk_suffix("Love Lyrics") == "Love Lyrics"

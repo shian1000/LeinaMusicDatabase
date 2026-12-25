@@ -672,6 +672,7 @@ def test_an_artist_name_several_go_by_is_never_picked_unattended(env):
         result = ie.run_import_batch([_entry("Rondo", "Margarita"), _entry("Beck", "Devils Haircut")])
 
     assert result == [] and session.query(Song).count() == 4
+    assert result.why_skipped(_entry("Rondo", "Margarita")) == 'Several artists go by "Rondo", none picked'
 
 
 def test_one_artist_by_its_latin_form_is_still_found_unasked(env, monkeypatch):
@@ -712,6 +713,43 @@ def test_the_matcher_finds_the_song_of_the_artist_spelling_and_otherwise(env):
     assert matcher.match(_entry("The Ball & Chain", "Gera (LIVE cover)")).artist.name == "The Ball And Chain"
     # A joined credit is still two artists: "The Ball" isn't "The Ball & Chain"
     assert matcher.match(_entry("The Ball", "Gera (LIVE cover)")) is None
+
+
+@pytest.mark.parametrize("title, expected", [
+    ("Thriller - Wanna Be Startin' Somethin'", ("Thriller", "Wanna Be Startin' Somethin'", False)),
+    ("Hora Din Moldova - Official Video HD", ("Hora Din Moldova", "Official Video HD", True)),
+    ("Jestes Lekiem Na Cale Zlo - a great Polish song",
+     ("Jestes Lekiem Na Cale Zlo", "a great Polish song", True)),
+    ("Song - Live", None),          # a version's marker
+    ("Song (Part 1 - Intro)", None),  # inside a bracket
+    ("Self-Control", None),
+    (None, None),
+])
+def test_dashed_title(title, expected):
+    assert ie.dashed_title(title) == expected
+
+
+def test_the_last_part_of_a_dashed_title_is_the_song(env):
+    # "Michael Jackson - Thriller - Wanna Be Startin' Somethin'" was taken for
+    # "Thriller", its album (2026-12-25)
+    session = env["session"]
+    jackson = _artist(session, "Michael Jackson", "Thriller")
+    session.add(Song(title="Beat It", artist=jackson, album="Thriller"))
+    session.flush()
+    matcher = ie.LocalSongMatcher(session)
+    wanted = _entry("Michael Jackson", "Thriller - Wanna Be Startin' Somethin'")
+    assert matcher.match(wanted) is None and matcher.match_similar(wanted) is None
+
+    session.add(Song(title="Wanna Be Startin' Somethin'", artist=jackson))
+    session.flush()
+    matcher = ie.LocalSongMatcher(session)
+    assert matcher.match(wanted).title == "Wanna Be Startin' Somethin'"
+    assert matcher.match(_entry("Michael Jackson", "Thriller - Wanna Be Startin Somethin")).title == (
+        "Wanna Be Startin' Somethin'")
+    # Upload words after the dash still leave the first part, and so does any
+    # text after a title that is no album
+    assert matcher.match_similar(_entry("Michael Jackson", "Beat It - Pepsi Tour 1984")).title == "Beat It"
+    assert matcher.match_similar(_entry("Michael Jackson", "Thriller - Official Soundtrack Clip")).title == "Thriller"
 
 
 # ==================== Leina Radio's requests, 2026-11-26 ====================

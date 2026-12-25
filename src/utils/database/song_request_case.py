@@ -32,9 +32,31 @@ def song_key(artist: str | None, title: str | None) -> str:
     return f"{normalize(artist or '')}|{normalize(title or '')}"
 
 
+# "Official Soundtrack", "OST", "Official Music Video", normalize()d - not "Score" or
+# "Motion Picture Soundtrack", songs of Slyder and Radiohead. Leina Radio has the same
+# rule (isGenericTitle() in youtube_playlist.dart): change both
+_GENERIC_TITLE_RE = re.compile(
+    r"(?:the )?(?:(?:(?:official|original|unofficial|full|complete) )*(?:soundtracks?|ost)"
+    r"|(?:official |original )+(?:(?:motion picture|movie|film|game|video game|tv|anime) )?(?:soundtracks?|score)"
+    r"|(?:official |music |lyrics? )+(?:video|audio))")
+
+
+def is_generic_title(title: str | None) -> bool:
+    """Whether `title` says only what the upload is, so it names no song."""
+    return _GENERIC_TITLE_RE.fullmatch(normalize(title or "")) is not None
+
+
+def case_key(artist: str | None, title: str | None, video_id: str | None = None) -> str:
+    """song_key(), with the video for a title naming no song: three videos
+    asked for as "Rick and Morty" / "Official Soundtrack" were one case, one
+    answer settling them all (2026-12-25)."""
+    key = song_key(artist, title)
+    return f"{key}|{video_id}" if video_id and is_generic_title(title) else key
+
+
 @dataclass
 class SongRequestCase(NamedRequestCase):
-    """Every request for one song (same artist and title)."""
+    """Every request for one song (same case_key())."""
     TITLE_FIELD = "title"
     SOURCE_LABELS = SOURCE_LABELS
     reports: list
@@ -59,6 +81,7 @@ class SongRequestCase(NamedRequestCase):
     video_length_s: int | None = None
     # Its videos not saved on `existing` because they don't play (_playable_links())
     videos_unplayable: list = field(default_factory=list)
+    left_out: str | None = None  # why the import left the approved song out
 
     @property
     def suggestions(self) -> list[tuple]:
@@ -66,7 +89,7 @@ class SongRequestCase(NamedRequestCase):
 
     @property
     def key(self) -> str:
-        return f"song:{song_key(self.latest.artist, self.latest.title)}"
+        return f"song:{case_key(self.latest.artist, self.latest.title, self.latest.youtube_video_id)}"
 
     @property
     def youtube_video_ids(self) -> list[str]:

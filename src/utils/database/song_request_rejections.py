@@ -16,7 +16,7 @@ from utils.database.inbox_requests import (
     read_request_file,
     resolve_song_id,
 )
-from utils.database.song_request_case import ADD, REJECT, SongRequestCase, song_key
+from utils.database.song_request_case import ADD, REJECT, SongRequestCase, case_key, is_generic_title, song_key
 
 
 def request_rows(session, model) -> dict:
@@ -32,7 +32,10 @@ def request_rows(session, model) -> dict:
 
 
 def request_keys(artist, title, video_id=None, track_id=None) -> list[str]:
-    return [f"name:{song_key(artist, title)}", *([f"video:{video_id}"] if video_id else []),
+    """What a request is recognised by. Not its names when they name no song
+    (is_generic_title()) and it has a video."""
+    named = not (video_id and is_generic_title(title))
+    return [*([f"name:{song_key(artist, title)}"] if named else []), *([f"video:{video_id}"] if video_id else []),
             *([f"spotify:{track_id}"] if track_id else [])]
 
 
@@ -78,9 +81,10 @@ def reject_settled_requests(session, song_id: int, decisions: dict | None = None
     decisions = load_decisions() if decisions is None else decisions
     groups: dict[str, list] = {}
     for row in rows:
-        groups.setdefault(song_key(row.artist, row.title), []).append(row)
+        groups.setdefault(case_key(row.artist, row.title, row.youtube_video_id), []).append(row)
     for key, group in groups.items():
-        earlier = decisions.get(f"song:{key}") or {}
+        # A decision older than case_key() is under the names alone
+        earlier = decisions.get(f"song:{key}") or decisions.get(f"song:{song_key(group[0].artist, group[0].title)}") or {}
         case = SongRequestCase([SongRequestReport(
             file_name="", title=row.title, artist=row.artist, album=None, year=None, duration_s=None,
             youtube_video_id=row.youtube_video_id, spotify_track_id=row.spotify_track_id, source="",
@@ -136,6 +140,12 @@ def deleted_song_requests(session, decisions: dict | None = None) -> list[Delete
     return found
 
 
+def _decision_keys(row) -> tuple:
+    """The key a request's or its row's decision is saved under, and the one
+    older than case_key()."""
+    return (f"song:{case_key(row.artist, row.title, row.youtube_video_id)}", f"song:{song_key(row.artist, row.title)}")
+
+
 def _reports_of_decision(key: str, entry: dict) -> list[SongRequestReport]:
     """The reports of the case answered under `key` in the files `entry`
     names; one made of the answer's own names when none can be read."""
@@ -147,7 +157,7 @@ def _reports_of_decision(key: str, entry: dict) -> list[SongRequestReport]:
         request = read_request_file(path)
         if request.error or not request.supported:
             continue
-        reports += [r for r in request.song_requests if f"song:{song_key(r.artist, r.title)}" == key]
+        reports += [r for r in request.song_requests if key in _decision_keys(r)]
     if reports:
         return reports
     files = [name for name in entry.get("files") or [] if isinstance(name, str)]
@@ -183,7 +193,7 @@ class RejectedRequest:
     """One rejected song request as the menu lists it: its decision (None
     for rows no decision of decisions.json names) and the rows of
     rejected_song_requests answering it."""
-    key: str  # the case's "song:<song_key()>", the decision's key
+    key: str  # the case's "song:<case_key()>", the decision's key
     entry: dict | None
     rows: list
     reports: list
@@ -218,14 +228,14 @@ def rejected_requests(session, decisions: dict | None = None) -> list[RejectedRe
     there), then the rows no answer names, one item per artist + title."""
     decisions = load_decisions() if decisions is None else decisions
     rows = session.query(RejectedSongRequest).order_by(RejectedSongRequest.id).all()
-    keys_of = {row.id: set(request_keys(row.artist, row.title, row.youtube_video_id, row.spotify_track_id))
-               for row in rows}
+    keys_of = {row.id: {*request_keys(row.artist, row.title, row.youtube_video_id, row.spotify_track_id),
+                        *_decision_keys(row)} for row in rows}
     claimed, items = set(), []
     for key, entry in decisions.items():
         if not (key.startswith("song:") and isinstance(entry, dict) and entry.get("decision") == REJECT):
             continue
         reports = _reports_of_decision(key, entry)
-        keys = {f"name:{key.removeprefix('song:')}",
+        keys = {key,
                 *(k for r in reports for k in request_keys(r.artist, r.title, r.youtube_video_id,
                                                             r.spotify_track_id))}
         mine = [row for row in rows if row.id not in claimed and keys_of[row.id] & keys]
@@ -234,7 +244,7 @@ def rejected_requests(session, decisions: dict | None = None) -> list[RejectedRe
     unclaimed: dict[str, list] = {}
     for row in rows:
         if row.id not in claimed:
-            unclaimed.setdefault(f"song:{song_key(row.artist, row.title)}", []).append(row)
+            unclaimed.setdefault(_decision_keys(row)[0], []).append(row)
     items += [RejectedRequest(key, None, group, []) for key, group in unclaimed.items()]
     return sorted(items, key=lambda item: item.rejected_at, reverse=True)
 

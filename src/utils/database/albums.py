@@ -44,7 +44,9 @@ from pathlib import Path
 from sqlalchemy import event, inspect, or_, select
 
 from config.constants import (
+    ALBUM_TYPE_ALBUM,
     ALBUM_TYPE_COMPILATION,
+    ALBUM_TYPE_EP,
     ALBUM_TYPE_SOUNDTRACK,
     VERSION_LIVE,
     ALBUM_COVERS_DIRNAME,
@@ -219,18 +221,13 @@ def _link_songs(session, songs: list[Song], index: _AlbumIndex) -> list[Song]:
 
     for key, group in by_key.items():
         albums = index.albums_for(key)
-        compilation = next((a for a in albums if _artist_key(a) is None), None)
-        if compilation is not None:
-            for song in group:
-                _attach(song, compilation)
-            continue
-
         by_artist = {}
         for album in albums:
             by_artist.setdefault(_artist_key(album), album)
         remaining = []
         for song in group:
-            album = by_artist.get(_artist_key(song))
+            # Its artist's own album before a compilation (give_own_album())
+            album = by_artist.get(_artist_key(song)) or by_artist.get(None)
             if album is not None:
                 _attach(song, album)
             else:
@@ -400,6 +397,36 @@ def link_songs(session, songs: list[Song]) -> list[Song]:
     session.flush()
     pending = [s for s in songs if s.album_id is None and (s.album or "").strip()]
     return _link_songs(session, pending, _AlbumIndex(session)) if pending else []
+
+
+def give_own_album(session, song: Song, album_type: str | None, album_ids: dict) -> None:
+    """An album row of its artist for a song just looked up, when MusicBrainz
+    has its album as that artist's own (a studio album's or EP's release
+    group: never a "Various Artists" sampler) but the title put it on a row
+    with no artist, or on none as another artist has the title: R.E.M.'s
+    "Green" shared a row with Robohands' and Hiroshi Yoshimura's and took the
+    year 2018, Scorpions' "Crazy World" had none beside J Majik's
+    (2026-12-25). Not from the row of that very release group, nor when a
+    song on it shares an artist with this one (an album made together). No
+    row is renumbered or emptied of its other songs. Caller commits."""
+    from utils.database.song_artists import song_all_artists
+
+    group = album_ids.get("musicbrainz_release_group_id")
+    current, artist = song.album_entry, _artist_key(song)
+    if (not group or album_type not in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP) or artist is None
+            or not (song.album or "").strip() or is_singles(song.album)):
+        return
+    if current is not None:
+        own = {a.id for a in song_all_artists(song)}
+        if (_artist_key(current) is not None or current.musicbrainz_release_group_id == group
+                or any(own & {a.id for a in song_all_artists(s)} for s in current.songs if s is not song)):
+            return
+    album = _AlbumIndex(session).album_of(album_key(song.album), artist)
+    if album is None:
+        album = Album(title=song.album.strip())
+        session.add(album)
+        _set_album_artist(session, album, artist)
+    song.album_entry = album
 
 
 def run_album_backfill() -> None:

@@ -202,7 +202,7 @@ def _suggested_artist_title(artist: str | None, title: str | None, matcher) -> t
         # artist's name ending the title the likelier artist: "sonka1965" /
         # "Zacznij od Bacha Zbigniew Wodecki" (2026-12-01)
         uploader = artist and not is_generic_channel_artist(artist) and matcher.artist(artist) is None
-        at_end = _artist_at_end(title, matcher) if not artist or uploader else None
+        at_end = _artist_at_end(title, matcher, artist) if not artist or uploader else None
         if at_end is not None:
             return at_end
         co_artist = co_artist_reading(artist, title, matcher)
@@ -482,12 +482,13 @@ def credits_only(title: str | None) -> bool:
     return not bare or strip_feat_credits(f"x {bare}") == "x"
 
 
-def _artist_at_end(title: str, matcher) -> tuple | None:
+def _artist_at_end(title: str, matcher, artist: str | None = None) -> tuple | None:
     """(artist, title) when a title with no separator ends with an artist the
     database knows by exactly that name: "Arriving somewhere but not here
     Porcupine Tree" -> ("Porcupine Tree", "Arriving somewhere but not here").
     The longest such run of words, leaving a word for the title; None for a
-    short lone name ("Air") or nothing but a bracket left."""
+    short lone name ("Air"), nothing but a bracket left or a title that is
+    part of the request's `artist`."""
     words = list(TITLE_WORD.finditer(title))
     for i in range(max(1, len(words) - SONG_REQUEST_TITLE_ARTIST_MAX_WORDS), len(words)):
         span = title[words[i].start():]
@@ -499,6 +500,8 @@ def _artist_at_end(title: str, matcher) -> tuple | None:
             return None
         if words[i - 1].group().lower() in _TITLE_ARTIST_JOINERS - {","}:
             return None  # "Eslabon Armado y Peso Pluma": one of several artists, no title
+        if f" {normalize(rest)} " in f" {normalize(artist or '')} ":
+            return None  # "Crash Twinsanity Soundtrack" / "Twinsanity Island": the work's name, not ISLAND's song
         if _OPEN_FEAT_RE.search(BRACKETED.sub(" ", rest)):
             return None  # "Despacito ft. Daddy Yankee": the title's guest, not its artist (2026-12-22)
         return db_artist.name, rest
@@ -1068,7 +1071,12 @@ def channel_spelling_reading(artist: str | None, channel: str | None, matcher) -
         return None
     if similarity(asked, named) < SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY:
         return None
-    return _database_spelling(name, matcher)
+    spelt = _database_spelling(name, matcher)
+    # A handle's glued words are no better spelling: "David A. Stewart" on
+    # the channel "DaveStewartVEVO" (2026-12-25)
+    if " " in artist.strip() and " " not in spelt and matcher.artist(spelt) is None:
+        return None
+    return spelt
 
 
 def suggest_from_channel_spelling(case: SongRequestCase, matcher) -> bool:

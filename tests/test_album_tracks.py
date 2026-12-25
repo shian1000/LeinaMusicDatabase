@@ -587,6 +587,70 @@ def test_fill_incomplete_albums_adds_nothing_from_a_compilation(session, importi
     assert (album.type, [song.title for song in album.songs], importing) == ("compilation", ["Dreams"], [])
 
 
+DIGEST = "Johannes Brahms – The Reader's Digest Favourites From The Classics - Brahms"
+
+
+def _digest(session, monkeypatch, *stored):
+    """Fill incomplete albums unattended, the built-in rule on, for a Reader's
+    Digest album MusicBrainz types a plain album."""
+    from utils.common import automation_settings
+    from utils.database import done_checks
+    from utils.ui.prompts import unattended
+    artist = Artist(name="Johannes Brahms")
+    session.add_all([Song(title=title, artist=artist, album=DIGEST) for title in stored])
+    session.commit()
+    match = _match(["Hungarian Dance No. 5", "Lullaby", "Tragic Overture"], DIGEST, "Johannes Brahms")
+    monkeypatch.setattr(dm, "discover_album_tracks",
+                        lambda artist, album, modules, ids=None, fits=None: dm.TracklistSearch(match))
+    automation_settings.save_rules_on(["album_tracks"])
+    try:
+        with unattended() as taken:
+            review.fill_incomplete_albums()
+    finally:
+        automation_settings.CONFIG_PATH.unlink(missing_ok=True)
+    session.commit()
+    return taken, done_checks.pending_questions("incomplete_albums")
+
+
+def test_an_album_titled_like_a_compilation_with_one_song_waits_for_the_owner(session, importing, monkeypatch):
+    # 21 songs were added for the one stored (2026-12-25)
+    taken, questions = _digest(session, monkeypatch, "Hungarian Dance No. 5")
+    assert (taken, importing) == ([], [])
+    question, = questions
+    assert question.facts["may_be_compilation"] is True and "compilation" in question.question
+
+
+def test_with_more_of_its_songs_stored_the_rule_fills_it(session, importing, monkeypatch):
+    taken, questions = _digest(session, monkeypatch, "Hungarian Dance No. 5", "Lullaby")
+    assert [entry["title"] for entry in importing] == ["Tragic Overture"] and questions == []
+
+
+@pytest.mark.parametrize("block, taken", [("new_song", False), ("may_be_compilation", True)])
+def test_only_an_owners_rule_naming_the_fact_takes_a_held_album(session, importing, monkeypatch, block, taken):
+    from utils.common import automation_settings
+    monkeypatch.setattr(automation_settings, "user_rules", lambda: [
+        {"name": "Mine", "question": "album_tracks", "conditions": [{"fact": block, "op": "is", "value": True}]}])
+    _digest(session, monkeypatch, "Hungarian Dance No. 5")
+    assert bool(importing) is taken
+
+
+def test_a_held_album_starts_unticked_in_the_menu(session, importing, monkeypatch):
+    import questionary
+    _fleetwood(session, Dreams="Rumours")
+    artist = Artist(name="Johannes Brahms")
+    session.add(Song(title="Lullaby", artist=artist, album=DIGEST))
+    session.commit()
+    monkeypatch.setattr(dm, "discover_album_tracks", lambda artist, album, modules, ids=None, fits=None:
+                        dm.TracklistSearch(_match() if album == "Rumours" else _match(["Lullaby", "Tragic Overture"],
+                                                                                      DIGEST, artist)))
+    shown = {}
+    monkeypatch.setattr(questionary, "checkbox", lambda question, choices: SimpleNamespace(
+        ask=lambda: shown.update({c.title: c.checked for c in choices})))
+    review.fill_incomplete_albums()
+    assert {checked for title, checked in shown.items() if title.startswith("Fleetwood")} == {True}
+    assert {checked for title, checked in shown.items() if title.startswith("Johannes")} == {False}
+
+
 # ==================== Leina Radio's album requests ====================
 
 REQUEST_SQL = """

@@ -394,7 +394,9 @@ AUTOMATION_QUESTIONS = {
     "album_tracks": ("Fetch albums / Fill incomplete albums: a track to add or a song to put on its album", {
         "new_song": ("the track is a new song (no = a song of the database)", FACT_YES_NO),
         "album_songs": ("how many songs of the album the database has on it", FACT_NUMBER),
-        "total_tracks": ("how many tracks the album has", FACT_NUMBER)}),
+        "total_tracks": ("how many tracks the album has", FACT_NUMBER),
+        "may_be_compilation": ("the album's title reads like a compilation's and the database has one song of it "
+                               "at most (waits for you unless a rule names this)", FACT_YES_NO)}),
     "years_unsure": ("Fill missing years: a year only an unsure source gave", {
         "year": ("the year", FACT_NUMBER),
         "from_title": ("read from the title", FACT_YES_NO),
@@ -1311,6 +1313,8 @@ MUSICBRAINZ_WS_ROOT = "https://musicbrainz.org/ws/2/"
 # repo; swap in your own contact if you fork it.
 MUSICBRAINZ_API_USER_AGENT = "MusicDatabase/1.0 ( https://github.com/shian1000/LeinaMusicDatabase )"
 MUSICBRAINZ_API_LIMIT = 20
+# Hits of the album search on official albums only (the most one request gives)
+MUSICBRAINZ_ALBUM_SEARCH_LIMIT = 100
 # MusicBrainz's special "Various Artists" artist - a compilation's or soundtrack's
 # release artist, so a song on it is never "another artist's album"
 MUSICBRAINZ_VARIOUS_ARTISTS_ID = "89ad4ac3-39f7-470e-963a-56509c546377"
@@ -1606,6 +1610,8 @@ TITLE_JUNK_SUFFIXES = [
     # title may end with; no catalog title held "lyric" when these came in
     "+ lyrics",
     "with lyrics",
+    "w lyrics",
+    "w/ lyrics",
     # Upload quality tags, left at the end once everything else is cut
     # (real case: "MADUAR - Do It HD")
     "hd",
@@ -1640,6 +1646,12 @@ SUBTITLE_UPLOAD_MARKER_WORDS = frozenset({
 # Leina Radio cut ("The Hammer Has Fallen PL (polskie", 2026-12-19)
 SUBTITLE_LANGUAGE_WORDS = frozenset({
     "eng", "english", "polish", "pl", "esp", "spanish", "jp", "jpn", "japanese", "polskimi", "polskie", "pol",
+})
+# Words saying that what follows a title's " - " is about the upload, not another
+# title (import_engine.dashed_title()): "Hora Din Moldova - Official Video". Normalized
+UPLOAD_TAIL_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | frozenset({
+    "official", "officiel", "oficial", "oficjalny", "oficjalne", "video", "videoclip", "videoklip", "clip", "klip",
+    "teledysk", "lyric", "lyrics", "audio", "hd", "hq", "4k", "visualizer", "visualiser", "soundtrack", "ost",
 })
 SUBTITLE_UPLOAD_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | SUBTITLE_LANGUAGE_WORDS | frozenset({
     "kanji", "cc", "full", "lyrics", "lyric", "video", "official", "with", "and", "in", "plus", "z",

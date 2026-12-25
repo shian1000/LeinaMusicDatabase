@@ -849,12 +849,14 @@ def _add_requested_songs(session, approved: list, after_import=None) -> None:
     menu's offer to fill in their missing data."""
     if not approved:
         return
-    from utils.discoveries.import_engine import run_import_batch
+    from utils.discoveries.import_engine import ImportResult, run_import_batch
 
     show(f"\nAdding {len(approved)} song(s) Leina Radio asked for...")
     # A video that doesn't play is neither the new song's link nor the found one's
     check = VideoCheck()
-    for case, *_ in approved:
+    for i, (case, artist, title, _) in enumerate(approved, 1):
+        if case.youtube_video_ids:  # yt-dlp, seconds each
+            show(f"[{i}/{len(approved)}] Checking the video of {escape(f'{artist} - {title}')}")
         unplayable_videos(session, case, video_check=check)
     entries = [case.metadata(artist, title, full_album=True) if full_album else case.metadata(artist, title)
                for case, artist, title, full_album in approved]
@@ -863,7 +865,8 @@ def _add_requested_songs(session, approved: list, after_import=None) -> None:
     left_out = []
     for (case, artist, title, _), entry in zip(approved, entries):
         if entry.song_id is None:
-            left_out.append(f"{artist} - {title}")
+            case.left_out = result.why_skipped(entry) if isinstance(result, ImportResult) else None
+            left_out.append(f"{artist} - {title}" + (f" ({case.left_out})" if case.left_out else ""))
         else:
             mark_song_added(session, case, artist, title, entry.song_id)
     submit_global_database_session()

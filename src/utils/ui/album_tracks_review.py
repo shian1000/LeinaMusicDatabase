@@ -11,6 +11,7 @@ import questionary
 
 from config.constants import ALBUM_TYPE_COMPILATION, DONE_CHECK_ALBUM, SPELL_CHECKED_TRACKLIST_MODULE
 from utils.common.output import ok, review_header, say, warn
+from utils.common.text_utils import looks_like_compilation
 from utils.database.album_tracks import (
     ON_ALBUM,
     TO_ADD,
@@ -63,7 +64,16 @@ def _change_label(change) -> str:
 def _facts(change) -> dict:
     plan, item = change
     return {"new_song": item.state == TO_ADD, "album_songs": sum(t.state == ON_ALBUM for t in plan.tracks),
-            "total_tracks": plan.match.total_tracks}
+            "total_tracks": plan.match.total_tracks, "may_be_compilation": may_be_compilation(plan)}
+
+
+def may_be_compilation(plan) -> bool:
+    """The album's title reads like a compilation's and at most one song of it
+    is in the database: MusicBrainz types many a plain "album" ("The Reader's
+    Digest Favourites From The Classics": 21 songs added for one, 2026-12-25).
+    With more songs the owner keeps the album ("Mellow Gold")."""
+    return (looks_like_compilation(plan.album_title) or looks_like_compilation(plan.match.album)) and (
+        len(plan.of_state(ON_ALBUM)) <= 1)
 
 
 def _show_plan(plan) -> None:
@@ -91,21 +101,26 @@ def _later(change):
     if plan.album is None:
         return None
     return Question("incomplete_albums", [plan.album.id], f"{plan.artist_name} - {plan.album_title}",
-                    "Fill in this album from its tracklist?", DONE_CHECK_ALBUM)
+                    "Fill in this album from its tracklist?" + (
+                        " Its title reads like a compilation's: fill it with \"Fetch albums\" if it is an album of "
+                        "its own, else dismiss this." if may_be_compilation(plan) else ""), DONE_CHECK_ALBUM)
 
 
-def review_and_apply(plans: list, later=None) -> list:
-    """One checkbox list of every plan's changes (all ticked), then the ticked
-    ones: songs put on their albums, tracks added through one import. Commits.
-    Returns the plans something was ticked for. `later`: tick_items()' (the
-    albums of changes left unticked)."""
+def review_and_apply(plans: list, later=None, hold: str | None = None) -> list:
+    """One checkbox list of every plan's changes (all ticked but the held
+    ones), then the ticked ones: songs put on their albums, tracks added
+    through one import. Commits. Returns the plans something was ticked for.
+    `later`, `hold`: tick_items()' (the albums of changes left unticked; the
+    fact that leaves a change to the owner)."""
     changes = [(plan, item) for plan in plans for item in plan.changes]
     if not changes:
         return []
+    held = list(dict.fromkeys(f"{p.artist_name} - {p.album_title}" for p, _ in changes if hold and may_be_compilation(p)))
     review_header("ALBUM TRACKS", "Songs of the database put on the album at the tracklist's place, the tracks "
-                                  "it lacks added as new songs.")
+                                  "it lacks added as new songs.",
+                  *(["May be compilations, so not ticked: " + "; ".join(held)] if held else []))
     picked = tick_items("Which should be done? (space toggles, enter confirms)", changes, _change_label,
-                        checked=True, rule="album_tracks", facts=_facts, later=later)
+                        checked=True, rule="album_tracks", facts=_facts, later=later, hold=hold)
     if not picked:
         say("Nothing done.")
         return []
@@ -246,5 +261,5 @@ def fill_incomplete_albums() -> None:
     if not plans:
         say("Nothing to add.")
         return
-    review_and_apply(plans, later=_later)
+    review_and_apply(plans, later=_later, hold="may_be_compilation")
     submit_global_database_session()  # the questions left for later

@@ -176,7 +176,20 @@ A song's own longer mix ("Chillin' (Original Extended Mix)", `_is_own_long_mix()
 marker) is offered as the plain song, never pre-selected.
 
 A title ending "ft. <known artist>" isn't read as "<title> <artist>" (`_artist_at_end()`): "Luis Fonsi" /
-"Despacito ft. Daddy Yankee" had "Daddy Yankee" / "Despacito ft." pre-selected (2026-12-22).
+"Despacito ft. Daddy Yankee" had "Daddy Yankee" / "Despacito ft." pre-selected (2026-12-22). Nor one whose rest
+is part of the request's artist: "Crash Twinsanity Soundtrack" / "Twinsanity Island" isn't ISLAND's (2026-12-25).
+
+More rules of 2026-12-25: a stored version ("Extended 12'' Version") the request doesn't name isn't pre-selected
+(`possible_doubt()`, the other way round of `_names_another_version()`); a channel's glued name ("DaveStewart") is no
+spelling of a spaced one; "Oxygene, Pt. 4" is offered "Oxygène (Part 4)" (`_part_key()`), never settled as it.
+"Thriller - Wanna Be Startin' Somethin'": the part after the last dash is the title first, the part before only when
+the rest is about the upload (`import_engine.dashed_title()`).
+
+**A title naming no song** ("Official Soundtrack", "OST": `song_request_case.is_generic_title()`) with a video: the
+video decides, never the names - in the case's key (`case_key()`, "song:<names>|<video>"), in the rows of
+`rejected_song_requests` / `settled_song_requests` (`request_keys()`) and in the search for the song. Leina Radio has
+the same rule (`isGenericTitle()`, `requestNameKey()`): change both. Decisions saved under the names alone are still
+found (`_decision_keys()`).
 
 ## `inbox_auto.py` - the automatic pass
 

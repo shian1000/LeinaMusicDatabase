@@ -335,6 +335,66 @@ def is_blacklisted_album(title: str, artist: str | None = None) -> bool:
         return not artist_has_album(artist, title)
     return blacklisted
 
+
+# An album title saying it collects songs ("Pure Country Classics: The #1
+# Hits", "Number Ones", "The Reader's Digest Favourites From The Classics")
+_COMPILATION_TITLE_RE = re.compile(
+    r"\b(?:greatest hits|biggest hits|best of|the best|no\.?\s?1 hits|number ones|hits collection|the hits|classics|"
+    r"collection|essential|anthology|definitive|gold|hit-?giganten|reader['‘’]?s digest|favou?rites|masterpieces|"
+    r"songbook|promo only)\b|#\s?1 hits\b", re.IGNORECASE)
+
+
+def looks_like_compilation(title: str | None) -> bool:
+    """Does the album title read like a compilation's? Only a hint: "Mellow
+    Gold" and "The Beacon Street Collection" are albums, so it never refuses
+    an album on its own, unlike is_blacklisted_album()."""
+    return bool(_COMPILATION_TITLE_RE.search(title or ""))
+
+
+# A release's disambiguation or title saying it is a later edition of an album
+_LATER_EDITION_RE = re.compile(r"\b(?:remaster(?:ed)?|re-?issue[ds]?|anniversary|expanded|deluxe|edition)\b",
+                               re.IGNORECASE)
+# What an edition adds to the album's title: "Thriller 25 - Super Deluxe
+# Edition", "Album (Deluxe)", "Album: 30th Anniversary Edition"
+_EDITION_PART_RE = re.compile(r"\s*(?:[-–—:(\[]\s*)?[^-–—:(\[]*\b(?:edition|deluxe|remaster(?:ed)?|anniversary|"
+                              r"expanded|re-?issue)\b.*$", re.IGNORECASE)
+# ... and the anniversary's number left after the album's title ("Thriller 25", "Bad 25")
+_ANNIVERSARY_NUMBER_RE = re.compile(r"\s+\d{1,2}$")
+
+
+def names_a_later_edition(text: str | None) -> bool:
+    return bool(_LATER_EDITION_RE.search(text or ""))
+
+
+# An edition's part standing apart at the end of a title: a bracket, after a
+# dash or a colon, or an ordinal anniversary
+_EDITION_WORD = r"(?:edition|deluxe|remaster(?:ed)?|anniversary|expanded|re-?issue[ds]?)"
+_EDITION_SUFFIX_RE = re.compile(
+    rf"\s*(?:[(\[][^()\[\]]*\b{_EDITION_WORD}\b[^()\[\]]*[)\]]"
+    rf"|(?:\s[-–—]|:)\s[^-–—:()\[\]]*\b{_EDITION_WORD}(?:\s+(?:edition|version|\d{{4}}))?"
+    rf"|\s\d+(?:st|nd|rd|th)\s+anniversary(?:\s+(?:deluxe\s+|special\s+)?edition)?)\s*$", re.IGNORECASE)
+
+
+def without_edition(title: str) -> str:
+    """An album's title without the part that only names a later edition:
+    "90125 (Deluxe Version)" -> "90125", "Falco 3 25th Anniversary Edition" ->
+    "Falco 3". A title that is nothing else ("Deluxe EP", "Remastered") stays."""
+    return _EDITION_SUFFIX_RE.sub("", title).strip() or title
+
+
+def edition_base_titles(title: str) -> list[str]:
+    """The album titles a later edition's title may stand for, itself first:
+    "Thriller 25 - Super Deluxe Edition" -> [it, "Thriller 25", "Thriller"]."""
+    titles = [title]
+    base = _EDITION_PART_RE.sub("", title).strip() or without_edition(title)
+    if base and base != title:
+        titles.append(base)
+        number_cut = _ANNIVERSARY_NUMBER_RE.sub("", base).strip()
+        if number_cut and number_cut != base:
+            titles.append(number_cut)
+    return titles
+
+
 def _contains_marker_word(text: str, markers) -> bool:
     """True if any marker appears in text as a whole word, case-insensitively.
 

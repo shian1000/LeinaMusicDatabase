@@ -62,7 +62,7 @@ from utils.database.song_request_case import (
     SOURCE_SPOTIFY,
     SongRequestCase,
     ask_api_about_videos,
-    song_key,
+    case_key,
     spotify_track_url,
     video_channel,
 )
@@ -124,7 +124,7 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
         if not request.supported:
             continue
         for report in request.song_requests:
-            key = song_key(report.artist, report.title)
+            key = case_key(report.artist, report.title, report.youtube_video_id)
             cases.setdefault(key, SongRequestCase([])).reports.append(report)
     if not cases:
         return []
@@ -328,7 +328,7 @@ def _settle(session, case: SongRequestCase, known: tuple, lookups: "RequestLooku
     rejected, settled = known
     keys = [*(k for r in case.reports for k in request_keys(r.artist, r.title, r.youtube_video_id,
                                                                 r.spotify_track_id)),
-            *(f"name:{song_key(*s)}" for s in case.suggestions)]
+            *(k for s in case.suggestions for k in request_keys(*s, case.latest.youtube_video_id))]
     if any(k in rejected for k in keys):
         case.status = REJECTED_BEFORE
         return True

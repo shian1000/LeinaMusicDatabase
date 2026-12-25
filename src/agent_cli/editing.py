@@ -9,7 +9,7 @@ for by Leina Radio)."""
 
 from agent_cli.context import CliError, database
 from config.constants import ADDITIONAL_VIDEO_MANUAL, NO_VIDEO_SENTINEL, SONG_KIND_FULL_ALBUM, VERSION_KINDS
-from utils.database.datatables import Artist, Song, artist_categories
+from utils.database.datatables import Artist, Project, Song, artist_categories
 
 
 # ==================== reading ====================
@@ -109,9 +109,9 @@ def artist_find(name: str, limit: int = 50) -> dict:
 # mdcli field -> the editor's category for edit_db_entry()
 _EDITOR_FIELDS = {"title": "title", "album": "album", "year": "year", "language": "language"}
 SONG_FIELDS = (*_EDITOR_FIELDS, "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify",
-               "version", "covered_title", "translated")
+               "version", "covered_title", "translated", "project")
 _CLEARABLE = {"album", "year", "genre", "other_titles", "title_latin", "youtube", "music_video", "spotify", "version",
-              "covered_title"}
+              "covered_title", "project"}
 
 
 def _snapshot(session, song) -> dict:
@@ -129,6 +129,7 @@ def _set_value(session, song: Song, field: str, value, clear: bool, label: str |
     from utils.database.genres import known_genre_spellings, set_song_genre
     from utils.database.latin_names import set_latin_form
     from utils.database.other_titles import set_other_titles, split_other_titles
+    from utils.database.projects import project_named, set_song_project
     from utils.database.versions import set_version
     from utils.discoveries.discovery_modules.spotify_fetcher import normalize_spotify_url
     from utils.youtube.manage_youtube_playlists import extract_video_id
@@ -177,6 +178,12 @@ def _set_value(session, song: Song, field: str, value, clear: bool, label: str |
             song.title = reading.title
     elif field == "covered_title":
         set_covered_title([song], None if clear or value == "-" else value)
+    elif field == "project":
+        project = None if clear else project_named(session, value)
+        if project is None and not clear:
+            raise CliError(f'no project "{value}" - add it in the menu first', code="not_found",
+                           projects=sorted(name for name, in session.query(Project.name)))
+        set_song_project([song], project)
     elif field == "translated":
         if not is_marked_cover(song):
             raise CliError("not marked as a cover - set its covered artist or title first", code="bad_value")

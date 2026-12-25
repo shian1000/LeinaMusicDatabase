@@ -496,6 +496,10 @@ Hujozy"; at least `FILE_TITLE_CENSORED_MIN_LETTERS` other letters). Two fitting 
 Before both, and however short: the one song censored at the same letters, "_" counting as "*" - a
 file name often can't hold a "*" (Windows), so an mp3 import stored "F__K PUTIN!" and "J_BIĘ TO WSZYSTKO" (beside
 "Jebię to wszystko", which had made two fit; 2026-12-22).
+A title with a dash left (`dashed_title()`, 2026-12-25): its last part is tried as the title too, and
+`_title_prefix()` gives nothing when the first part is an album of the artist's holding another song and the last is
+no upload text - "Thriller - Wanna Be Startin' Somethin'" matched "Thriller". Any other text after a title still
+leaves the title ("Hora Din Moldova - Moldova - ..."). Leina Radio's `_afterAlbumName()` is the same rule.
 Never across artists: two artists' titles differing in spaces are two songs as likely as one.
 
 The artist side has the opposite guard: `extends_by_words()` - one name the other with whole

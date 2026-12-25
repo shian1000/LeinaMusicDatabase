@@ -16,7 +16,7 @@ from utils.database.database_management import add_db_entry
 from utils.common.text_utils import normalize, check_spelling, spelling_lookup_failed, similarity, are_artists_entries_similar, scaled_similarity_threshold, remove_brackets, strip_track_number_prefix, similarity_at_least, strip_trailing_feat, is_blacklisted_album, title_spelling_variant
 from utils.common.sanitize.text import strip_trailing_junk_suffix
 from utils.common.sanitize.pipeline import SOURCE_REQUEST
-from utils.common.version_names import title_with_version
+from utils.common.version_names import read_version, title_with_version
 from utils.common.artist_credits import feat_credits, propose_artist_split, strip_feat_credits, with_credits
 from utils.database.latin_names import artist_synonyms, song_titles, transliterated_artist_ids
 from utils.database.other_titles import other_titles
@@ -29,7 +29,7 @@ from utils.database.song_kinds import (
     title_has_full_album_marker,
 )
 from config.constants import SINGLES_ALBUM, SONG_KIND_FULL_ALBUM
-from config.constants import NAMELESS_AUTO_ACCEPT_MIN_CHARS, NAMELESS_AUTO_ACCEPT_MIN_WORDS, FILE_MATCH_SCORE_TITLE_WEIGHT, FILE_TITLE_PREFIX_MIN_LENGTH, FILE_TITLE_SIMILARITY_THRESHOLD, SPELLING_CHECK_THRESHOLD, TITLE_AMPERSAND_WORDS
+from config.constants import NAMELESS_AUTO_ACCEPT_MIN_CHARS, NAMELESS_AUTO_ACCEPT_MIN_WORDS, FILE_MATCH_SCORE_TITLE_WEIGHT, FILE_TITLE_PREFIX_MIN_LENGTH, FILE_TITLE_SIMILARITY_THRESHOLD, SPELLING_CHECK_THRESHOLD, TITLE_AMPERSAND_WORDS, UPLOAD_TAIL_WORDS
 from config.constants import FILE_TITLE_CENSORED_MIN_LETTERS, FILE_TITLE_SPACELESS_MIN_CHARS
 from utils.common import spellcheck_cache
 from utils.common.normalizer import and_word_key, fold_diacritics, has_and_word, name_key, with_diacritics_of
@@ -780,6 +780,7 @@ def _with_g(title: str) -> str:
 
 # What separates an artist from the title inside a tag's title field
 _TITLE_ARTIST_SEPARATOR = re.compile(r"\s+[-–—/]\s+")
+_DASH_SEPARATOR = re.compile(r"\s+[-–—]\s+")
 # "Title By Artist" in a title field or file name, split at the last " by "
 _TITLE_BY_ARTIST = re.compile(r"^(.+)\s+by\s+(.+?)$", re.IGNORECASE)
 
@@ -955,6 +956,26 @@ def title_after_artists(title: str, artist: str) -> str | None:
     return parts[1].strip() if f" {wanted} " in f" {normalize(parts[0])} " else None
 
 
+def dashed_title(title: str | None) -> tuple | None:
+    """(the part before the first " - ", the part after the last one, whether
+    what follows the first part is about the upload) of a title still
+    holding a dash outside its brackets, else None. "Thriller - Wanna Be
+    Startin' Somethin'" by Michael Jackson is the album and its song, so the
+    last part is tried as the title first, the first part only before text
+    about the upload: a word of UPLOAD_TAIL_WORDS ("- Official Video HD"), or
+    a remark in small letters ("Jestes Lekiem Na Cale Zlo - a great Polish
+    song"). Not a title naming a version ("Song - Live")."""
+    title = title or ""
+    plain = re.sub(r"[(\[{][^()\[\]{}]*[)\]}]", lambda bracket: "." * len(bracket[0]), title)
+    dashes = [d for d in _DASH_SEPARATOR.finditer(plain) if title[:d.start()].strip() and title[d.end():].strip()]
+    if not dashes or read_version(title) is not None:
+        return None
+    first, rest, last = title[:dashes[0].start()], title[dashes[0].end():], title[dashes[-1].end():]
+    about_upload = (not UPLOAD_TAIL_WORDS.isdisjoint(normalize(rest).split())
+                    or (first.strip()[0].isupper() and rest.strip()[0].islower()))
+    return first.strip(), last.strip(), about_upload
+
+
 def and_word_twins(session, name: str) -> list:
     """Artists whose name is `name` with another word for "and" ("&", "+",
     "and", "i", ... - normalizer.SAME_AS_AND) in the same place: "The Ball
@@ -1046,6 +1067,9 @@ class LocalSongMatcher:
             song = find_song_loosely(title, songs, duration, feats, metadata.project, metadata.is_cover)
             if song is None and (rest := title_after_artists(title, name)):
                 song = find_song_loosely(rest, songs, duration, feats, metadata.project, metadata.is_cover)
+            if song is None and (dashed := dashed_title(title)):
+                # "<album> - <title>"
+                song = find_song_loosely(dashed[1], songs, duration, feats, metadata.project, metadata.is_cover)
             if song is not None:
                 break
         return song or self.match_work(metadata)
@@ -1142,7 +1166,9 @@ class LocalSongMatcher:
         if artist is not None:
             if not title_guesses:
                 return None
+            dashed = dashed_title(title)
             song = (self._similar_title(artist, title, duration_s, project, cover)
+                    or dashed and self._similar_title(artist, dashed[1], duration_s, project, cover)
                     or self._title_prefix(artist, title, duration_s, project, cover))
         else:
             found = [s for s in self._songs_by_title_core(title, duration_s, project, cover)
@@ -1398,7 +1424,15 @@ class LocalSongMatcher:
         """The song of `artist` whose title (core) the file's title starts
         with, as whole words - junk the cleanup lists don't know trailing it
         ("Tubthumping  Officiel official Soundtrack World Cup 98"). The
-        longest such title wins ("Song 2" over "Song"); None on a tie."""
+        longest such title wins ("Song 2" over "Song"); None on a tie, or
+        when the title starts with an album of the artist's holding another
+        song and what follows its dash is neither about the upload nor such
+        an album (dashed_title(); Leina Radio's _afterAlbumName() is the same)."""
+        if (dashed := dashed_title(title)) and not dashed[2]:
+            albums = {normalize(s.album) for s in self._artist_songs(artist)
+                      if s.album and normalize(s.album) != normalize(s.title or "")}
+            if normalize(dashed[0]) in albums and normalize(dashed[1]) not in albums:
+                return None
         wanted = _title_core(title)
         found = []
         for song in songs_for_entry(self._artist_songs(artist), title, duration_s, project, cover):
@@ -1629,11 +1663,16 @@ class ImportResult(list):
     and title - a list, as it always was - plus `entries`: song id -> the
     SongEntry it was read from, for every song the import added or found
     already there, so a step run right after (filling in years, ...) can use
-    what reading it found. Only in memory, never stored."""
+    what reading it found, and `skipped`: (_entry_label(), why) of the entries
+    left out. Only in memory, never stored."""
 
-    def __init__(self, songs=(), entries: dict | None = None):
+    def __init__(self, songs=(), entries: dict | None = None, skipped=()):
         super().__init__(songs)
         self.entries = dict(entries or {})
+        self.skipped = list(skipped)
+
+    def why_skipped(self, entry) -> str | None:
+        return dict(self.skipped).get(_entry_label(entry))
 
     def entry_for(self, song: Song):
         """The SongEntry `song` came from in this import, or None."""
@@ -1956,4 +1995,5 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
          f"{len(batch.skipped)} skipped; {MBStats.format_summary()}".replace("\n", " |"), trace.TRACE)
     spellcheck_cache.save()
     batch.print_summary()
-    return ImportResult(sorted(batch.added, key=lambda song: (song.artist.name, song.title)), batch.entries)
+    return ImportResult(sorted(batch.added, key=lambda song: (song.artist.name, song.title)), batch.entries,
+                        batch.skipped)

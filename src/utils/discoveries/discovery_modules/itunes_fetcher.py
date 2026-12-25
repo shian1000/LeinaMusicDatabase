@@ -46,8 +46,9 @@ def _find_track(results: list[dict], artist: str, song: str) -> DiscoveryResult 
     """The result that fits best, or None. An equally good title on a real
     album beats a single; a "(Live ...)" / remix... version counts only for a
     song that is one.
-    No year: iTunes takes no part in Years, and its releaseDate is often a
-    reissue's. The disc only on a release of several (songs.disc_number)."""
+    The year is only for holding the album against the song's first release
+    (discoveries_manager._doubt()), never saved: iTunes takes no part in
+    Years, and its releaseDate is often a reissue's. The disc only on a release of several (songs.disc_number)."""
     song_query = song.lower()
     best = None
     best_rank = None
@@ -96,6 +97,7 @@ def _find_track(results: list[dict], artist: str, song: str) -> DiscoveryResult 
                 track_number=result.get("trackNumber"),
                 disc_number=result.get("discNumber") if several_discs else None,
                 album_type=album_type,
+                year=int(date[:4]) if (date := str(result.get("releaseDate") or ""))[:4].isdigit() else None,
                 album_ids={"itunes_collection_id": collection_id} if collection_id else {},
             )
 

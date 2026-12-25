@@ -245,20 +245,23 @@ def _shares_a_song(a: Artist, b: Artist) -> bool:
 
 def _artist_by_longer_name(name: str, by_name: dict, joined: Artist, others: list) -> tuple | None:
     """(artist, shares a song with another part) for a split part no artist
-    is named exactly: the one artist whose Latin form is it, or whose name
-    starts with it as whole words ("Jala" -> "Jala Brat" of "Buba Corelli &
-    Jala", 2026-12-02: a new "Jala" was made) - of several, the one sharing a
-    song with another part (`others`). None otherwise or for a short part."""
+    is named exactly: the one artist whose Latin form is it, or the one whose
+    name starts with it as whole words and that shares a song with another
+    part (`others`): "Jala" -> "Jala Brat" of "Buba Corelli & Jala"
+    (2026-12-02: a new "Jala" was made). Without the shared song a longer
+    name is another artist: Paul McCartney's "Wings" became "Wings of Desire"
+    (2026-12-25). None otherwise or for a short part."""
     key = normalize(name)
     if len(key) < 3:
         return None
     artists = {a.id: a for a in by_name.values() if a.id != joined.id}.values()
     found = [a for a in artists if normalize(getattr(a, "name_latin", None) or "") == key]
+    latin = bool(found)
     if not found:
         # Not another joined name: "Bass Astral" isn't "Bass Astral x Mrozu"
         found = [a for a in artists if normalize(a.name).startswith(key + " ") and propose_artist_split(a.name) is None]
     sharing = [a for a in found if any(_shares_a_song(a, other) for other in others)]
-    if len(found) == 1:
+    if len(found) == 1 and latin:
         return found[0], bool(sharing)
     return (sharing[0], True) if len(sharing) == 1 else None
 

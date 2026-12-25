@@ -5,6 +5,7 @@ from utils.database.database_management import edit_db_entry
 from utils.database.done_checks import Question, done_ids, mark_done
 from utils.ui.prompts import ask_typed, ask_yes_no, leave_for_later, stop_requested, unattended_now
 from menu.song_actions import edit_songs_menu
+from utils.database.albums import give_own_album
 from utils.database.artist_identity import may_be_swapped
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.common.selenium_sessions import close_global_driver
@@ -54,10 +55,11 @@ def _save_album_details(saved, modules=()):
     session.flush()
     year_sources = enabled_module_ids(YEARS)
     for song, match in saved:
+        give_own_album(session, song, match.album_type, match.album_ids)
         album = song.album_entry
         year = match.year if match.source in year_sources else None
-        if not version_needing_own_release(song) and year_after_the_song(year, song.artist.name, song.title,
-                                                                           modules, source=match.source):
+        if (not version_needing_own_release(song) and not getattr(match, "year_held", False)
+                and year_after_the_song(year, song.artist.name, song.title, modules, source=match.source)):
             year = None
         if song.year is None and (album is not None and album.year or year):
             edit_db_entry(song, "year", str(album.year if album is not None and album.year else year))

@@ -130,7 +130,8 @@ def test_get_album_name_takes_the_first_hit_without_a_spell_check(monkeypatch):
                         lambda artist, song: spell_checks.append(song) or {"found": False})
 
     assert get_album_name("The Rare Occasions", "Notion").album == "Futureproof"
-    assert [limit for _, limit in searches] == [5]
+    # (an EP: the search on official albums only can't settle it)
+    assert [limit for _, limit in searches] == [100, 25]
     assert spell_checks == []
 
 
@@ -144,8 +145,8 @@ def test_get_album_name_tries_the_corrected_spelling_only_when_nothing_was_found
 
     assert result.album == "Futureproof"
     assert spell_checks == ["Notoin"]
-    # Fewer than 5 hits are all there is: no search for 25
-    assert [limit for _, limit in searches] == [5, 5]
+    # Fewer than 25 hits are all there is: no search without the live ones
+    assert [limit for _, limit in searches] == [100, 25, 100, 25]
     assert 'recording:"Notion"' in searches[-1][0]
 
 
@@ -155,7 +156,7 @@ def test_get_album_name_does_not_search_again_when_the_spelling_is_already_right
         "found": True, "corrected_artist": artist, "corrected_title": song})
 
     assert get_album_name("The Rare Occasions", "Unreleased Song") is None
-    assert [limit for _, limit in searches] == [5]
+    assert [limit for _, limit in searches] == [100, 25]
     assert spell_checks == ["Unreleased Song"]
 
 
@@ -289,7 +290,7 @@ def test_quotes_and_backslashes_in_names_are_escaped_in_the_query(monkeypatch):
     get_album_name('New "Order"', 'Blue Monday 12" Mix')
     music_brainz_fetcher.get_release_year("AC\\DC", 'Live "Wire"', is_single=False)
 
-    assert queries[0] == 'recording:"Blue Monday 12\\" Mix" AND artist:"New \\"Order\\""'
+    assert queries[1] == 'recording:"Blue Monday 12\\" Mix" AND artist:"New \\"Order\\""'
     assert queries[-2:] == ['releasegroup:"Live \\"Wire\\"" AND artist:"AC\\\\DC"',
                            'release:"Live \\"Wire\\"" AND artist:"AC\\\\DC"']  # the various-artists fallback
 
@@ -512,7 +513,7 @@ def _rodowicz(title, releases):
             "release-list": releases}
 
 
-def test_an_undated_album_waits_for_the_first_25_hits(monkeypatch):
+def test_an_undated_album_waits_for_the_other_recordings(monkeypatch):
     # Maryla Rodowicz - "Sing Sing": the first 5 hits had only the undated "Wola 2"
     # (a re-recording) besides compilations; "Sing-Sing" (1976) is a later hit
     first_five = [_rodowicz("Sing Sing", [_yu_release("Złote Przeboje", "1999", "rg-z", secondary_types=["Compilation"])])
@@ -522,12 +523,12 @@ def test_an_undated_album_waits_for_the_first_25_hits(monkeypatch):
 
     def search(query, limit):
         searches.append(limit)
-        return {"recording-list": first_five if limit == 5 else first_five + more}
+        return {"recording-list": first_five if limit == 100 else first_five + more}
     monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", search)
     monkeypatch.setattr(music_brainz_fetcher.time, "sleep", lambda seconds: None)
 
     result = get_album_name("Maryla Rodowicz", "Sing Sing")
-    assert (result.album, result.year, searches) == ("Sing-Sing", 1976, [5, 25])
+    assert (result.album, result.year, searches) == ("Sing-Sing", 1976, [100, 25])
 
 
 def test_first_appearance_year_counts_every_release_of_the_song(monkeypatch):
@@ -612,6 +613,8 @@ def test_a_song_flooded_with_live_recordings_is_searched_again_without_them(monk
 
     def search(query, limit):
         searches.append(query)
+        if "primarytype:album" in query:
+            return {"recording-list": [live[-1]]}
         if "NOT comment:live" in query:
             return {"recording-list": [live[-1], studio]}
         return {"recording-list": live[:limit]}
@@ -626,7 +629,7 @@ def test_a_song_flooded_with_live_recordings_is_searched_again_without_them(monk
 
 
 def test_a_short_answer_isnt_searched_again():
-    # Fewer than 25 hits were every hit: no third search
+    # Fewer than 25 hits were every hit: no search without the live ones
     searches = []
 
     def search(query, limit):
@@ -638,7 +641,7 @@ def test_a_short_answer_isnt_searched_again():
         assert music_brainz_fetcher._search_album("A", "Song") is None
     finally:
         music_brainz_fetcher.musicbrainzngs.search_recordings = original
-    assert len(searches) == 1
+    assert len(searches) == 2
 
 
 def test_the_artists_own_soundtrack_album_beats_a_various_artists_one_found_first(monkeypatch):
@@ -724,15 +727,63 @@ def test_a_live_versions_bonus_album_isnt_the_songs_album(monkeypatch):
 
     def search(query, limit):
         searches.append(limit)
-        return {"recording-list": first_five if limit == 5 else first_five + more}
+        return {"recording-list": first_five if limit == 100 else first_five + more}
     monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", search)
     monkeypatch.setattr(music_brainz_fetcher.time, "sleep", lambda seconds: None)
 
     result = get_album_name("Muse", "Sing for Absolution")
 
-    assert (result.album, result.year, searches) == ("Absolution", 2003, [5, 25])
+    assert (result.album, result.year, searches) == ("Absolution", 2003, [100, 25])
     # Within the first five alone, the studio recording's reissue beats the live one's album
     assert music_brainz_fetcher._pick_release(first_five, "Muse", "Sing for Absolution")[0] == "Absolution"
+
+
+def _official_answer(monkeypatch, *recordings):
+    """MusicBrainz answering every recording search with `recordings`;
+    returns the queries sent."""
+    queries = []
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings",
+                        lambda query, limit: queries.append(query) or {"recording-list": list(recordings)})
+    return queries
+
+
+def test_a_famous_songs_album_comes_from_one_search_on_official_albums(monkeypatch):
+    # "Paranoid" got "Mob Rules", "The Final Countdown" "War of Kings": bonus
+    # live tracks, titled as the studio recording (2026-12-25)
+    concert = _recording("Paranoid", [_release("Mob Rules", "Album", "1981")])
+    concert["disambiguation"] = "live, 1981-12-31: Hammersmith Odeon"
+    queries = _official_answer(monkeypatch, concert, _recording("Paranoid", [_release("Paranoid", "Album", "1983")]))
+
+    result = music_brainz_fetcher._search_album("Black Sabbath", "Paranoid")
+
+    assert (result.album, result.year) == ("Paranoid", 1983)
+    assert queries == ['recording:"Paranoid" AND artist:"Black Sabbath" AND primarytype:album AND status:official'
+                       ' AND NOT comment:live']
+
+
+def test_a_re_recordings_album_isnt_the_songs_album(monkeypatch):
+    # Journey - "Separate Ways": "Revelation" (2008) holds a re-recording of it
+    again = _recording("Separate Ways", [_release("Revelation", "Album", "2008")])
+    again["disambiguation"] = "2008 re-recorded version"
+    _official_answer(monkeypatch, again)
+    assert music_brainz_fetcher._search_album("Journey", "Separate Ways") is None
+
+
+def test_a_various_artists_sampler_isnt_the_songs_album(monkeypatch):
+    # U2's "Pride" is also on "Music of the Millennium II", titled just "Pride"
+    sampler = _release("Music of the Millennium II", "Album", "2002")
+    sampler["artist-credit"] = [{"artist": {"id": music_brainz_fetcher.MUSICBRAINZ_VARIOUS_ARTISTS_ID}}]
+    _official_answer(monkeypatch, _recording("Pride", [sampler]))
+    assert music_brainz_fetcher._search_album("U2", "Pride") is None
+
+
+def test_a_live_version_still_finds_its_concert_recording(monkeypatch):
+    concert = _recording("Alive (Live)", [_release("Ten", "Album", "1991")])
+    concert["disambiguation"] = "live, 1991-08-03: The Moore"
+    queries = _official_answer(monkeypatch, concert)
+
+    assert music_brainz_fetcher._search_album("Pearl Jam", "Alive (Live)").album == "Ten"
+    assert not any("comment:live" in query for query in queries)
 
 
 # Hiroshi Yoshimura - "Green" (recorded 2026-12-01, trimmed): the searches by
@@ -801,16 +852,23 @@ class _Answer:
         return self.data
 
 
+def _recorded_search(searches):
+    """search_recordings() answering with the recorded `searches`: the first 5
+    hits were every hit where no 25 were asked for; the search on official
+    albums only is newer than the recordings, it finds nothing here."""
+    recorded = {(s["query"], s["limit"]): s["recordings"] for s in searches}
+    return lambda query, limit: {"recording-list": recorded.get((query, limit), recorded.get((query, 5), []))}
+
+
 def _replay(monkeypatch, name, recordings=None):
     """MusicBrainz answering as it did on 2026-12-09 for `name` (or with
     `recordings` for every recording search); returns the release-group
     searches sent."""
     case = RECORDED_2026_12_09[name]
-    searches = {(s["query"], s["limit"]): s["recordings"] for s in case["searches"]}
     asked = []
     monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
-    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: {
-        "recording-list": recordings if recordings is not None else searches.get((query, limit), [])})
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", _recorded_search(
+        case["searches"]) if recordings is None else lambda query, limit: {"recording-list": recordings})
 
     def search_release_groups(query, limit):
         asked.append(query)
@@ -926,10 +984,9 @@ RECORDED_2026_12_11 = json.loads((Path(__file__).parent / "data" / "musicbrainz_
 def _replay_searches(monkeypatch, name):
     """MusicBrainz's recording searches as recorded on 2026-12-11 for `name`
     (any other query: no hits)."""
-    searches = {(s["query"], s["limit"]): s["recordings"] for s in RECORDED_2026_12_11[name]["searches"]}
     monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
-    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: {
-        "recording-list": searches.get((query, limit), [])})
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings",
+                        _recorded_search(RECORDED_2026_12_11[name]["searches"]))
 
 
 def test_under_pressure_searched_as_queens_gets_no_various_artists_medley(monkeypatch):

@@ -27,7 +27,7 @@ from contextvars import ContextVar
 import questionary
 
 from utils.common import decision_log
-from utils.common.automation_settings import rule_on, user_rule_taking
+from utils.common.automation_settings import rule_names_fact, rule_on, user_rule_taking
 
 # The items taken without asking, as (step, text), while unattended(); else None
 _unattended = ContextVar("prompts_unattended", default=None)
@@ -207,15 +207,18 @@ def decided(items: list, picked: list) -> list:
     return items if _unattended.get() is None else list(picked)
 
 
-def _taken_by(rule: str | None, facts: dict | None, built_in: bool) -> str | None:
+def _taken_by(rule: str | None, facts: dict | None, built_in: bool, hold: str | None = None) -> str | None:
     """Unattended: what takes an item - "" for the built-in rule `rule`
     (`built_in`: the item is one it takes), the name of the owner's rule
-    holding for `facts`, or None."""
+    holding for `facts`, or None. An item whose fact `hold` is true is left to
+    the owner, unless a rule of theirs names that fact."""
     if rule is None:
         return None
-    if built_in and rule_on(rule):
+    held = bool(hold and (facts or {}).get(hold))
+    if built_in and not held and rule_on(rule):
         return ""
-    return user_rule_taking(rule, facts) if facts else None
+    by = user_rule_taking(rule, facts) if facts else None
+    return None if held and by is not None and not rule_names_fact(rule, by, hold) else by
 
 
 class Taken(tuple):
@@ -278,7 +281,7 @@ def _yes_no(message, rule, about, facts, subject) -> bool | None:
 
 
 def tick_items(question: str, items: list, label, checked=False, rule: str | None = None,
-               facts=None, later=None) -> list | None:
+               facts=None, later=None, hold: str | None = None) -> list | None:
     """One checkbox list of `items`, each shown as `label(item)` (text or
     prompt_toolkit tokens) and ticked at first when `checked` - a bool, or a
     function of the item. Returns the ticked items in their order, None when
@@ -286,8 +289,13 @@ def tick_items(question: str, items: list, label, checked=False, rule: str | Non
     automation rule `rule` is on, and those `facts(item)` (a dict of
     constants.AUTOMATION_QUESTIONS[rule]'s facts) make one of the owner's
     rules hold for. `later(item)`: the Question (done_checks) kept for the
-    owner about an item not picked (all of them on a cancel)."""
-    picked = _tick(question, items, label, checked, rule, facts)
+    owner about an item not picked (all of them on a cancel). `hold`: the
+    fact whose items start unticked and which only a rule of the owner's
+    naming it takes."""
+    if hold is not None:
+        ticked = checked if callable(checked) else lambda _item: checked
+        checked = lambda item: ticked(item) and not facts(item).get(hold)  # noqa: E731
+    picked = _tick(question, items, label, checked, rule, facts, hold)
     if later is not None:
         chosen = {id(item) for item in picked or ()}
         leave_for_later(_with_facts(later(item), facts(item) if facts else None, rule)
@@ -307,7 +315,7 @@ def _with_facts(question, facts: dict | None, rule: str | None):
     return question
 
 
-def _tick(question, items, label, checked, rule, facts) -> list | None:
+def _tick(question, items, label, checked, rule, facts, hold=None) -> list | None:
     is_checked = checked if callable(checked) else lambda _item: checked
     taken = _unattended.get()
     if taken is not None:
@@ -329,7 +337,7 @@ def _tick(question, items, label, checked, rule, facts) -> list | None:
         picked = []
         for item in items:
             item_facts = facts(item) if facts else None
-            by = _taken_by(rule, item_facts, is_checked(item))
+            by = _taken_by(rule, item_facts, is_checked(item), hold)
             if by is not None:
                 picked.append(item)
                 taken.append(_report(decision_log.plain(label(item)), by, rule, item_facts, item))

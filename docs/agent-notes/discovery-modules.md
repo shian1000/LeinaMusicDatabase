@@ -276,8 +276,8 @@ the songs are on their album rows) fills only empty fields:
   pages again. Who gives one: MusicBrainz (the earliest date among the hits' releases of the
   picked release group - the picked edition may be a remaster, and the search hit has no
   `first-release-date`), the Spotify API (`album.release_date`), Spotify's track page (its
-  `release-date`, the one Years reads too). iTunes doesn't: it has no `get_release_year()`, and its
-  `releaseDate` is often a reissue's.
+  `release-date`, the one Years reads too). iTunes' (`releaseDate`) is only held against the song
+  (`_doubt()`, below), never saved: iTunes takes no part in Years, and it is often a reissue's.
 - **Type and ids** go onto the album row, never for "Singles" (its one-song row isn't the release
   the source named). Never `ALBUM_TYPE_SINGLE`: a source's single is a release titled after the
   song, stored as an ordinary album, while single-type rows are what title matching skips.
@@ -922,6 +922,28 @@ hits before a "Various Artists" one: a film soundtrack is typed Album + Soundtra
 Compilation, so it passes the filter, and MusicBrainz listed "Windkracht 10 Soundtrack" ahead of
 "Victory" on Daan's "Housewife" - and otherwise ranks EP over Single, earliest first (rule and reason in its docstring; pinned by
 `tests/test_music_brainz_fetcher.py`).
+
+**Which hits it chooses from** (2026-12-25, 34 of 101 new songs had a wrong album or year).
+`_search_album()` first asks for recordings on official albums, the live ones left out by their
+comment (`_ON_OFFICIAL_ALBUMS`), 100 hits in one request: a famous song has hundreds of hits, nearly
+all concerts and compilations, so its own album wasn't among the first 25 ("The Final Countdown" got
+"War of Kings", "Paranoid" "Mob Rules"). That settles most songs; else the plain 25 (an EP, a single,
+a soundtrack), then 25 without live ones. Never `NOT secondarytype:live`: it drops every recording any
+of whose releases is live, the studio one too. A hit whose comment says live or re-recorded
+(`_OTHER_TAKE_COMMENT_RE`) is skipped, unless the title asked is a live version's. A "Various Artists"
+Album counts only as a soundtrack - any other is a sampler nobody typed Compilation; "Promo Only"
+releases, which MusicBrainz credits otherwise, are in `blacklist.txt`. Measured on 48 songs: 46 right
+in 84 requests, before 35 in 141.
+
+**Every module's album goes through the manager's checks** (`discoveries_manager`):
+- an edition's title becomes the album's (`_album_without_edition()`, `text_utils.without_edition()`:
+  "90125 (Deluxe Version)", "Falco 3 25th Anniversary Edition"), unless the artist's songs are stored on
+  that edition; the edition's ids are dropped then, its tracklist and track number kept;
+- `_doubt()`: a live release for a song that is no version, or an album out long after the song
+  (`year_after_the_song()`, one MusicBrainz request), is only a guess - the next modules are asked, and if
+  none knows better it waits in the "unsure album" review, never saved unattended. The answer is
+  remembered (`AlbumMatch.year_held`), so `_save_album_details()` doesn't ask again. Not caught: a live
+  release neither its title, its track nor its year gives away (Spotify's "Montreal 1983" for "Let's Dance").
 
 **An album's tracklist must hold a song music.db has on the album.**
 `_album_groups()` (Fetch albums / Fill incomplete albums, no stored release group) searches by

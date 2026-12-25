@@ -9,6 +9,7 @@ from utils.common.text_utils import (
     title_resembles,
     resembles_across_scripts,
     remove_brackets,
+    without_edition,
 )
 from utils.discoveries.discovery_result import (AlbumTrack, DiscoveryResult, GenreDiscoveryResult,
                                                 LanguageDiscoveryResult, LyricsDiscoveryResult,
@@ -31,6 +32,7 @@ from config.constants import (
     MUSICBRAINZ_REISSUE_AFTER_YEARS,
     SINGLES_ALBUM,
     SPELLING_CHECK_THRESHOLD,
+    VERSION_LIVE,
 )
 from datetime import datetime
 import ast
@@ -48,7 +50,7 @@ from utils.database.genres import canonical_genre, clean_genres, is_known_genre
 from utils.common.artist_credits import propose_artist_split, split_synonyms
 from utils.common.script_utils import cyrillic_search_variant, has_non_latin
 from utils.common.romanize import suggest_latin
-from utils.common.version_names import read_version
+from utils.common.version_names import read_version, reads_as_version, version_needing_own_release
 from utils.common.language_names import written_otherwise
 from config.constants import MULTI_ARTIST_MAIN_SEPARATOR
 from collections import defaultdict
@@ -220,7 +222,7 @@ def _validate_result(result, queried_artist: str, queried_title: str, module_nam
     if not isinstance(album, str) or not album.strip():
         flog(f"[{module_name}] returned an empty/non-string album, discarding")
         return None
-    album = album.strip()
+    album = _album_without_edition(album.strip(), queried_artist)
 
     if is_blacklisted_album(album, queried_artist):
         flog(f"[{module_name}] returned blacklisted album '{album}', discarding")
@@ -230,6 +232,18 @@ def _validate_result(result, queried_artist: str, queried_title: str, module_nam
     # that resembles what we searched for. This is the check that catches a
     # module confidently returning data for the wrong song.
     return album if _match_resembles(result, queried_artist, queried_title, module_name, credited_artists) else None
+
+
+def _album_without_edition(album: str, artist: str) -> str:
+    """The album a later edition's title stands for (without_edition()):
+    Spotify gave "Outlandos D'Amour (Remastered 2003)" and "90125 (Deluxe
+    Version)" (2026-12-25) - unless the artist's songs are stored on that
+    edition, which would otherwise be split in two."""
+    plain = without_edition(album)
+    if plain == album:
+        return album
+    from utils.database.albums import artist_has_album
+    return album if artist_has_album(artist, album) else plain
 
 
 def _match_resembles(result, queried_artist: str, queried_title: str, module_name: str,
@@ -259,7 +273,9 @@ class AlbumMatch:
     (matched_title: the recording or track it was found by; matched_artist:
     the release's or track's artist, None when the module can't tell - a
     cover's album is saved unasked only with it, lookup_fits_version()).
-    source: the module's id (None for a fallback)."""
+    source: the module's id (None for a fallback). doubt: why the manager
+    made it one to review (_doubt()). year_held: its year was held against
+    the song's first release already (year_after_the_song())."""
     album: str
     track_number: int | None = None
     disc_number: int | None = None
@@ -272,6 +288,8 @@ class AlbumMatch:
     matched_title: str | None = None
     release_kind: str | None = None
     matched_artist: str | None = None
+    doubt: str | None = None
+    year_held: bool = False
 
 
 def _call_module(module, module_id: str, module_name: str, artist: str, title: str,
@@ -311,7 +329,8 @@ def _call_module_match(module, module_id: str, module_name: str, artist: str, ti
         if year is not None:
             flog(f"[{module_name}] returned implausible release year '{year}' with the album, discarding it")
         year = None
-    ids = result.album_ids if isinstance(result.album_ids, dict) else {}
+    # Another edition's ids aren't the album's (its first tracks are)
+    ids = result.album_ids if album == result.album.strip() and isinstance(result.album_ids, dict) else {}
     return AlbumMatch(album, _positive_int(result.track_number), _positive_int(result.disc_number),
                       result.load_tracks if callable(result.load_tracks) else None,
                       result.needs_review is True, year,
@@ -462,6 +481,26 @@ def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: s
     return queries
 
 
+def _doubt(song, match: AlbumMatch, modules) -> str | None:
+    """Why an album found for `song` is only a guess, None when it isn't: a
+    live release for a song that is no version ("In the Flesh - Live"), or
+    one out long after the song (year_after_the_song(), one MusicBrainz
+    request: "S&M", 1999, for "Enter Sandman", 1991; iTunes' "Furthermore",
+    2024, for a 1987 single) - a reissue of the right album at best. Its year
+    is dropped then."""
+    if version_needing_own_release(song) or read_version(song.title):
+        return None
+    track = read_version(match.matched_title)
+    if (match.release_kind == VERSION_LIVE or reads_as_version(match.album, VERSION_LIVE)
+            or track is not None and track.kind == VERSION_LIVE):
+        return "a live release"
+    match.year_held = True
+    if year_after_the_song(match.year, song.artist.name, song.title, modules, source=match.source):
+        year, match.year = match.year, None
+        return f"out in {year}, long after the song"
+    return None
+
+
 def discover_album_name(song, modules):
     """The album discover_album() finds, as text."""
     match = discover_album(song, modules)
@@ -488,7 +527,7 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
     alt_script_title = cyrillic_search_variant(son_cln, [art_full, alb or "", *synonyms])
     queries = _search_queries(art_full, son_full, synonyms, multi_label,
                               [alt_script_title, _latin_search_title(song, son_cln)])
-    unsure = None  # the first needs_review find, used only if nothing better turns up
+    unsure = None  # the first needs_review or doubtful (_doubt()) find, used only if nothing better turns up
 
     for module_id, module_name, module in modules:
         print(f"Looking in {module_name} module")
@@ -498,6 +537,9 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
             match = _call_module_match(module, module_id, module_name, artist, title, credited)
             if match:
                 break
+        if match and not match.needs_review and (doubt := _doubt(song, match, modules)):
+            mlog(f"{module_name}: {match.album} is {doubt}, asking the other modules")
+            match.needs_review, match.doubt = True, doubt
         if match and match.needs_review:
             unsure = unsure or match
         elif match:

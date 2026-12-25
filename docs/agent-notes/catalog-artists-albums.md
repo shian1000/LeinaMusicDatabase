@@ -100,7 +100,10 @@ discovery-modules note); a compilation is never filled (`is_compilation()`: Musi
 secondary type sets `albums.type` over an earlier "album" - read through the fetcher's
 `_secondary_types()`, since its JSON says "secondary-types" and musicbrainzngs
 "secondary-type-list"; a song has one album, so its new songs would get the compilation for
-good, 2026-12-08), "Fetch albums" only warns (one whose changes nobody ticked waits in the pending questions, asked again by the step
+good, 2026-12-08) - and one only its title gives away ("The Reader's Digest Favourites From The Classics",
+typed Album, added 21 songs), with one song of it here at most, starts unticked and waits for the owner: fact
+`may_be_compilation` (`text_utils.looks_like_compilation()`), which `prompts.tick_items(hold=)` keeps from every
+rule not naming it; a title alone never refuses an album ("Mellow Gold"; 2026-12-25) -, "Fetch albums" only warns (one whose changes nobody ticked waits in the pending questions, asked again by the step
 once answered "again" there). `inbox_album_requests.py` reads
 Leina Radio's `album_requests` (a "[album]" line of a song list file): never decided by the
 automatic pass, the review asks them before the songs to add (fetch / correct / reject / skip),
@@ -124,7 +127,10 @@ share stay NULL for Manage database → "Resolve albums with several artists"
 (`utils/ui/album_resolution_review.py`), which first offers to merge one artist spelt twice and
 to fix swapped artist/title songs (`artist_identity.py`), the usual reason a title looks shared. The exception: a soundtrack's song newly credited to its
 performer stays on the album, which becomes a various artists' one (`_keeps_current_album()`,
-"GTA 2 OST", 2026-12-22). Rules, the "Singles" one-song albums, stable ids:
+"GTA 2 OST", 2026-12-22). A song just looked up gets a row of its artist's own when MusicBrainz has the album as
+that artist's and the title put it on an artist-less row or on none (`give_own_album()`: R.E.M.'s "Green",
+2026-12-25) - not from the row of that very release group, nor from songs sharing an artist with it; the artist's
+own row wins over an artist-less one for later songs too. Rules, the "Singles" one-song albums, stable ids:
 `docs/data-model.md`.
 
 ## `artist_splitting.py`
@@ -133,4 +139,6 @@ performer stays on the album, which becomes a various artists' one (`_keeps_curr
 splitting a joined name ("A feat. B", "A x B") into separate artists, always behind the
 `review_artist_splits()` batch review (Manage database → "Split joined artist names", and at the
 end of every `run_import_batch()` for the artists it created); rejected names are marked done
-in checks.db (by artist id). Schema and split rules: `docs/data-model.md`.
+in checks.db (by artist id). A part is an existing artist by exactly its name, synonym or Latin form; by a longer
+name ("Jala" = "Jala Brat") only when that artist shares a song with another part - "Wings" became "Wings of
+Desire" (2026-12-25). Schema and split rules: `docs/data-model.md`.

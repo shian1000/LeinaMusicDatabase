@@ -134,7 +134,7 @@ def test_find_track_reports_the_place_on_the_album_and_its_id():
 
     assert (result.track_number, result.disc_number) == (11, None)  # one disc: NULL = 1
     assert result.album_ids == {"itunes_collection_id": 1486262969}
-    assert result.year is None  # iTunes takes no part in Years, its dates are often a reissue's
+    assert result.year == 2019  # to hold the album against the song; never saved, iTunes takes no part in Years
 
 
 def test_find_track_reports_the_disc_of_a_release_of_several():

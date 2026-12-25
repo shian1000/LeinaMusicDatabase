@@ -204,7 +204,7 @@ default afterwards (song / artist commands below) or answer it next time.
 ### The answer's output
 
 `results`: per case `status` (`done`, `added` with `song_id` and `new_song`, `settled` with
-`song_id` - a `same_as` answer -, `left_out`, `rejected`, `skipped`, `error`) and what changed (`youtube_video_id` before / after,
+`song_id` - a `same_as` answer -, `left_out` (`why` says what the import said), `rejected`, `skipped`, `error`) and what changed (`youtube_video_id` before / after,
 `additional_videos`, a field's `before` / `after`, the old artist). `files`:
 `moved_to_processed`, `left_in_review`, `rejected_unreadable`. `import`: the song ids added and
 found. `unknown_cases`, `followups`, `taken_by_rules`.
@@ -218,7 +218,7 @@ show`'s fields) or the artist.
 | --- | --- |
 | `song show <id>` | Every field: artists with roles, album / album_id / track, year, language, genre, kind, Latin title, other titles, links, additional videos, cover, version, project. |
 | `song find <words...>` | The editor's search ("name": every word in the artist or the title; `song find "Vulfpeck" "Dean Town"`), `--limit`. |
-| `song set <id> <field> <value>` | `title`, `album`, `year`, `language` (`edit_db_entry()`), `genre` (`set_song_genre()`, one spelling per genre), `other_titles` (";"-separated), `title_latin`, `youtube` (link / id, or `N/A`), `music_video`, `spotify`, `version` (a kind - `live`, `remix`, ... - with `--label` and `--of <original id>` / `--of none`; the title loses its marker as in the editor), `covered_title`, `translated` (`yes` / `no`, covers only). `--clear` empties album (with album_id, track and disc number), year, genre, other titles, Latin title, links, version, covered title. |
+| `song set <id> <field> <value>` | `title`, `album`, `year`, `language` (`edit_db_entry()`), `genre` (`set_song_genre()`, one spelling per genre), `other_titles` (";"-separated), `title_latin`, `youtube` (link / id, or `N/A`), `music_video`, `spotify`, `version` (a kind - `live`, `remix`, ... - with `--label` and `--of <original id>` / `--of none`; the title loses its marker as in the editor), `covered_title`, `translated` (`yes` / `no`, covers only), `project` (a project the dictionary has, by any of its spellings; `not_found` lists them). `--clear` empties album (with album_id, track and disc number), year, genre, other titles, Latin title, links, version, covered title, project. |
 | `song artist <id> "<name>"` | Credit the song to another artist, never renaming the shared row (`set_primary_artist()`): the one artist going by that name (its name or Latin form), `--id <artist id>`, or `--new`. Several of that name, or none: refused with the `candidates` / `similar` ones. `--old-artist-role main\|feat\|none` is needed when that artist is already on the song; `--emptied keep\|merge\|delete` for the old artist left without songs (default keep). |
 | `song kind <id> song\|full_album` | `set_song_kind()` (a full album without an album gets its title as one). |
 | `song cover <id> --artist "<name>\|<id>"` | `set_covered_artist()` (a name: that artist, a new one when none); `--none` = no cover of an artist; `--title "<original>"` (`-` = none); `--translated yes\|no`. |

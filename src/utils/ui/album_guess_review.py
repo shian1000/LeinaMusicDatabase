@@ -1,6 +1,6 @@
 """End of Fill missing data -> Albums: the albums only an unsure source knew
 (Google's "first album" of a recording, maybe a compilation: "Folk Hit Maraton
-4"), in one checkbox list. Nothing is ticked: the caller saves only the ones
+4", or a live / much later release, AlbumMatch.doubt), in one checkbox list. Nothing is ticked: the caller saves only the ones
 the owner picks. tick_album_pairs() is that list, shared by the other reviews
 at the end of Albums (swapped names, soundtrack guesses, covers'
 albums - review_cover_albums()). None of them has a rule: unattended,
@@ -41,11 +41,16 @@ def tick_album_pairs(found: list, notes: list[str], question: str, nothing: str,
 def review_album_guesses(found: list) -> list:
     """Ask about these (song, AlbumMatch) pairs. Returns the pairs ticked; the
     caller saves their albums and commits."""
-    return tick_album_pairs(found, [f"{len(found)} song(s) with an album only Google knew",
-                                    "Google names the first release it knows a recording from, which may be a compilation.",
+    def album(pair):
+        doubt = getattr(pair[1], "doubt", None)
+        return f"{pair[1].album} ({doubt})" if doubt else pair[1].album
+
+    return tick_album_pairs(found, [f"{len(found)} song(s) with an unsure album",
+                                    "Google names the first release it knows a recording from, which may be a "
+                                    "compilation; a live or much later release is rarely the song's own album.",
                                     "Ticked: the album is saved.",
                                     "Unticked: the song stays without an album."],
-                            "Save which albums?", "None of these albums saved.")
+                            "Save which albums?", "None of these albums saved.", album=album)
 
 
 def review_cover_albums(found: list) -> list:

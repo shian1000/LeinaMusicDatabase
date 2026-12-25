@@ -300,12 +300,14 @@ def test_a_part_named_as_the_start_of_an_existing_artist_is_that_artist(session)
     assert session.query(Artist).filter_by(name="Jala").count() == 0
 
 
-def test_a_longer_name_match_without_a_shared_song_is_existing_but_not_preselected(session):
-    buba = _artist_with_song(session, "Buba Corelli", "Solo")
-    jala = _artist_with_song(session, "Jala Brat", "Solo 2")
-    joined = _artist_with_song(session, "Buba Corelli & Jala", "Mrzim te")
+def test_a_longer_name_without_a_shared_song_is_another_artist(session):
+    # "Paul McCartney & Wings": "Wings" became "Wings of Desire" (2026-12-25)
+    paul = _artist_with_song(session, "Paul McCartney", "Solo")
+    _artist_with_song(session, "Wings of Desire", "Angels")
+    joined = _artist_with_song(session, "Paul McCartney & Wings", "Letting Go")
     [candidate] = split.find_split_candidates(session, [joined])
-    assert candidate.existing["Jala"] is jala and not candidate.preselected
+    assert candidate.existing == {"Paul McCartney": paul} and not candidate.preselected
+    assert [a.name for a in split.apply_artist_split(session, candidate)] == ["Paul McCartney", "Wings"]
 
 
 def test_several_longer_names_need_the_shared_song_and_a_word_boundary(session):

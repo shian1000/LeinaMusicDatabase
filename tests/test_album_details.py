@@ -20,7 +20,7 @@ sys.path.insert(0, str(repo_root / "src"))
 import menu.main_menu  # noqa: F401,E402  (import order, see AGENTS.md)
 from config.constants import SINGLES_ALBUM  # noqa: E402
 from utils.database.albums import register_album_sync  # noqa: E402
-from utils.database.datatables import Album, Artist, Base, Song  # noqa: E402
+from utils.database.datatables import AdditionalSongArtist, Album, Artist, Base, Song  # noqa: E402
 from utils.discoveries import discoveries_manager as dm  # noqa: E402
 from utils.discoveries.discovery_result import AlbumTrack, DiscoveryResult  # noqa: E402
 
@@ -259,3 +259,70 @@ def test_a_requested_songs_bracket_naming_the_album_found_leaves_its_title(sessi
     fill_albums.fill_missing_albums([song])
 
     assert (song.title, song.album) == (expected, "Empathy")
+
+
+# ==================== an album title of several artists (2026-12-25) ====================
+
+def _by(session, name, title, album, **fields):
+    song = Song(title=title, artist=Artist(name=name), album=album, **fields)
+    session.add(song)
+    session.flush()
+    return song
+
+
+def test_an_artists_own_album_leaves_the_row_of_other_artists_with_the_title(session):
+    # R.E.M.'s "Green" went onto Robohands' and Hiroshi Yoshimura's row and took its year
+    shared = Album(title="Green", type="compilation", year=2018, musicbrainz_release_group_id="rg-robohands")
+    session.add(shared)
+    session.flush()
+    other = _by(session, "Robohands", "Green", "Green", year=2018)
+    song = _by(session, "R.E.M.", "Turn You Inside-Out", "Green")
+    assert song.album_entry is shared
+
+    fill_albums._save_album_details([(song, _match("Green", year=1988))])
+    session.flush()
+
+    assert song.album_entry is not shared and other.album_entry is shared
+    assert (song.album_entry.artist, song.year, song.album_entry.year) == (song.artist, 1988, 1988)
+    assert song.album_entry.musicbrainz_release_group_id == "rg-1"
+    assert (shared.year, shared.artist_id) == (2018, None)
+    # The artist's next song goes to its own row too
+    another = Song(title="Orange Crush", artist=song.artist, album="Green")
+    session.add(another)
+    session.flush()
+    assert another.album_entry is song.album_entry
+
+
+def test_an_album_title_another_artist_has_gets_a_row_of_its_own(session):
+    first = _by(session, "J Majik", "Crazy World", "Crazy World", year=2007)
+    song = _by(session, "Scorpions", "Wind of Change", "Crazy World")
+    assert song.album_entry is None
+
+    fill_albums._save_album_details([(song, _match("Crazy World", year=1990))])
+
+    assert song.album_entry not in (None, first.album_entry) and song.album_entry.artist is song.artist
+
+
+@pytest.mark.parametrize("shared_id, credited, match", [
+    ("rg-1", False, {}),                                            # that very release
+    (None, True, {}),                                               # an album made together
+    (None, False, {"album_type": "soundtrack"}),
+    (None, False, {"album_ids": {"spotify_album_id": "x"}}),        # nobody says whose the album is
+])
+def test_a_shared_album_stays_one_row(session, shared_id, credited, match):
+    shared = Album(title="Watch the Throne", musicbrainz_release_group_id=shared_id)
+    session.add(shared)
+    session.flush()
+    other = _by(session, "JAY-Z", "Otis", "Watch the Throne")
+    song = _by(session, "Kanye West", "No Church in the Wild", "Watch the Throne")
+    if credited:
+        session.add(AdditionalSongArtist(song_id=other.id, artist_id=song.artist_id, role="main"))
+        session.flush()
+        session.expire(other)
+
+    found = _match("Watch the Throne")
+    for field, value in match.items():
+        setattr(found, field, value)
+    fill_albums._save_album_details([(song, found)])
+
+    assert song.album_entry is shared

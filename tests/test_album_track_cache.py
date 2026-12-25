@@ -18,7 +18,8 @@ import menu.main_menu  # noqa: F401,E402  (import order, see AGENTS.md)
 from utils.discoveries import discoveries_manager as dm  # noqa: E402
 from utils.discoveries.discovery_result import AlbumTrack, DiscoveryResult  # noqa: E402
 
-LAIN = "Lain: The Wired World (Remastered)"
+EDITION = "Lain: The Wired World (Remastered)"
+LAIN = "Lain: The Wired World"  # as the manager gives it (without_edition())
 LAIN_TRACKS = [
     AlbumTrack("Akira (REMASTERED)", 2, None, "Serial Experiments, Maurizio Gambardella, Matteo Tundo"),
     AlbumTrack("Dust Of Harmonies (REMASTERED)", 7, None, "Serial Experiments, Maurizio Gambardella, Matteo Tundo"),
@@ -60,7 +61,7 @@ class _Fetcher:
         self.queries.append((artist, title))
         if title not in self.known:
             return None
-        return DiscoveryResult(album=LAIN, matched_title=f"{title} (REMASTERED)", matched_artist=artist,
+        return DiscoveryResult(album=EDITION, matched_title=f"{title} (REMASTERED)", matched_artist=artist,
                                track_number=7, load_tracks=self._load)
 
     def _load(self):

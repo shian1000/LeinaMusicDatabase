@@ -708,8 +708,10 @@ def answer(path: str, fill_missing=None) -> dict:
                 _check_corrections(asked, True)
             elif kind != "album_request" and asked:
                 review._check(asked, kind.replace("_", " ") + "(s)")
-            for case in asked:
+            for i, case in enumerate(asked, 1):
                 if kind == "song_request":
+                    # Each may ask yt-dlp and MusicBrainz; to stderr, as every message
+                    print(f"[{i}/{len(asked)}] {case.latest.artist} - {case.latest.title}")
                     ir.load_case_checks([case], INBOX_CHECK_MAX_AGE_HOURS)
                     lookups.suggest(case)
                 answered(kind, case, lambda given, case=case: apply[kind](case, given))
@@ -734,7 +736,8 @@ def answer(path: str, fill_missing=None) -> dict:
                     item["song_id"] = added_as.get("song_id")
                     item["new_song"] = added_as.get("song_id") in imported.get("added", [])
                 else:
-                    item["why"] = "the import left it out - it stays to be resolved"
+                    item["why"] = (f"the import left it out{f': {case.left_out}' if case.left_out else ''}"
+                                   " - it stays to be resolved")
         submit_global_database_session()
 
         moved, left = ir.finish_request_files(requests, all_cases)

@@ -283,9 +283,10 @@ YOUTUBE_TITLE_JUNK_MARKER_WORDS = [
 # Acoustic Live Video)". "From" was a marker word once: "(from “Chess”)",
 # "(WHERE ARE YOU FROM?)" are titles or the work a song is from. A "Mix" too
 # ("Kiss & Cry (2007 MIX)" lost its bracket as a year's, while read_version()
-# reads a remix, 2026-12-18) - not "Original Mix", which is junk
+# reads a remix, 2026-12-18) - not "Original Mix", which is junk - and a TV
+# performance: "(Top Of The Pops, 1977)" is another recording, no year (2026-12-25)
 VERSION_MARKER_RE = re.compile(
-    r"\b(?:Live|Cover|Remix|Acoustic|Extended|Club Edit|Unplugged|Demo|Instrumental|(?<!original )Mix)\b",
+    r"\b(?:Live|Cover|Remix|Acoustic|Extended|Club Edit|Unplugged|Demo|Instrumental|Top of the Pops|(?<!original )Mix)\b",
     re.IGNORECASE)
 _YOUTUBE_TITLE_JUNK_MARKER_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(w) for w in YOUTUBE_TITLE_JUNK_MARKER_WORDS) + r")\b",

@@ -1697,6 +1697,98 @@ def test_known_at_channel_start_needs_an_affix_or_a_quoted_title(env):
     assert rd.known_at_channel_start("Miki Matsubara", matcher) is None
 
 
+def test_videos_with_a_title_naming_no_song_are_requests_of_their_own(env):
+    # Three Rick and Morty videos read as "Official Soundtrack" were one case (2026-12-25)
+    session = env["session"]
+    known = _add(session, "Rick and Morty", "Official Soundtrack")
+    row = {"artist": "Rick and Morty", "title": "Official Soundtrack"}
+    rejected, waiting = _real_cases(env, [{**row, "youtube_video_id": f"rickmorty0{i}"} for i in (1, 2)])
+    assert rejected.key == "song:rick and morty|official soundtrack|rickmorty01" and rejected.pending
+    rj.reject_song_request(session, rejected)
+    session.commit()
+
+    first, second = _real_cases(env, [], name="again.db")
+    assert (first.status, second.pending) == (rc.REJECTED_BEFORE, True)
+    [item] = rj.rejected_requests(session)
+    assert (item.key, len(item.rows)) == (rejected.key, 1)
+    # Without a video the names are all there is
+    [named] = [c for c in _real_cases(env, [row], name="named.db") if not c.youtube_video_ids]
+    assert named.existing.id == known.id
+
+
+def test_a_generic_titles_decision_saved_under_its_names_still_counts(env):
+    session = env["session"]
+    session.add(RejectedSongRequest(artist="Rick and Morty", title="Official Soundtrack",
+                                    youtube_video_id="rickmorty01", rejected_at="2026-12-25"))
+    session.commit()
+    [item] = rj.rejected_requests(session, {"song:rick and morty|official soundtrack": {
+        "decision": rc.REJECT, "artist": "Rick and Morty", "title": "Official Soundtrack"}})
+    assert item.entry is not None and len(item.rows) == 1
+
+
+@pytest.mark.parametrize("title, generic", [
+    ("Official Soundtrack", True), ("OST", True), ("Original Motion Picture Soundtrack", True),
+    ("Official Music Video", True), ("The Soundtrack", True),
+    ("Score", False), ("Motion Picture Soundtrack", False), ("Official", False), ("Video", False),
+    ("Audio", False), ("Video Killed the Radio Star", False), (None, False),
+])
+def test_is_generic_title(title, generic):
+    assert rc.is_generic_title(title) is generic
+
+
+def test_a_stored_version_the_request_doesnt_name_isnt_preselected(env):
+    session = env["session"]
+    song = _add(session, "Alphaville", "Big in Japan")
+    song.version_kind, song.version_label = "extended", "Extended 12'' Version"
+    session.commit()
+
+    plain, extended = _real_cases(env, [
+        {"artist": "Alphaville", "title": title, "youtube_video_id": f"biginjapan{i}"}
+        for i, title in enumerate(["BIG IN JAPAN", "Big in Japan (Extended Version)"])])
+
+    assert plain.possible[0].id == song.id and "Extended 12" in plain.possible_doubt
+    assert not rs.possible_doubt(extended, song, rs.ArtistNames(session), fetch=False)
+
+
+def test_a_part_numbered_otherwise_is_offered(env):
+    session = env["session"]
+    _add(session, "Jean‐Michel Jarre", "Oxygène (Part 4)", "Oxygène, Part IV", "Oxygène, Part V")
+    cases = _real_cases(env, [{"artist": "Jean‐Michel Jarre", "title": f"Oxygene, Pt. {n}",
+                               "youtube_video_id": f"oxygene000{n}"} for n in (4, 5, 6)])
+    assert [case.possible and case.possible[0].title for case in cases] == [
+        "Oxygène (Part 4)", "Oxygène, Part V", None]
+    assert all(case.pending for case in cases)
+
+
+def test_a_channels_glued_name_is_no_spelling_of_the_artist(env):
+    matcher = RealLocalSongMatcher(env["session"])
+    assert rd.channel_spelling_reading("David A. Stewart", "DaveStewartVEVO", matcher) is None
+    assert rd.channel_spelling_reading("David A. Stewart", "Dave Stewart", matcher) == "Dave Stewart"
+
+
+def test_a_works_name_before_a_known_artist_is_no_title(env):
+    session = env["session"]
+    _add(session, "ISLAND", "Octopus")
+    matcher = RealLocalSongMatcher(session)
+    assert rd.suggested_artist_title("Crash Twinsanity Soundtrack", "Twinsanity Island", matcher) is None
+    assert rd.suggested_artist_title("sonka1965", "Octopus Island", matcher) == ("ISLAND", "Octopus")
+
+
+def test_an_album_before_the_requests_title_isnt_the_song(env):
+    session = env["session"]
+    album_song = _add(session, "Michael Jackson", "Thriller")
+    row = {"title": "Thriller - Wanna Be Startin' Somethin'", "artist": "Michael Jackson",
+           "youtube_video_id": "wannabe0001"}
+    [case] = _real_cases(env, [row])
+    assert case.status != rc.ALREADY_IN_DATABASE
+
+    song = Song(title="Wanna Be Startin' Somethin'", artist=album_song.artist)
+    session.add(song)
+    session.commit()
+    [case] = _real_cases(env, [row])
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
+
+
 def test_an_artist_and_title_halves_of_one_title_settle_as_that_song(env):
     session = env["session"]
     song = _add(session, "Ленинград", "В Питере — пить")

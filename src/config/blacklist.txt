@@ -178,3 +178,5 @@ najlepšie
 karaoke
 # A karaoke video game's song list, a plain Album there too (Dido - "White Flag" on "SingStar Party")
 singstar
+# A DJ promo series, plain Albums on MusicBrainz (Haddaway - "What Is Love" on "Promo Only: Mainstream Club, July 1993")
+promo only

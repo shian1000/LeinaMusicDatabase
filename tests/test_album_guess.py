@@ -153,3 +153,88 @@ def test_the_list_offers_the_album_with_nothing_ticked(session, run_fill):
     assert song.album is None
     assert [choice.checked for choice in run.listed] == [False]
     assert GUESS in "".join(text for _, text in run.listed[0].title)
+
+
+# ==================== live, late and later editions' albums (2026-12-25) ====================
+
+def _found(album, year=None, matched_title=None, first=None, asked=None, **details):
+    """A module's answer, and MusicBrainz knowing the song since `first`."""
+    def first_appearance_year(artist, title):
+        if asked is not None:
+            asked.append(title)
+        return first
+    return [("other", "Other", SimpleNamespace(get_album_name=lambda artist, title: DiscoveryResult(
+                album=album, matched_title=matched_title or title, matched_artist=artist, year=year, **details))),
+            ("musicbrainz", "MusicBrainz", SimpleNamespace(get_album_name=lambda artist, title: None,
+                                                           first_appearance_year=first_appearance_year))]
+
+
+@pytest.mark.parametrize("artist, title, album, year, matched, first", [
+    ("Metallica", "Enter Sandman", "S&M", 1999, None, 1991),
+    ("The Outfield", "Your Love", "Furthermore", 2024, None, 1985),
+    ("Roger Waters", "Comfortably Numb", "In the Flesh", 2000, "Comfortably Numb - Live", 1979),
+    ("David Bowie", "Let's Dance", "Montreal 1983 (Live)", 1983, None, 1983),
+])
+def test_a_live_or_much_later_album_is_only_a_guess(session, artist, title, album, year, matched, first):
+    match = dm.discover_album(_song(session, title, artist), _found(album, year, matched, first))
+    assert match.needs_review and match.doubt
+
+
+def test_another_modules_album_wins_over_a_much_later_one(session):
+    modules = _found("S&M", 1999, first=1991)
+    modules.append(("third", "Third", _module("Metallica")))
+    match = dm.discover_album(_song(session, "Enter Sandman", "Metallica"), modules)
+    assert (match.album, match.needs_review) == ("Metallica", False)
+
+
+def test_a_live_version_keeps_a_live_and_later_album_unasked(session):
+    song = _song(session, "Enter Sandman", "Metallica")
+    song.version_kind = "live"
+    match = dm.discover_album(song, _found("S&M", 1999, "Enter Sandman - Live", first=1991))
+    assert (match.album, match.needs_review, match.year) == ("S&M", False, 1999)
+
+
+def test_the_year_is_held_against_the_song_once(session, monkeypatch):
+    asked = []
+    song = _song(session, "By the Way", "Red Hot Chili Peppers")
+    modules = _found("By the Way", 2002, first=2002, asked=asked)
+    match = dm.discover_album(song, modules)
+    song.album = match.album
+    monkeypatch.setattr(fill_albums, "require_global_database_sessions", lambda: (session, None))
+    monkeypatch.setattr(fill_albums, "enabled_module_ids", lambda kind: {"other"})
+    monkeypatch.setattr(fill_albums, "edit_db_entry", lambda song, field, value: setattr(song, field, int(value)))
+
+    fill_albums._save_album_details([(song, match)], modules)
+
+    assert (song.year, asked) == (2002, ["By the Way"])
+
+
+@pytest.mark.parametrize("given, album", [
+    ("90125 (Deluxe Version)", "90125"),
+    ("Outlandos D'Amour (Remastered 2003)", "Outlandos D'Amour"),
+    ("By the Way (Deluxe Edition)", "By the Way"),
+    ("I Love Rock 'N' Roll (Expanded Edition)", "I Love Rock 'N' Roll"),
+    ("Falco 3 25th Anniversary Edition", "Falco 3"),
+    ("Deluxe EP", "Deluxe EP"),
+    ("Remastered", "Remastered"),
+    ("The Fame Monster (Side A)", "The Fame Monster (Side A)"),
+])
+def test_an_editions_title_is_the_albums(session, given, album):
+    match = dm.discover_album(_song(session, "Song", "Artist"),
+                              _found(given, track_number=14, album_ids={"spotify_album_id": "x"}))
+    assert match.album == album
+    # The edition's id isn't the album's
+    assert (match.track_number, match.album_ids) == (14, {"spotify_album_id": "x"} if given == album else {})
+
+
+def test_an_edition_the_artist_has_is_kept(session, monkeypatch):
+    from utils.database import albums
+    monkeypatch.setattr(albums, "artist_has_album", lambda artist, title: title == "90125 (Deluxe Version)")
+    assert dm.discover_album(_song(session, "Song", "Yes"), _found("90125 (Deluxe Version)")).album == (
+        "90125 (Deluxe Version)")
+
+
+def test_a_promo_samplers_album_is_refused(session):
+    match = dm.discover_album(_song(session, "What Is Love", "Haddaway"),
+                              _found("Promo Only: Mainstream Club, July 1993"))
+    assert match is None

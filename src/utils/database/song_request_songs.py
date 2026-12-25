@@ -24,6 +24,7 @@ from utils.common.artist_credits import propose_artist_split, strip_feat_credits
 from utils.common.debug import flog
 from utils.common.normalizer import name_key, normalize
 from utils.common.text_utils import (
+    name_numbers,
     remove_brackets,
     scaled_similarity_threshold,
     similarity,
@@ -42,6 +43,7 @@ from utils.database.song_request_case import (
     description_credits,
     fetched_video_infos,
     is_generic_channel_artist,
+    is_generic_title,
     song_artist_name,
     video_channel,
     video_info,
@@ -173,22 +175,27 @@ def _names_another_version(case: SongRequestCase, song: Song):
     "Best Version Ever" may be a title), so "While My Guitar Gently Weeps
     [Love Version]" found the 1968 song and got its video (2026-12-03) - such
     a request goes to the owner instead."""
-    from utils.database.song_kinds import sure_version
-
     if getattr(song, "version_kind", None) or read_version(song.title):
         return None
+    return next(_named_versions(song, [case.latest.title, *(s[1] for s in case.suggestions)]), None)
+
+
+def _named_versions(song: Song, titles):
+    """The versions `titles` name, as read_version() readings."""
+    from utils.database.song_kinds import sure_version
+
     stored = normalize(song.title or "")
-    for title in (case.latest.title, *(s[1] for s in case.suggestions)):
+    for title in titles:
         if reading := read_version(title):
-            return reading
+            yield reading
+            continue
         # A marker run on after the song's title ("... Like Mine 1976 Extended
         # Meow Mix", 2026-12-18), which read_version() can't cut
         asked = normalize(title or "")
         if stored and asked.startswith(stored + " ") \
                 and (reading := read_version(f"{song.title} ({asked[len(stored):].strip()})")) \
                 and sure_version(reading):
-            return reading
-    return None
+            yield reading
 
 
 def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetch: bool) -> str | None:
@@ -197,7 +204,9 @@ def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetc
     artist looks like a real one (_performer_named()) or it names a version
     the song isn't - "Nullizmatyka - Chyba ją znałem [Live Session]" was
     offered the studio song first (2026-12-18), the owner added the live
-    one. None when nothing doubts it."""
+    one - or, the other way, the song is a version the request doesn't name:
+    "Big in Japan" was offered the "Extended 12'' Version" (2026-12-25).
+    None when nothing doubts it."""
     from config.constants import VERSION_LIVE
     if other := another_artist_named(case, song, names, fetch):
         return f'the request names another artist, "{other}"'
@@ -211,11 +220,21 @@ def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetc
         # Kaśka Sochacka - samoloty (Live ...)": its video's title has it
         version = next((v for info in ([video_info(case)] if fetch else fetched_video_infos(case))
                         if (v := read_version((info or {}).get("title")))), None)
+    if version is None and song.version_kind and not any(
+            v.kind == song.version_kind for v in _named_versions(song, _version_texts(case))):
+        return f'the song is a version, "{song.version_label or song.version_kind}", which the request doesn\'t name'
     if version is not None:
         kind = "live version" if version.kind == VERSION_LIVE else f"version ({version.kind})"
         return (f'the request names a {kind}, "{version.label or version.kind}"; this is the '
                 + ("studio song" if version.kind == VERSION_LIVE else "original"))
     return None
+
+
+def _version_texts(case: SongRequestCase) -> list:
+    """The titles that may name the request's version: as asked, as read and
+    its video's already fetched."""
+    return [case.latest.title, *(title for _, title in case.suggestions),
+            *((info or {}).get("title") for info in fetched_video_infos(case))]
 
 
 def _artists_first_name(case: SongRequestCase, song: Song) -> bool:
@@ -235,26 +254,30 @@ def _artists_first_name(case: SongRequestCase, song: Song) -> bool:
 
 def _song_by_names(case: SongRequestCase, matcher) -> tuple | None:
     """(song, the reading of the request that found it), or None."""
+    from utils.discoveries.import_engine import dashed_title
+
     metadata = case.metadata()
-    readings = [case.metadata(*suggestion) for suggestion in case.suggestions]
+    # Names saying only what the upload is ("Official Soundtrack") are no song's when the video tells
+    unnamed = bool(case.youtube_video_ids)
+    readings = [case.metadata(*suggestion) for suggestion in case.suggestions
+                if not (unnamed and is_generic_title(suggestion[1]))]
     for reading in readings:
         song = matcher.match(reading)
         if song is not None:
             return song, reading
-    if is_generic_channel_artist(metadata.artist) or not metadata.artist:
+    if is_generic_channel_artist(metadata.artist) or not metadata.artist \
+            or (unnamed and is_generic_title(case.latest.title)):
         return _without_request_junk(readings, matcher)
     readings.append(metadata)
     song = matcher.match(metadata)
     # The phone cut the artist off a video title at its first dash, so a
     # second one may start a description: "K. Pronko" / "Jestes Lekiem Na
-    # Cale Zlo - a great Polish song". Not when it names a version ("- Live"),
-    # a project or a cover, which the title alone would lose
-    # a title made only of junk ("(HQ)") is None once cleaned
-    title_part = (TITLE_ARTIST_SEPARATOR.split(metadata.title, maxsplit=1)[0]
-                  if metadata.title else metadata.title)
-    if song is None and title_part != metadata.title and not (
-            read_version(metadata.title) or metadata.project or metadata.is_cover):
-        song = matcher.match(metadata.copy_with(title=title_part))
+    # Cale Zlo - a great Polish song" - or the title itself, which the matcher
+    # tried ("Thriller - Wanna Be Startin' Somethin'"). Not when it names a
+    # version ("- Live"), a project or a cover, which the title alone would lose
+    dashed = dashed_title(metadata.title)
+    if song is None and dashed and dashed[2] and not (metadata.project or metadata.is_cover):
+        song = matcher.match(metadata.copy_with(title=dashed[0]))
     if song is None:
         # Known artists written side by side, "Fisz Emade": the song of one
         # of them - when only one has it
@@ -657,15 +680,19 @@ def _artist_with_quoted_title(artist: str | None, matcher) -> tuple | None:
 
 def _title_variants(title: str, asked_artist: str | None, reading_artist: str) -> list[tuple[str, str]]:
     """(title, how it was read) to look a reading's song up by, as asked
-    first: the part before a " - ", without a leading track number, each
+    first: the part after or before a " - " (dashed_title()), without a leading track number, each
     bracket's text ("[Kono Yubi Tomare]": a Latin title), and joined with
     the request's own artist when that is the stored title's other half
     ("L'homme armé" / "The Armed Man - Karl Jenkins": Karl Jenkins' "L'homme
     armé - The Armed Man")."""
+    from utils.discoveries.import_engine import dashed_title
+
     variants = [(title, "")]
-    head = split_outside_brackets(TITLE_ARTIST_SEPARATOR, title)[0].strip()
-    if head and head != title:
-        variants.append((head, f'the part before " - " ("{head}")'))
+    if dashed := dashed_title(title):
+        head, last, about_upload = dashed
+        variants.append((last, f'the part after " - " ("{last}")'))
+        if about_upload:
+            variants.append((head, f'the part before " - " ("{head}")'))
     if (bare := _LEADING_NUMBER_RE.sub("", title)) != title and bare.strip():
         variants.append((bare.strip(), "without the track number"))
     for bracket in BRACKETED.findall(title):
@@ -1334,7 +1361,9 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
     normalize()d name, Latin form and synonyms), is exactly (normalized) the
     title of one of `known`'s songs: CeZik's "Ona tańczy dla mnie (jazz cover)
     by CeZik" is its #382 "Ona tańczy dla mnie", a cover of Weekend
-    (2026-12-09: the review offered to add it again). None for none or
+    (2026-12-09: the review offered to add it again). Else the same with the
+    part numbered otherwise (_part_key()): "Oxygene, Pt. 4" is "Oxygène
+    (Part 4)" before "Oxygène, Part IV" (2026-12-25). None for none or
     several."""
     from utils.common.cover_names import read_cover
     from utils.database.latin_names import song_titles
@@ -1349,12 +1378,30 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
             break
     if not key:
         return None
-    songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or []
-                              if key in {normalize(t) for t in song_titles(s)}])
+    why = f'with a cover credit or "by {known.name}" added'
+    for by in (normalize, _part_key, lambda text: _part_key(text, numerals=True)):
+        songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or []
+                                  if by(key) in {by(t) for t in song_titles(s)}])
+        if songs:
+            break
+        why = "with the part written otherwise"
     if len(songs) != 1:
         return None
-    return songs[0], (f'{known.name}\'s song "{songs[0].title}" - the request\'s title is it '
-                      f'with a cover credit or "by {known.name}" added')
+    return songs[0], f'{known.name}\'s song "{songs[0].title}" - the request\'s title is it {why}'
+
+
+_PART_RE = re.compile(r"\b(?:pt|part)\s+(\d+|[ivx]+)\b")
+
+
+def _part_key(title: str | None, numerals: bool = False) -> str:
+    """normalize() with "Pt." as "Part" - with `numerals`, "Part IV" as "Part
+    4" too."""
+    def part(match):
+        number = match[1]
+        if numerals and not number.isdigit():
+            number = "1" if number == "i" else (name_numbers(number.upper()) or [number])[0]
+        return f"part {number}"
+    return _PART_RE.sub(part, normalize(title or ""))
 
 
 def related_artist_names(a: str | None, b: str | None) -> bool:
