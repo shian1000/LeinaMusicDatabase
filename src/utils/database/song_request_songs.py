@@ -11,6 +11,7 @@ from pathlib import Path
 from config.constants import (
     ARTIST_JOINING_WORDS,
     GENERIC_TOPIC_CHANNELS,
+    SONG_REQUEST_DOUBTED_LENGTH_DIFF_S,
     SONG_REQUEST_FAR_LENGTH_RATIO,
     SONG_REQUEST_JOINED_TITLE_MIN_CHARS,
     SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S,
@@ -19,10 +20,12 @@ from config.constants import (
     SONG_REQUEST_RESEMBLING_TITLE_MIN_RATIO,
     SONG_REQUEST_SELF_TITLED_MIN_SIMILARITY,
     SPELLING_CHECK_THRESHOLD,
+    UPLOAD_TAIL_WORDS,
 )
 from utils.common.artist_credits import propose_artist_split, strip_feat_credits
 from utils.common.debug import flog
 from utils.common.normalizer import name_key, normalize
+from utils.common.project_names import song_project_name
 from utils.common.text_utils import (
     name_numbers,
     remove_brackets,
@@ -53,6 +56,7 @@ from utils.database.song_request_readings import (
     BRACKETED,
     CLIP_WORDS,
     COMPILATION_ARTIST_RE,
+    SUGGESTED_FROM_DESCRIPTION,
     TITLE_ARTIST_SEPARATOR,
     channel_base_name,
     credits_only,
@@ -79,7 +83,7 @@ def song_in_database(session, case: SongRequestCase, matcher, files: "LibraryFil
     if (doubt := _unsure_match(session, case, reading, song, files)) is None:
         return song
     case.possible = song, f'{song_artist_name(song)}\'s "{song.title}" - found by the request\'s names'
-    case.possible_doubt = doubt
+    case.possible_doubt = doubt or None
     return None
 
 
@@ -92,13 +96,17 @@ def _unsure_match(session, case: SongRequestCase, reading, song: Song, files: "L
     street take "When We Split Up (Vilnius Temperature (-9 °C)", "MIUOSH,
     SMOLIK, NOSPR - Wizje feat. Piotr Rogucki" Miuosh's "Wizje" with others):
     - only the song's title has a bracket saying something (_unasked_bracket());
-    - the request credits an artist the song doesn't (_uncredited_artist());
+    - the request credits an artist the song doesn't (_uncredited_artist()) -
+      "" (offered first, not settled) when only its video's description does,
+      which lists co-writers too ("Resist and Disorder", 2026-12-26);
     - the names aren't the very same and the request's length is far from
       every known one of the song (_length_far_off()). Never the length alone:
       a clip or a radio edit is the same song."""
     if (bracket := _unasked_bracket(case, reading, song)) is not None:
         return f'only its title says "({bracket})"'
     if (name := _uncredited_artist(reading, song)) is not None:
+        if case.suggested_from == SUGGESTED_FROM_DESCRIPTION:
+            return ""
         return f'the request also credits "{name}"'
     from utils.database.latin_names import song_titles
     from utils.discoveries.import_engine import _artist_names
@@ -152,10 +160,12 @@ def _uncredited_artist(reading, song: Song) -> str | None:
                  and not any(same(key, known) for known in credited)), None)
 
 
-def _length_far_off(session, case: SongRequestCase, song: Song, files: "LibraryFiles") -> str | None:
+def _length_far_off(session, case: SongRequestCase, song: Song, files: "LibraryFiles",
+                    at_least_s: int | None = None) -> str | None:
     """How far the request's length is from the nearest known one of `song`
     (its videos', its library files'), when it is far for a clip or an edit
-    of one recording: SONG_REQUEST_FAR_LENGTH_RATIO of the longer or more."""
+    of one recording: SONG_REQUEST_FAR_LENGTH_RATIO of the longer or more, or
+    more than `at_least_s`."""
     from utils.database.video_durations import stored_video_durations
 
     known = [*stored_video_durations(session, [song.youtube_video_id, *additional_video_ids(session, song.id)]).values(),
@@ -164,7 +174,8 @@ def _length_far_off(session, case: SongRequestCase, song: Song, files: "LibraryF
     if not case.duration_s or not known:
         return None
     near = min(known, key=lambda length: abs(length - case.duration_s))
-    if abs(near - case.duration_s) < SONG_REQUEST_FAR_LENGTH_RATIO * max(near, case.duration_s):
+    apart = abs(near - case.duration_s)
+    if apart <= at_least_s if at_least_s else apart < SONG_REQUEST_FAR_LENGTH_RATIO * max(near, case.duration_s):
         return None
     return f"the request lasts {case.duration_s} s, the song {near} s"
 
@@ -199,15 +210,17 @@ def _named_versions(song: Song, titles):
             yield reading
 
 
-def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetch: bool) -> str | None:
+def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetch: bool,
+                   files: "LibraryFiles | None" = None) -> str | None:
     """Why the song a request may be (case.possible) isn't pre-selected: the
     request names another performer (another_artist_named()), its unknown
     artist looks like a real one (_performer_named()) or it names a version
     the song isn't - "Nullizmatyka - Chyba ją znałem [Live Session]" was
     offered the studio song first (2026-12-18), the owner added the live
     one - or, the other way, the song is a version the request doesn't name:
-    "Big in Japan" was offered the "Extended 12'' Version" (2026-12-25).
-    None when nothing doubts it."""
+    "Big in Japan" was offered the "Extended 12'' Version" (2026-12-25). Last,
+    it may be another recording (_another_recording()). None when nothing
+    doubts it."""
     from config.constants import VERSION_LIVE
     if other := another_artist_named(case, song, names, fetch):
         return f'the request names another artist, "{other}"'
@@ -228,7 +241,20 @@ def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetc
         kind = "live version" if version.kind == VERSION_LIVE else f"version ({version.kind})"
         return (f'the request names a {kind}, "{version.label or version.kind}"; this is the '
                 + ("studio song" if version.kind == VERSION_LIVE else "original"))
-    return None
+    return _another_recording(case, song, files)
+
+
+def _another_recording(case: SongRequestCase, song: Song, files: "LibraryFiles | None") -> str | None:
+    """Why the request may be another recording than `song`, though no version
+    is named: the song is a project's the request doesn't name (#3825, "Jak
+    dobrze" of Męskie Granie, was offered first for the studio one,
+    2026-12-26) or, given `files`, its length is more than
+    SONG_REQUEST_DOUBTED_LENGTH_DIFF_S from every known one of the song."""
+    texts = [normalize(t or "") for t in (case.latest.artist, *_version_texts(case))]
+    project = song_project_name(song)
+    if project and not any(normalize(project) in text for text in texts):
+        return f'the song is a recording of "{project}", which the request doesn\'t name'
+    return _length_far_off(files.session, case, song, files, SONG_REQUEST_DOUBTED_LENGTH_DIFF_S) if files else None
 
 
 def _version_texts(case: SongRequestCase) -> list:
@@ -671,7 +697,7 @@ _ARTIST_QUOTED_TITLE_RE = re.compile(r"^(?P<name>[^'‘’\"“”„«»]+?)\s+
 # which strip_track_number_prefix() leaves ("1979" stays a title)
 _LEADING_NUMBER_RE = re.compile(r"^\d{1,3}\s+(?=\D)")
 # How many words a title may run on past a stored title it starts with for
-# that to be upload junk, not a longer title ("Love" isn't "Love Me Do")
+# that to be maybe upload junk, not a longer title ("Love" isn't "Love Me Do")
 _JUNK_TAIL_MIN_WORDS = 3
 
 
@@ -710,22 +736,17 @@ def _title_variants(title: str, asked_artist: str | None, reading_artist: str) -
     return variants
 
 
-def _junk_tail_only(title: str, song: Song) -> bool:
-    """Whether `song` isn't just a stored title `title` starts with and runs
-    on past by a word or two (LocalSongMatcher._title_prefix()'s loose
-    reading: "Love" for "Love Me Do") - such a tail must be
-    _JUNK_TAIL_MIN_WORDS words or more, upload junk ("Tubthumping Officiel
-    official Soundtrack World Cup 98")."""
+def _title_tail(title: str, song: Song) -> list[str]:
+    """The words `title` runs on by past the song's title it starts with
+    (LocalSongMatcher._title_prefix()'s loose reading) - none when it is that
+    title, or one that only resembles it."""
     from utils.database.latin_names import song_titles
     from utils.discoveries.import_engine import _title_core
 
     wanted = _title_core(title)
-    for stored in filter(None, map(_title_core, song_titles(song))):
-        if wanted == stored or not wanted.startswith(stored + " "):
-            return True
-        if len(wanted[len(stored):].split()) >= _JUNK_TAIL_MIN_WORDS:
-            return True
-    return False
+    tails = [wanted[len(stored):].split() for stored in filter(None, map(_title_core, song_titles(song)))
+             if wanted == stored or wanted.startswith(stored + " ")]
+    return min(tails, key=len, default=[])
 
 
 def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
@@ -733,8 +754,10 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
     song" question reads it (LocalSongMatcher.match_similar() with its title
     guesses: a similar title, "Cum On Feel The Noize" / "Cum on Feel Noize",
     or one it starts with before upload junk, "Tubthumping Officiel official
-    ..."), by its known artist, a reading's (case.suggestions: a known artist
-    named inside the title) or the artist field's own quoted title
+    ..."; a tail with none of UPLOAD_TAIL_WORDS nor of the version's label may
+    be the title's: "Звезда" for "Звезда по имени Солнце" is doubted,
+    2026-12-26), by its known artist, a reading's (case.suggestions: a known
+    artist named inside the title) or the artist field's own quoted title
     (_artist_with_quoted_title()), each title also read as _title_variants()
     gives it. A title naming a live performance (read_version(): "(Live
     session)", "- Eurovision 2009") is looked up without it - the same song,
@@ -772,8 +795,11 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
         for variant, how in _title_variants(title, report.artist, entry.artist):
             wanted = entry.copy_with(title=variant)
             song = matcher.match(wanted) or matcher.match_similar(wanted, title_guesses=True)
-            if song is None or not _junk_tail_only(variant, song):
+            tail = _title_tail(variant, song) if song is not None else []
+            if song is None or 0 < len(tail) < _JUNK_TAIL_MIN_WORDS:
                 continue
+            if tail and not {*UPLOAD_TAIL_WORDS, *normalize(song.version_label or "").split()} & {*tail}:
+                case.possible_doubt = f'the request\'s title goes on: "{" ".join(tail)}"'
             read = f", read as {how}" if how else ""
             return song, (f'{song_artist_name(song)}\'s "{song.title}" - the request\'s title read loosely'
                           f'{read}{live}')
@@ -1055,31 +1081,37 @@ def named_artist_song(case: SongRequestCase, names: ArtistNames, titles: "TitleI
     latin_chunks = {}
     found = {}
     first = words.index(_SEGMENT_BREAK) if case.latest.artist and _SEGMENT_BREAK in words else 0
-    for start, end, artist in spans:
-        rest = [w for i, w in enumerate(words[:first]) if not start <= i < end]
-        if end <= first and len(rest) == 1 and rest[0].isalpha() and rest[0] not in _EDGE_JUNK_WORDS:
-            continue  # a first name more: "Carlos Santana" isn't Santana (related_artist_names())
-        # The artist's name wherever it stands is no title: "Cave Story" in
-        # "Cave Story Remastered Soundtrack"
-        named = [(a, b) for a, b, other in spans if other.id == artist.id]
-        others = {other.id for _, _, other in spans if other.id != artist.id}
-        for song in getattr(artist, "songs", None) or []:
-            if (is_full_album(song) and not whole_album) or not _fits_version(song, wanted) \
-                    or (cover and not is_cover(song) and (not covered or name_key(artist.name) in covered)):
-                continue
-            if cover and getattr(song, "covered_artist_id", None) in others and song.id not in found:
-                # Its cover of another artist named, whatever its title: "Baldur's
-                # Gate II + Dark Alliance - Acoustic Guitar Cover (with TABs)" on
-                # Guitars & Dragons' channel is its "Acoustic Guitar Medley"
-                found[song.id] = (song, (0, False, end - start))
-            for title in song_titles(song):
-                for phrase, exact in _title_phrases(title, chunks, latin_chunks):
-                    for at in _find_phrase(words, phrase, (start, end)):
-                        if any(a <= at and at + len(phrase) <= b for a, b in named):
-                            continue
-                        score = (len(phrase), exact, end - start)
-                        if score > found.get(song.id, (None, ()))[1]:
-                            found[song.id] = (song, score)
+    # Then the songs the named artists are only credited on: "Kojey" / "Water
+    # with Mahalia & Swindle" is Kojey Radical's "Water" (2026-12-26)
+    for credited in (False, True):
+        if found:
+            break
+        for start, end, artist in spans:
+            rest = [w for i, w in enumerate(words[:first]) if not start <= i < end]
+            if end <= first and len(rest) == 1 and rest[0].isalpha() and rest[0] not in _EDGE_JUNK_WORDS:
+                continue  # a first name more: "Carlos Santana" isn't Santana (related_artist_names())
+            # The artist's name wherever it stands is no title: "Cave Story" in
+            # "Cave Story Remastered Soundtrack"
+            named = [(a, b) for a, b, other in spans if other.id == artist.id]
+            others = {other.id for _, _, other in spans if other.id != artist.id}
+            for song in ([link.song for link in getattr(artist, "additional_song_links", None) or []] if credited
+                         else getattr(artist, "songs", None) or []):
+                if (is_full_album(song) and not whole_album) or not _fits_version(song, wanted) \
+                        or (cover and not is_cover(song) and (not covered or name_key(artist.name) in covered)):
+                    continue
+                if cover and getattr(song, "covered_artist_id", None) in others and song.id not in found:
+                    # Its cover of another artist named, whatever its title: "Baldur's
+                    # Gate II + Dark Alliance - Acoustic Guitar Cover (with TABs)" on
+                    # Guitars & Dragons' channel is its "Acoustic Guitar Medley"
+                    found[song.id] = (song, (0, False, end - start))
+                for title in song_titles(song):
+                    for phrase, exact in _title_phrases(title, chunks, latin_chunks):
+                        for at in _find_phrase(words, phrase, (start, end)):
+                            if any(a <= at and at + len(phrase) <= b for a, b in named):
+                                continue
+                            score = (len(phrase), exact, end - start)
+                            if score > found.get(song.id, (None, ()))[1]:
+                                found[song.id] = (song, score)
     if not found:
         return _soundtrack_title_song(case, names, titles, wanted)
     ranked = sorted(found.values(), key=lambda pair: pair[1], reverse=True)
@@ -1119,8 +1151,8 @@ def _requested_performers_cover(case: SongRequestCase, tied: list, names: Artist
 
 def _title_phrases(title: str, chunks: set, latin_chunks: dict) -> list[tuple[list, bool]]:
     """(words, exact) a stored `title` may stand in a request's texts as -
-    one of `chunks` (_title_chunk_keys()): without its brackets, or with
-    them when nothing else is left ("? (Fragezeichen)"), each part of a
+    one of `chunks` (_title_chunk_keys()): without its brackets or with
+    their text ("? (Fragezeichen)", "특 (S-Class)" as "특 S-Class"), each part of a
     "<title> - <other title>" ("Barikadn - Barricades" is "Barikadn"), and
     in the other alphabet (script_utils.matching_key(): "Мінск-Менск" is
     "Minsk-Mensk"). `latin_chunks`: the chunks by their matching key, filled
@@ -1128,7 +1160,7 @@ def _title_phrases(title: str, chunks: set, latin_chunks: dict) -> list[tuple[li
     from utils.common.script_utils import matching_key
 
     whole = normalize(title)
-    keys = [normalize(remove_brackets(title) or "") or whole]
+    keys = [normalize(remove_brackets(title) or "") or whole, whole]
     parts = split_outside_brackets(TITLE_ARTIST_SEPARATOR, title)
     keys += [normalize(remove_brackets(p) or p) for p in parts] if len(parts) > 1 else []
     phrases = []
@@ -1285,7 +1317,7 @@ def offer_named_song(case: SongRequestCase, names: ArtistNames, titles: "TitleIn
     if files is not None:
         found = recording_as_long(case, found, files)
     case.possible = found
-    case.possible_doubt = possible_doubt(case, found[0], names, fetch=True)
+    case.possible_doubt = possible_doubt(case, found[0], names, fetch=True, files=files)
     drop_implausible_readings(case)
     return True
 
@@ -1299,7 +1331,8 @@ def video_titled_song(case: SongRequestCase, titles: "TitleIndex") -> tuple | No
     videos whose data this run has. None for none or several."""
     for info in known_video_infos(case):
         key = _core_title(info.get("title"))
-        songs = _kind_fits(case, titles.songs(key))
+        # "A Man's a Man for A' That Rabbie Burns" is stored without its "A"
+        songs = _kind_fits(case, titles.songs(key) or titles.songs(re.sub(r"^(?:the|an?) ", "", key)))
         if len(songs) == 1 and len(key) >= SONG_REQUEST_JOINED_TITLE_MIN_CHARS and len(key.split()) >= 3:
             return songs[0], f'the only song titled "{songs[0].title}", as its video\'s whole title'
     return None

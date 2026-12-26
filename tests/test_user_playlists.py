@@ -2085,6 +2085,18 @@ def test_trailing_year_in_the_tag_title_is_ignored(music_session):
     assert matcher.match_exact({"artist_name": "Fish Go Deep", "title": "The Cure & The Cause [Soundtrack] 2006r"}) is cure
     assert matcher.match_exact({"artist_name": "Fish Go Deep", "title": "The Cure & The Cause 2006 r."}) is cure
     assert _title_core("1979") == "1979"
+    # A year only in the database's title is part of it: New Order's "Blue
+    # Monday 1988" was found for "Blue Monday" (2026-12-26)
+    remake, original = (Song(title=t, artist=fish) for t in ("Blue Monday 1988", "Blue Monday"))
+    music_session.add(remake)
+    music_session.commit()
+    ask = {"artist_name": "Fish Go Deep", "title": "Blue Monday"}
+    assert LocalSongMatcher(music_session).match_exact(ask) is None
+    music_session.add(original)
+    music_session.commit()
+    matcher = LocalSongMatcher(music_session)
+    assert matcher.match_exact(ask) is original
+    assert matcher.match_exact({**ask, "title": "Blue Monday 1988 (Official Video)"}) is remake
 
 
 def test_leading_the_in_a_title_is_ignored(music_session):

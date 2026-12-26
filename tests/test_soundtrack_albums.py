@@ -485,3 +485,23 @@ def test_a_confirmed_soundtrack_goes_on_the_list_with_its_spellings(session):
     assert work.aliases == "Rick adn Morty, Rick Morty"
     assert session.query(SoundtrackWork).count() == 1
     assert list_album_work(session, ["Some Album"]) is None
+
+
+def test_a_longer_listed_work_isnt_the_shorter_one(session):
+    session.add_all(SoundtrackWork(name=name) for name in (
+        "Persona 5", "Persona 5 Strikers", "Ghost in the Shell", "Ghost in the Shell: Stand Alone Complex",
+        "Cave Story", "Cave Story Remastered"))
+    _song(session, "Atsushi Kitajoh", "Daredevil", "Persona 5 Strikers OST")
+    beneath = _song(session, "Lyn", "Beneath the Mask", "Persona 5 OST")
+    both = _song(session, "Lyn", "Axe to Grind", "Persona 5 & Persona 5 Strikers Best")
+    rise = _song(session, "Origa", "Rise", "Ghost in the Shell: Stand Alone Complex OST")
+    toroko = _song(session, "Daisuke Amaya", "Toroko's Theme", "Cave Story Remastered OST")
+    session.flush()
+    matcher = LocalSongMatcher(session)
+
+    assert matcher.match_work({"artist_name": "Persona 5", "title": "Daredevil"}) is None
+    assert matcher.match_work({"artist_name": "Persona 5", "title": "Beneath the Mask"}) is beneath
+    assert matcher.match_work({"artist_name": "Persona 5", "title": "Axe to Grind"}) is both
+    # A subtitle or a remaster is called by the work alone
+    assert matcher.match_work({"artist_name": "Ghost in the Shell", "title": "Rise"}) is rise
+    assert matcher.match_work({"artist_name": "Cave Story", "title": "Toroko's Theme"}) is toroko

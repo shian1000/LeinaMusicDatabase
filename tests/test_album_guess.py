@@ -182,6 +182,26 @@ def test_a_live_or_much_later_album_is_only_a_guess(session, artist, title, albu
     assert match.needs_review and match.doubt
 
 
+def test_a_title_like_a_compilations_is_only_a_guess_and_gives_no_year(session, monkeypatch):
+    from utils.database import albums
+    monkeypatch.setattr(albums, "artist_has_album", lambda artist, title: False)
+    # "40 Piosenek Danuty Rinn" (Spotify) and its 2015 were saved for a 1970s song (2026-12-26)
+    def found(**details):
+        return dm.discover_album(_song(session, "Tyle wdzięku", "Danuta Rinn"),
+                                 _found("40 Piosenek Danuty Rinn", 2015, **details))
+    guess = found()
+    assert (guess.needs_review, guess.doubt, guess.year) == (True, "maybe a compilation", None)
+    assert not found(album_type="album").needs_review  # MusicBrainz calls it an album
+
+
+def test_an_unsure_year_waits_for_a_sure_one():
+    def modules(*years):
+        return [(f"m{i}", f"M{i}", SimpleNamespace(get_release_year=lambda *a, y=y, **k: y)) for i, y in enumerate(years)]
+    unsure = dm.YearDiscoveryResult(year=2015, needs_review=True)
+    assert dm.discover_release_year_result("Danuta Rinn", "Tyle wdzięku", True, modules(unsure, 1974)).year == 1974
+    assert dm.discover_release_year_result("Danuta Rinn", "Tyle wdzięku", True, modules(unsure, None)) == unsure
+
+
 def test_another_modules_album_wins_over_a_much_later_one(session):
     modules = _found("S&M", 1999, first=1991)
     modules.append(("third", "Third", _module("Metallica")))
@@ -246,6 +266,45 @@ def test_a_year_is_unchecked_while_musicbrainz_doesnt_answer():
     modules[1][2].get_release_year = lambda artist, query, is_single: None
     result = dm.discover_release_year_result("Beastie Boys", "Girls", True, modules)
     assert (result.year, result.unchecked) == (2020, True)
+
+
+@pytest.mark.parametrize("title", ["Stayin' Alive", "Stayin' Alive (cover)"])  # the last-resort "Singles" too
+def test_no_album_is_saved_while_musicbrainz_doesnt_answer_its_own_lookup(session, run_fill, monkeypatch, title):
+    # Spotify's "Staying Alive (OST)" was saved, without a year to hold against the song (2026-12-25)
+    def busy(artist, title):
+        raise ConnectionError("503")
+    musicbrainz = SimpleNamespace(get_album_name=busy, first_appearance_year=lambda artist, title: None)
+    spotify = SimpleNamespace(get_album_name=lambda artist, title: DiscoveryResult(
+        album="Staying Alive (OST)", matched_title=title, matched_artist=artist, album_type="soundtrack"))
+    modules = [("musicbrainz", "MusicBrainz", musicbrainz), ("spotify", "Spotify", spotify)]
+    song, discover_album = _song(session, title, "Bee Gees"), dm.discover_album
+    run_fill([], [])
+    done, asked = [], []
+    monkeypatch.setattr(fill_albums, "discover_album", lambda *a: asked.append(a[0].title) or discover_album(*a))
+    monkeypatch.setattr(fill_albums, "load_discovery_modules", lambda: modules)
+    monkeypatch.setattr(fill_albums, "review_album_guesses", lambda guesses: pytest.fail("asked") if guesses else [])
+    monkeypatch.setattr(fill_albums, "mark_done", lambda step, ids: done.extend(ids))
+
+    fill_albums.fill_missing_albums([song])
+
+    assert (asked, song.album, song.year, done) == ([title] * 2, None, None, [])
+
+    musicbrainz.get_album_name = lambda artist, title: DiscoveryResult(album="Saturday Night Fever")
+    fill_albums.fill_missing_albums([song])
+    assert (song.album, done) == ("Saturday Night Fever", [song.id])
+
+
+def test_a_year_is_left_for_later_when_only_musicbrainzs_own_lookup_failed():
+    def busy(artist, query, is_single):
+        raise ConnectionError("503")
+    modules = _found("x", first=1986)
+    modules[1][2].get_release_year = busy
+    modules[0][2].get_release_year = lambda artist, query, is_single: None
+    result = dm.discover_release_year_result("Beastie Boys", "Girls", True, modules)
+    assert (result.year, result.unchecked) == (None, True)
+    modules[0][2].get_release_year = lambda artist, query, is_single: 1986  # held against the song: it was asked
+    result = dm.discover_release_year_result("Beastie Boys", "Girls", True, modules)
+    assert (result.year, result.unchecked) == (1986, False)
 
 
 def test_a_song_musicbrainz_didnt_answer_about_is_looked_up_again_at_the_end(session, run_fill, monkeypatch):

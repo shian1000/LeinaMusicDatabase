@@ -114,7 +114,7 @@ song of that title through when it isn't marked as a cover yet - a credit naming
 its own, titled without the marker, shown "Title (Marker)" (`version_names.title_with_version()`, also
 inside `title_with_cover()`, so in files too); `version_of` is the original when music.db has it, never
 another version. A marker is read by `utils/common/version_names.py` (`read_version()`; "Radio Edit",
-"Remastered", "Bonus track", "Studio Version", "(Squeaky) Clean" / "Censored" / "Explicit Version", "Director's Edit Version", "Album / Radio / Original (Club) Mix", a country's "UK Radio Edit" / "US Album Version" name a release, not a version - "Studio Mix" is a remix (another mix, 2026-12-20) - a dash-set one, "-2021 Remastered-", leaves
+"Remastered", "Bonus track", "Studio Version", "(Squeaky) Clean" / "Censored" / "Explicit Version", "Director's Edit Version", "Album / Radio / Original (Club) Mix", a country's "UK Radio Edit" / "US Album Version" name a release, not a version - "Studio Mix" is a remix (another mix, 2026-12-20), "Studio Version" also leaves the title (sanitize) - a dash-set one, "-2021 Remastered-", leaves
 every title, sanitize's `remaster_suffix` step, shared with `track_key()`; "slowed + reverb", "sped up",
 "nightcore" are remixes, and a halfwidth "ﾉ" sets a marker off like a dash; unbracketed only a trailing
 "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
@@ -122,7 +122,8 @@ stored ones through Manage database → "Find versions" (`utils/ui/version_revie
 marker; checks.db's "versions" marks), Song actions → "Set version" by hand; its
 pending questions carry the proposal and save it (`pending_review` saves `version`). The marker words
 (`_KIND_WORDS`, normalize()d: "akustinė versija" is "akustine versija") cover the catalog's
-languages, not only Polish and English (Lithuanian #9250 stayed a plain song until 2026-12-03);
+languages, "outtake" / "rough mix" ("other", `OUTTAKE_WORDS`, before "sessions"; a lone "rough" only in a bracket),
+not only Polish and English (Lithuanian #9250 stayed a plain song until 2026-12-03);
 a new word is measured on the catalog first, and changing them makes Find versions ask again
 about the songs passed over that read as a version now (`READING_RULES`). A contest's or a radio's take ("Eurovision Song
 Contest 2011", "BBC Session") is live; of several dashed suffixes the shortest naming a version is

@@ -17,7 +17,9 @@ in the name ("Nana - Kuroi Namida" is Anna Tsuchiya's). A listed name is a work 
 short; one only read from "<work> OST" albums needs two words ("Rio OST" / "Rio Reiser").
 `LocalSongMatcher.match_exact()` ends with `match_work()`: a work's entry (listed, of a two-word+
 "<work> OST" album - `matching_works()` -, or ending in "OST") is the one song of its title, any
-artist, whose album or artists name the work as whole words - so requests, folder playlists and
+artist, whose album or artists name the work as whole words, outside a longer listed work's name
+(`longer_works()`: "Persona 5 Strikers" isn't "Persona 5"; a "<work>: <subtitle>" or "<work>
+Remastered" is; Leina Radio has the same rule) - so requests, folder playlists and
 the library index find it; Albums' soundtrack guesses offer "<work> OST". A soundtrack the owner
 confirms goes on the list (`list_album_work()`: ticked in "Resolve soundtrack album names", or
 saved from Albums' soundtrack guesses; its other spellings as aliases). Seeded 2026-11-18 from
@@ -143,4 +145,6 @@ splitting a joined name ("A feat. B", "A x B") into separate artists, always beh
 end of every `run_import_batch()` for the artists it created); rejected names are marked done
 in checks.db (by artist id). A part is an existing artist by exactly its name, synonym or Latin form; by a longer
 name ("Jala" = "Jala Brat") only when that artist shares a song with another part - "Wings" became "Wings of
-Desire" (2026-12-25). Schema and split rules: `docs/data-model.md`.
+Desire" (2026-12-25). "X & the Y" / "X, The Y" is proposed only when both are artists already ("John
+Legend & The Roots", not "The Mamas & the Papas"), and "Jack & Jack" is one name wherever a credit is
+read (`_split_names()`). A new joined credit that is one part's synonym: `artist_of_joined_synonym()`, [import-pipeline.md](import-pipeline.md). Schema and split rules: `docs/data-model.md`.

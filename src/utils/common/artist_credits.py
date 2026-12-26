@@ -72,8 +72,15 @@ def _split_slashes(part: str) -> list[str]:
 
 
 def _split_names(text: str) -> list[str]:
+    parts = []
+    for part, separator in zip(_MAIN_SEPARATOR.split(text), ["", *_MAIN_SEPARATOR.findall(text)]):
+        # "Jack & Jack" is one duo's name: read as two, it credited an artist "Jack"
+        if separator.strip() == "&" and normalize(part) == normalize(parts[-1]):
+            parts[-1] += separator + part
+        else:
+            parts.append(part)
     names = []
-    for part in _MAIN_SEPARATOR.split(text):
+    for part in parts:
         names.extend(_split_slashes(part.strip()))
     return [n.strip(" )") for n in names if n.strip(" )")]
 

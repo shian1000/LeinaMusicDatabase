@@ -1480,6 +1480,10 @@ SONG_REQUEST_LIBRARY_FILE_MIN_CHARS = 7
 # A request found by names that aren't quite the song's own isn't settled by
 # itself when its length differs from every known one of the song by this much of the longer
 SONG_REQUEST_FAR_LENGTH_RATIO = 0.3
+# The song a request may be is offered but not pre-selected when their lengths
+# differ by more than this: 28 of the 380 past requests settled as a song whose
+# length is known (2026-12-26), most of them clips, edits and live takes
+SONG_REQUEST_DOUBTED_LENGTH_DIFF_S = 15
 # A request whose title is about as alike as this to its own (known)
 # artist's name, that artist having one song titled its own name ("Defekt
 # Muzgó" / "Defekt mózgu", the stored song titled like the band): offered

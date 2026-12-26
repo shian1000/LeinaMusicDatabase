@@ -180,7 +180,9 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
                          or video_titled_song(case, titles))
         case.possible = recording_as_long(case, case.possible, lookups.files)
         if case.possible is not None:
-            case.possible_doubt = possible_doubt(case, case.possible[0], names, fetch) or case.possible_doubt
+            # The length says less than a doubt already there: not compared then
+            files = None if case.possible_doubt else lookups.files
+            case.possible_doubt = possible_doubt(case, case.possible[0], names, fetch, files) or case.possible_doubt
         drop_implausible_readings(case)
     return list(cases.values())
 

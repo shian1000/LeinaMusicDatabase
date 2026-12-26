@@ -45,8 +45,12 @@ PLAIN_VERSION_WORDS = (r"version|ver|versio|versione|versao|wersj\w*|versij\w*|v
 # An arrangement is another recording, though of no kind of its own: "(Harp Arrangement)",
 # "(T. Stirnos aranžuotė)" (song_kinds.sure_version() keeps it apart from the original)
 ARRANGEMENT_WORDS = r"arrangement|aranz\w*|аранж\w*"
+# A take left off the record, as Leina Radio reads it too: "(Outtake)", "(Get Back Sessions
+# Outtake)", "(Rough Mix)", "(Rough)" - not "sessions" alone, nor "(Diamond in the Rough)"
+OUTTAKE_WORDS = r"outtakes?|roughs|rough (?:mix|mixes|cut|take|version)|(?<!. )rough(?!.)"
 # First match wins: "na żywo, akustycznie" is live, "Extended Orchestral Version" extended
 _KIND_WORDS = (
+    (VERSION_OTHER, OUTTAKE_WORDS),
     # A contest's or a radio's performance: "Eurovision Song Contest 2011", "BBC Session"
     # ("Eurovision Version" is its studio edit: a version, not live)
     (VERSION_LIVE, r"live|na zywo|koncert\w*|concert|eurovision song contest|eurovision \d{4}|sessions?"
@@ -130,9 +134,11 @@ def read_version(title: str | None) -> VersionReading | None:
         marker = title[dash.end():].strip(" ﾉ")
         if not _NO_BRACKETS_RE.match(marker):
             break
+        key = normalize(marker)
+        if key in ("rough", "roughs"):
+            break  # GFRIEND's song "Rough": the word alone is a marker only in a bracket
         if reading := _reading(title, dash.start(), len(title), marker):
             return reading
-        key = normalize(marker)
         if _SAME_RECORDING_RE.search(key) or _OTHER_CREDIT_RE.search(key):
             break  # "... - Radio Version" names the release: nothing further left is a marker
     if remix := _REMIX_BY_RE.search(title):

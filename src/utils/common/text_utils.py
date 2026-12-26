@@ -92,7 +92,8 @@ _TRUNCATE_AT_RE = re.compile(
     r"(?<!\w)(?:feat\b|ft\.|"
     # Polish guest credit, e.g. "Pochodnia - gościnnie Kasia Sienkiewicz"
     r"gościnnie\b|goscinnie\b)"
-    r"|&| и | i |, ",
+    # Not a piece's part: "Alone, Pt. II" cut to "Alone" got the first part's album (2026-12-26)
+    r"|&| и |(?<!part)(?<!pt\.) i |, (?!.*\b(?:pt|part)\b\.? *(?:\d|[ivx]+\b))",
     re.IGNORECASE,
 )
 
@@ -225,11 +226,21 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
         failed = failed or recordings is None
         slog(f"Fallback results count: {len(recordings or [])}")
 
+    best = recordings[0] if recordings else {}
+    mb_title = best.get("title", "")
+    try:
+        mb_artist = best["artist-credit"][0]["artist"]["name"]
+    except (KeyError, IndexError):
+        mb_artist = ""
+    title_sim = normalized_similarity(title, mb_title)
+    artist_sim = normalized_similarity(artist, mb_artist)
+
     # Nothing found while a query went unanswered (503s, a timeout) isn't
     # "no such recording": not cached, or a busy evening's 503s would stay
     # "not on MusicBrainz" for good (2026-11-25: AURORA's "Forgotten Love",
-    # 130 such entries)
-    if not recordings and failed:
+    # 130 such entries). Nor is another song the keyword query found: Oliver
+    # Mandić's "Neverne bebe" for "Neverne bebe - Da Bog da lažem"
+    if failed and min(title_sim, artist_sim) < threshold:
         unknown = {
             "input_artist": artist,
             "input_title": title,
@@ -256,19 +267,7 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
         mlog(f"[Spell check] '{artist}' - '{title}' -> {_spellcheck_outcome(not_found)}", 1)
         return not_found
 
-    best = recordings[0]
-
-    mb_title = best.get("title", "")
-    try:
-        mb_artist = best["artist-credit"][0]["artist"]["name"]
-    except (KeyError, IndexError):
-        mb_artist = ""
-
     mb_score = int(best.get("score", 0))
-
-    title_sim = normalized_similarity(title, mb_title)
-    artist_sim = normalized_similarity(artist, mb_artist)
-    
     slog(f"[MB RESULT] Score: {mb_score}")
     slog(f"  Title: input='{title}' ({central_normalize(title)}) vs MB='{mb_title}' ({central_normalize(mb_title)})")
     slog(f"  Artist: input='{artist}' ({central_normalize(artist)}) vs MB='{mb_artist}' ({central_normalize(mb_artist)})")
@@ -344,11 +343,12 @@ def is_blacklisted_album(title: str, artist: str | None = None) -> bool:
 
 
 # An album title saying it collects songs ("Pure Country Classics: The #1
-# Hits", "Number Ones", "The Reader's Digest Favourites From The Classics")
+# Hits", "Number Ones", "The Reader's Digest Favourites From The Classics",
+# "40 Piosenek Danuty Rinn")
 _COMPILATION_TITLE_RE = re.compile(
     r"\b(?:greatest hits|biggest hits|best of|the best|no\.?\s?1 hits|number ones|hits collection|the hits|classics|"
     r"collection|essential|anthology|definitive|gold|hit-?giganten|reader['‘’]?s digest|favou?rites|masterpieces|"
-    r"songbook|promo only)\b|#\s?1 hits\b", re.IGNORECASE)
+    r"songbook|promo only|\d+ (?:piosenek|hits))\b|#\s?1 hits\b", re.IGNORECASE)
 
 
 def looks_like_compilation(title: str | None) -> bool:

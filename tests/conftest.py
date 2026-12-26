@@ -2,6 +2,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -128,7 +129,8 @@ def no_musicbrainz_release_group_lookup(monkeypatch):
     # An album's year may ask MusicBrainz for its release group's own date
     # (_release_group_first_year()): never the real one in tests
     from utils.discoveries.discovery_modules import music_brainz_fetcher
-    monkeypatch.setattr(music_brainz_fetcher, "mb_get", lambda url, params, **kwargs: None)
+    monkeypatch.setattr(music_brainz_fetcher, "mb_get",
+                        lambda url, params, **kwargs: SimpleNamespace(json=lambda: {}))  # a group without a date
 
 
 @pytest.fixture(autouse=True)

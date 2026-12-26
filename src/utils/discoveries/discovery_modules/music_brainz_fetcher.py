@@ -3,8 +3,9 @@ from collections import defaultdict
 
 import musicbrainzngs
 from utils.common.debug import flog, slog
-from utils.common.text_utils import (edition_base_titles, is_blacklisted_album, looks_like_compilation,
-                                     names_a_later_edition, similarity, title_resembles)
+from utils.common.text_utils import (MUSICBRAINZ_UNREACHABLE, edition_base_titles, is_blacklisted_album,
+                                     looks_like_compilation, names_a_later_edition, similarity,
+                                     spelling_lookup_failed, title_resembles, truncate_at_word)
 from utils.common.normalizer import name_key, normalize
 from utils.common.script_utils import main_script
 from utils.database.genres import canonical_genre, genre_key, is_known_genre
@@ -31,6 +32,7 @@ from config.constants import (
     MUSICBRAINZ_VARIOUS_ARTISTS_ID,
     MUSICBRAINZ_WS_ROOT,
     SINGLES_ALBUM,
+    VERSION_DEMO,
     VERSION_LIVE,
     VERSION_REMIX,
 )
@@ -99,6 +101,7 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
     """_pick_release() plus the picked release entry itself (its id and the
     recording's place on it)."""
     first_appearances = _first_appearances(recordings)
+    song_out = first_appearances.get(normalize(title)) if title else None
 
     def counts(release, recording, reissues: bool) -> bool:
         group = release.get("release-group", {})
@@ -110,7 +113,12 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
         if (group.get("primary-type") == "Album" and _is_various_artists_release(release)
                 and ("Soundtrack" not in _secondary_types(group) or _is_yearly_sampler(release))):
             return False
-        return (_release_counts(release, recording, artist)
+        # A remix titled otherwise is first out on the soundtrack it was made for: the 2021
+        # "Fast & Furious 9" for The Prodigy's "Breathe" (1996). The song's date counts
+        if (song_out and _is_various_artists_release(release) and not _is_queried_song(recording, title)
+                and (_release_group_year(recordings, release) or 9999) > song_out):
+            return False
+        return (_release_counts(release, recording, artist, title)
                 and _is_reissue(release, recording, recordings, first_appearances) == reissues)
 
     # The earliest, not the first listed: Tajči's "Hajde da ludujemo" (1990)
@@ -233,6 +241,22 @@ def _track_position(release) -> tuple[int | None, int | None]:
     return None, None
 
 
+def _usual_edition(recordings, recording, release) -> dict:
+    """The release of `release`'s group whose place for the song most of the
+    group's releases among the hits have; on a tie one titled as the group,
+    then `release`. The first one listed may be a video's: "Livin' on a
+    Prayer" is 6th on "Slippery When Wet: The Videos", 3rd on the album."""
+    group = release.get("release-group", {})
+    editions = [release] + [other for hit in recordings if _is_queried_song(hit, recording.get("title"))
+                            for other in hit.get("release-list", [])
+                            if other is not release and other.get("status") != "Bootleg"
+                            and group.get("id") and other.get("release-group", {}).get("id") == group["id"]]
+    editions.sort(key=lambda edition: edition.get("title") != group.get("title"))
+    places = [(number, disc or 1) for number, disc in map(_track_position, editions)]
+    numbered = Counter(place for place in places if place[0])
+    return editions[places.index(numbered.most_common(1)[0][0])] if numbered else release
+
+
 def _tracks_loader(release):
     """A function fetching the release's whole tracklist (one more request),
     for the manager's album cache - None for a release that isn't an album or
@@ -321,16 +345,13 @@ _group_first_years: dict = {}
 
 def _release_group_first_year(group_id: str | None) -> int | None:
     """The year of the release group's own first-release-date (one request,
-    through mb_get(), once per group per run), None when it can't be had."""
+    once per group per run), None when it has none. Raises when MusicBrainz
+    doesn't answer: a later edition's year would be saved."""
     if not group_id:
         return None
     if group_id in _group_first_years:
         return _group_first_years[group_id]
-    response = mb_get(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {"fmt": "json"})
-    try:
-        year = _extract_year(response.json().get("first-release-date")) if response is not None else None
-    except ValueError:
-        return None
+    year = _extract_year(_mb_json(f"{MUSICBRAINZ_WS_ROOT}release-group/{group_id}", {}).get("first-release-date"))
     if year:
         _group_first_years[group_id] = year
     return year
@@ -352,7 +373,8 @@ def _album_year(recordings, recording, release, first_appearances) -> int | None
 
 def _album_result(title: str, recording, release, artist: str, recordings) -> DiscoveryResult:
     matched_title, matched_artist = _recording_title_artist(recording, artist)
-    track_number, disc_number = _track_position(release)
+    edition = _usual_edition(recordings, recording, release)
+    track_number, disc_number = _track_position(edition)
     group_id = release.get("release-group", {}).get("id")
     # A reissue's year isn't the song's; Years then asks for the album's own.
     # Unsure is enough here: Czesław Niemen's "Dziwny jest ten świat" (1967)
@@ -369,7 +391,7 @@ def _album_result(title: str, recording, release, artist: str, recordings) -> Di
         track_number = disc_number = None
     return DiscoveryResult(album=title, matched_title=matched_title, matched_artist=matched_artist,
                            track_number=track_number, disc_number=disc_number,
-                           load_tracks=None if original is not None else _tracks_loader(release),
+                           load_tracks=None if original is not None else _tracks_loader(edition),
                            year=year,
                            album_type=_album_type(release),
                            album_ids={"musicbrainz_release_group_id": group_id} if group_id else {},
@@ -509,17 +531,19 @@ _TECHNICAL_MIX_RE = re.compile(
     r"|^\s*(?:original\s+)?(?:mono|stereo)(?:\s+(?:version|mix|remaster(?:ed)?))?\s*$", re.IGNORECASE)
 
 
-def _release_counts(release, recording, artist: str | None) -> bool:
-    """Can `release` be the song's album or give its year? Not a compilation
-    or a live one, not someone else's."""
-    return _release_is_eligible(release, artist) and not _is_other_artists_release(release, recording)
+def _release_counts(release, recording, artist: str | None, title: str | None = None) -> bool:
+    """Can `release` be the album of the song `title` or give its year? Not a
+    compilation or a live one, not someone else's."""
+    return _release_is_eligible(release, artist, title) and not _is_other_artists_release(release, recording)
 
 
-# Release kinds that are never a song's own album or release
-_SKIPPED_SECONDARY_TYPES = ("Compilation", "Live", "Remix", "DJ-mix")
+# Release kinds that are never a song's own album or release. A demo tape is one only for a
+# song that is a demo itself: Rage Against the Machine's of 1991, titled as their first album,
+# was taken for its original edition (2026-12-26)
+_SKIPPED_SECONDARY_TYPES = ("Compilation", "Live", "Remix", "DJ-mix", "Demo")
 
 
-def _release_is_eligible(release, artist: str | None = None) -> bool:
+def _release_is_eligible(release, artist: str | None = None, title: str | None = None) -> bool:
     # Nobody's release: a concert recorded by a fan, Dido's "Life for Rent" pressed again
     if release.get("status") == "Bootleg":
         return False
@@ -529,16 +553,19 @@ def _release_is_eligible(release, artist: str | None = None) -> bool:
     # as the album of "Breakfast at Tiffanys")
     if not release_group.get("primary-type"):
         return False
-    if any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(release_group)):
+    if any(t in _SKIPPED_SECONDARY_TYPES and not (t == "Demo" and _names_version(title, VERSION_DEMO))
+           for t in _secondary_types(release_group)):
         return False
     return not is_blacklisted_album(_release_title(release), artist)
 
 
 def _spell_checked(artist: str, song: str) -> tuple[str, str]:
     """(artist, song) as check_spelling() corrects them, unchanged when it
-    found nothing."""
+    found nothing. Raises when MusicBrainz didn't answer it."""
     spell_check_result = check_spelling(artist, song)
     slog(spell_check_result)
+    if spelling_lookup_failed(spell_check_result):
+        raise musicbrainzngs.NetworkError(MUSICBRAINZ_UNREACHABLE)
     if spell_check_result["found"]:
         return spell_check_result["corrected_artist"], spell_check_result["corrected_title"]
     return artist, song
@@ -558,18 +585,62 @@ _ON_OFFICIAL_ALBUMS = " AND primarytype:album AND status:official" + _WITHOUT_LI
 _OTHER_TAKE_COMMENT_RE = re.compile(r"\blive\b|\bre\W?record", re.IGNORECASE)
 
 
-def _search_recordings(query: str, limit: int, title: str) -> tuple[list, int]:
-    """(the hits, how many MusicBrainz sent) - the hits without the live
-    recordings and re-recordings, unless `title` is a live version's: they
-    are titled as the studio one, only the disambiguation tells."""
-    hits = musicbrainzngs.search_recordings(query=query, limit=limit).get("recording-list", [])
-    return [r for r in hits if _names_live_version(title)
+def _is_credited(recording, artist: str) -> bool:
+    """Is `artist` among the recording's artists, by the manager's own check of
+    a match (scripts, joined names) or a MusicBrainz alias? The search takes
+    any name holding the words: Ruby Fruit Jungle's "Good Times" (1997) dated
+    Jungle's of 2022."""
+    from utils.discoveries.discoveries_manager import _matched_artist_resembles
+
+    credits = [c for c in recording.get("artist-credit") or [] if isinstance(c, dict)]
+    names = {recording.get("artist-credit-phrase")}
+    for credit in credits:
+        entity = credit.get("artist", {})
+        names |= {credit.get("name"), entity.get("name")}
+        if any(name_key(alias.get("alias")) == name_key(artist) != "" for alias in entity.get("alias-list", [])):
+            return True
+    names = {form for name in names if name for form in (name, truncate_at_word(name))}
+    return any(_matched_artist_resembles(artist, name) or _matched_artist_resembles(name, artist) for name in names)
+
+
+def _artist_filed_otherwise(hits, artist: str) -> str | None:
+    """The MusicBrainz id of the one artist the hits credit as `artist` when
+    it is filed under another name, else None."""
+    entities = [c["artist"] for r in hits for c in r.get("artist-credit") or [] if isinstance(c, dict)
+                and c.get("artist") and name_key(c.get("name") or c["artist"].get("name")) == name_key(artist) != ""]
+    ids = {entity.get("id") for entity in entities}
+    return ids.pop() if len(ids) == 1 and name_key(entities[0].get("name")) != name_key(artist) else None
+
+
+def _search_recordings(artist: str, title: str, limit: int, only: str = "") -> tuple[list, int]:
+    """(the hits, how many MusicBrainz sent) of `title` by `artist`, narrowed
+    by the query's end `only` - the hits without the live recordings and
+    re-recordings, unless `title` is a live version's: they are titled as the
+    studio one, only the disambiguation tells.
+
+    The search by name takes only recordings credited with it: "SEATBELTS"
+    finds "Tank!" on a 2022 soundtrack, the 1998 one is credited to
+    "シートベルツ". An artist filed under another name than the one asked is
+    searched again by its id (one more request), its credits then read as
+    `artist`."""
+    def search(by: str) -> list:
+        query = f'recording:{lucene_quote(title)} AND {by}{only}'
+        slog(query, priority=1)
+        return musicbrainzngs.search_recordings(query=query, limit=limit).get("recording-list", [])
+
+    hits = search(f"artist:{lucene_quote(artist)}")
+    if artist_id := _artist_filed_otherwise(hits, artist):
+        hits = search(f"arid:{artist_id}")
+        for credit in (c for r in hits for c in r.get("artist-credit") or [] if isinstance(c, dict)):
+            if credit.get("artist", {}).get("id") == artist_id:
+                credit["name"] = artist
+    return [r for r in hits if _names_version(title, VERSION_LIVE)
             or not _OTHER_TAKE_COMMENT_RE.search(r.get("disambiguation") or "")], len(hits)
 
 
-def _names_live_version(title: str) -> bool:
+def _names_version(title: str | None, kind: str) -> bool:
     reading = read_version(title)
-    return reading is not None and reading.kind == VERSION_LIVE
+    return reading is not None and reading.kind == kind
 
 
 def _search_album(artist: str, song: str) -> DiscoveryResult | None:
@@ -580,14 +651,12 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
     when all 25 were hits, 25 that aren't live. A later search's pick counts
     only when better (Bob Dylan's "The Times They Are A-Changin'" had only a
     2015 stereo remix's edition without live recordings, 2026-12-09)."""
-    query = f'recording:{lucene_quote(song)} AND artist:{lucene_quote(artist)}'
-    slog(query, priority=1)
     found, found_rank = None, None
-    searches = [(query, 25), (query + _WITHOUT_LIVE_RECORDINGS, 25)]
-    if not _names_live_version(song):
-        searches.insert(0, (query + _ON_OFFICIAL_ALBUMS, MUSICBRAINZ_ALBUM_SEARCH_LIMIT))
-    for asked, limit in searches:
-        recordings, sent = _search_recordings(asked, limit, song)
+    searches = [("", 25), (_WITHOUT_LIVE_RECORDINGS, 25)]
+    if not _names_version(song, VERSION_LIVE):
+        searches.insert(0, (_ON_OFFICIAL_ALBUMS, MUSICBRAINZ_ALBUM_SEARCH_LIMIT))
+    for only, limit in searches:
+        recordings, sent = _search_recordings(artist, song, limit, only)
         result, result_recording, result_release = _pick_release_with_entry(recordings, artist, song)
         slog(result)
         if result:
@@ -599,9 +668,13 @@ def _search_album(artist: str, song: str) -> DiscoveryResult | None:
             if found_rank is None or rank > found_rank:
                 found = _album_result(result, result_recording, result_release, artist, recordings)
                 found_rank = rank
+                # A version's place is a bonus track's: the remix 11th on "The Fat of the Land", not "Breathe"
+                version = None if rank[-1] else read_version(result_recording.get("title", ""))
+                if version and sure_version(version):
+                    found.track_number = found.disc_number = None
             if all(rank):
                 return found
-        if asked == query and sent < limit:  # that was every hit
+        if not only and sent < limit:  # that was every hit
             break
     return found
 
@@ -611,41 +684,41 @@ def first_appearance_year(artist: str, title: str) -> int | None:
     MusicBrainz knows (a compilation, someone else's), None when it knows
     none dated. The manager holds other modules' years against it
     (discoveries_manager.year_after_the_song()), Fill missing data ->
-    "Years" the stored ones. One request; a failed one raises, so the song
-    isn't taken as unknown."""
-    query = f'recording:{lucene_quote(title)} AND artist:{lucene_quote(artist)}'
-    if not _names_live_version(title):  # 25 of a famous song's hits were often all concerts
-        query += _WITHOUT_LIVE_RECORDINGS
-    hits, _ = _search_recordings(query, MUSICBRAINZ_ALBUM_SEARCH_LIMIT, title)
-    recordings = [r for r in hits if _is_queried_song(r, title)]
+    "Years" the stored ones. One request, and one by the spelling
+    check_spelling() corrects when that finds nothing, as get_album_name()
+    does ("Da Bog da lažem" is "Dabogda lažem" there: a 2026 single's year was
+    saved for a song of 2001); a failed one raises, so the song isn't taken
+    as unknown."""
+    # 25 of a famous song's hits were often all concerts
+    only = "" if _names_version(title, VERSION_LIVE) else _WITHOUT_LIVE_RECORDINGS
+    hits, sent = _search_recordings(artist, title, MUSICBRAINZ_ALBUM_SEARCH_LIMIT, only)
+    if not sent and (corrected := _spell_checked(artist, title)) != (artist, title):
+        hits, _ = _search_recordings(*corrected, MUSICBRAINZ_ALBUM_SEARCH_LIMIT, only)
+    recordings = [r for r in hits if _is_queried_song(r, title) and _is_credited(r, artist)]
     return min(_first_appearances(recordings).values(), default=None)
 
 
 def get_album_name(artist: str, song: str, delay: float = 1.0, spell_check = False) -> DiscoveryResult | None:
     """Album of (artist, song) from a MusicBrainz recordings search, or None
-    when nothing is found or on error.
+    when nothing is found. Raises when MusicBrainz doesn't answer: that is no
+    "not found", the manager then leaves the song for later.
 
     Searches as given first. Only when that finds nothing, searches again with
     the spelling check_spelling() corrects (if it corrects anything).
     spell_check=True corrects the spelling before the first search instead.
     """
     slog(f"{artist} - {song}", priority=1)
-    try:
-        if spell_check:
-            artist, song = _spell_checked(artist, song)
-        result = _search_album(artist, song)
-        if result is None and not spell_check:
-            corrected = _spell_checked(artist, song)
-            if corrected != (artist, song):
-                artist, song = corrected
-                slog(f"{artist} - {song}", priority=1)
-                result = _search_album(artist, song)
-        time.sleep(delay)
-        return result
-
-    except musicbrainzngs.WebServiceError as e:
-        flog(f"[MusicBrainz] error for the album of '{artist} - {song}': {e}")
-        return None
+    if spell_check:
+        artist, song = _spell_checked(artist, song)
+    result = _search_album(artist, song)
+    if result is None and not spell_check:
+        corrected = _spell_checked(artist, song)
+        if corrected != (artist, song):
+            artist, song = corrected
+            slog(f"{artist} - {song}", priority=1)
+            result = _search_album(artist, song)
+    time.sleep(delay)
+    return result
 
 
 def _extract_year(date_str: str | None) -> int | None:
@@ -679,11 +752,7 @@ def _original_album(release, recording, year: int | None) -> tuple | None:
     titles = edition_base_titles(title)
     names = " OR ".join(f"releasegroup:{lucene_quote(t)}" for t in titles)
     query = f'{names if len(titles) == 1 else f"({names})"} AND ({" OR ".join(f"arid:{i}" for i in ids)})'
-    try:
-        groups = musicbrainzngs.search_release_groups(query=query, limit=10).get("release-group-list", [])
-    except musicbrainzngs.WebServiceError as e:
-        flog(f"[MusicBrainz] error for the first edition of '{title}': {e}")
-        return None
+    groups = musicbrainzngs.search_release_groups(query=query, limit=10).get("release-group-list", [])
     primary = release.get("release-group", {}).get("primary-type")
     found = [(_extract_year(group.get("first-release-date")), group.get("title", ""), group.get("id"))
              for group in groups
@@ -758,76 +827,77 @@ def get_release_year(artist: str, query: str, is_single: bool, delay: float = 1.
     first-release-date.
     is_single=True: query is a song title - searched as a recording (same
     shape as get_album_name()), reading the date off the chosen release.
+    Raises when MusicBrainz doesn't answer, as get_album_name() does.
     """
-    try:
-        if is_single:
-            query_str = f'recording:{lucene_quote(query)} AND artist:{lucene_quote(artist)}'
-            recordings, _ = _search_recordings(query_str, 10, query)
-            first_appearances = _first_appearances(recordings)
+    if is_single:
+        hits, _ = _search_recordings(artist, query, 10)
+        recordings = [r for r in hits if _is_credited(r, artist)]
+        first_appearances = _first_appearances(recordings)
 
-            # The same releases as for the album (get_album_name()), never a
-            # reissue's year, the earliest of a recording titled like the song
-            # first - not the first listed: Josipa Lisac's "O jednoj mladosti"
-            # (1973) got a 2018 studio session's year. A release's year is its
-            # release group's first among the hits, not that edition's
-            dated = [(not _is_queried_song(recording, query), year, recording, release)
-                     for recording in recordings for release in recording.get("release-list", [])
-                     if _release_counts(release, recording, artist)
-                     and not _is_reissue(release, recording, recordings, first_appearances)
-                     and (year := _release_group_year(recordings, release) or _release_year(release))]
-            if not dated:
-                return None
-            _, year, recording, release = min(dated, key=lambda entry: entry[:2])
-            year = _original_album_year(release, recording, year)
-            time.sleep(delay)
-            matched_title, matched_artist = _recording_title_artist(recording, artist)
-            return YearDiscoveryResult(year=year, matched_title=matched_title, matched_artist=matched_artist)
+        # The same releases as for the album (get_album_name()), never a
+        # reissue's year, the earliest of a recording titled like the song
+        # first - not the first listed: Josipa Lisac's "O jednoj mladosti"
+        # (1973) got a 2018 studio session's year. A release's year is its
+        # release group's first among the hits, not that edition's
+        dated = [(not _is_queried_song(recording, query), year, recording, release)
+                 for recording in recordings for release in recording.get("release-list", [])
+                 if _release_counts(release, recording, artist, query)
+                 and not _is_reissue(release, recording, recordings, first_appearances)
+                 and (year := _release_group_year(recordings, release) or _release_year(release))]
+        if not dated:
+            return None
+        _, year, recording, release = min(dated, key=lambda entry: entry[:2])
+        # A collection's year is no song's: Nipplepeople's "Sutra", on a 2010
+        # sampler, got the 2015 of their "Singles"
+        if _release_title(release) == SINGLES_ALBUM or looks_like_compilation(_release_title(release)):
+            year = min(year, _first_appearances(recordings, lone_compilations=True).get(
+                normalize(recording.get("title", "")), year))
+        year = _original_album_year(release, recording, year)
+        time.sleep(delay)
+        matched_title, matched_artist = _recording_title_artist(recording, artist)
+        return YearDiscoveryResult(year=year, matched_title=matched_title, matched_artist=matched_artist)
 
-        query_str = f'releasegroup:{lucene_quote(query)} AND artist:{lucene_quote(artist)}'
-        response = musicbrainzngs.search_release_groups(query=query_str, limit=10)
-        release_groups = response.get("release-group-list", [])
+    query_str = f'releasegroup:{lucene_quote(query)} AND artist:{lucene_quote(artist)}'
+    response = musicbrainzngs.search_release_groups(query=query_str, limit=10)
+    release_groups = response.get("release-group-list", [])
 
-        # Skip anything that isn't the album we already have stored - a
-        # compilation ranked first would otherwise be returned, rejected by the
-        # manager's title check, and hide the real album further down. No album
-        # blacklist here: the name is already in the DB, so a word like "pop" in
-        # it ("SODA POP FANCLUB 4") says nothing. The plain title first, then
-        # one that only adds a bracketed subtitle ("Berjozkele (Kołysanki ...)")
-        # - so "AM" isn't dated by an "AM (Live)" ranked above it.
-        # In each, an album of the artist's own (no live / compilation / remix
-        # group) before such a group, then MusicBrainz's order: Bob Dylan's
-        # "The Times They Are A‐Changin’" (1964) got 1988 (2026-12-09)
-        def own_first(groups):
-            return sorted(groups, key=lambda g: any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(g)))
-        ordered = (
-            own_first([g for g in release_groups if title_resembles(query, g.get("title", ""), allow_subtitle=False)])
-            + own_first([g for g in release_groups if not title_resembles(query, g.get("title", ""),
-                                                                         allow_subtitle=False)
-                         and title_resembles(query, g.get("title", ""))])
-        )
-        for release_group in ordered:
-            title = release_group.get("title", "")
-            year = _extract_year(release_group.get("first-release-date"))
-            if not year:
-                continue
-            time.sleep(delay)
-            # The main artist's credited-as name ("Freeland"), not the artist
-            # entity's own name ("Adam Freeland") - it's what the DB holds - and
-            # not the whole credit phrase, whose guests ("Latto feat. LU KALA")
-            # would fail the artist check
-            try:
-                credit = release_group["artist-credit"][0]
-                matched_artist = credit.get("name") or credit["artist"]["name"]
-            except (KeyError, IndexError, TypeError, AttributeError):
-                matched_artist = ""
-            return YearDiscoveryResult(year=year, matched_title=title, matched_artist=matched_artist,
-                                       release_kind=_release_kind(release_group))
+    # Skip anything that isn't the album we already have stored - a
+    # compilation ranked first would otherwise be returned, rejected by the
+    # manager's title check, and hide the real album further down. No album
+    # blacklist here: the name is already in the DB, so a word like "pop" in
+    # it ("SODA POP FANCLUB 4") says nothing. The plain title first, then
+    # one that only adds a bracketed subtitle ("Berjozkele (Kołysanki ...)")
+    # - so "AM" isn't dated by an "AM (Live)" ranked above it.
+    # In each, an album of the artist's own (no live / compilation / remix
+    # group) before such a group, then MusicBrainz's order: Bob Dylan's
+    # "The Times They Are A‐Changin’" (1964) got 1988 (2026-12-09)
+    def own_first(groups):
+        return sorted(groups, key=lambda g: any(t in _SKIPPED_SECONDARY_TYPES for t in _secondary_types(g)))
+    ordered = (
+        own_first([g for g in release_groups if title_resembles(query, g.get("title", ""), allow_subtitle=False)])
+        + own_first([g for g in release_groups if not title_resembles(query, g.get("title", ""),
+                                                                     allow_subtitle=False)
+                     and title_resembles(query, g.get("title", ""))])
+    )
+    for release_group in ordered:
+        title = release_group.get("title", "")
+        year = _extract_year(release_group.get("first-release-date"))
+        if not year:
+            continue
+        time.sleep(delay)
+        # The main artist's credited-as name ("Freeland"), not the artist
+        # entity's own name ("Adam Freeland") - it's what the DB holds - and
+        # not the whole credit phrase, whose guests ("Latto feat. LU KALA")
+        # would fail the artist check
+        try:
+            credit = release_group["artist-credit"][0]
+            matched_artist = credit.get("name") or credit["artist"]["name"]
+        except (KeyError, IndexError, TypeError, AttributeError):
+            matched_artist = ""
+        return YearDiscoveryResult(year=year, matched_title=title, matched_artist=matched_artist,
+                                   release_kind=_release_kind(release_group))
 
-        return _release_year_from_artist_recordings(artist, query, delay)
-
-    except musicbrainzngs.WebServiceError as e:
-        flog(f"[MusicBrainz] error for release year of '{artist} - {query}': {e}")
-        return None
+    return _release_year_from_artist_recordings(artist, query, delay)
 
 
 # ==================== languages ====================

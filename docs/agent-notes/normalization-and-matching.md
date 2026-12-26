@@ -461,7 +461,8 @@ whichever came first. A tag title holding the artists before a dash ("A & B —
 Title") is retried as "Title" (`title_after_artists()`), only after the whole
 title found nothing.
 
-Title cores (`import_engine._title_core()`) also drop a leading track number
+Title cores (`import_engine._title_core()`; `_stored_core()` for a song's own title, which keeps a year at its end, and
+`_title_cores()` for the asked one, with its year, then without) also drop a leading track number
 (`strip_track_number_prefix()`: "T03: ", "03. ", "03 - ", "Track 5) "). It
 needs a separator *and* a space after the digits so titles that are numbers
 ("1979", "7 Rings", "2:00 AM", "99 Luftballons") stay whole. A number run into

@@ -47,6 +47,8 @@ NON_TRACK_HEADINGS = {
     "track listings and formats", "track listing and formats", "formats and track listings",
     "charts", "weekly charts", "year-end charts", "certifications", "release history",
     "personnel", "credits and personnel", "cover versions", "covers", "accolades", "tours",
+    # a composer's page: Kutavičius' piece got the album "Works"
+    "works", "selected works", "list of works", "compositions", "selected compositions", "list of compositions",
 }
 # A page about one song: "Heart of Glass (song)", "Heroes (David Bowie song)"
 SONG_PAGE_TITLE = re.compile(r"\((?:[^()]*\s)?(?:song|single)\)\s*$", re.IGNORECASE)

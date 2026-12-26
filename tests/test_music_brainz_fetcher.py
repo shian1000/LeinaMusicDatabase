@@ -436,8 +436,8 @@ def _yu_release(title, date, group_id, primary_type="Album", secondary_types=(),
     return release
 
 
-def _yu_recording(title, releases):
-    return {"title": title, "artist-credit": [{"artist": {"id": "own", "name": "Tajči"}}], "release-list": releases}
+def _yu_recording(title, releases, artist="Tajči"):
+    return {"title": title, "artist-credit": [{"artist": {"id": "own", "name": artist}}], "release-list": releases}
 
 
 def test_the_earliest_album_wins_not_the_first_listed():
@@ -499,10 +499,10 @@ def test_a_lead_single_a_year_or_two_earlier_doesnt_make_the_album_a_reissue():
 def test_a_singles_year_is_the_earliest_release_not_the_first_listed(monkeypatch):
     # Josipa Lisac - "O jednoj mladosti" (1973) got 2018, a studio session listed first
     _mock_search(monkeypatch, [
-        _yu_recording("O jednoj mladosti", [_yu_release("Live", "2002", "rg-l", "Other", ["Live"])]),
-        _yu_recording("O Jednoj Mladosti", [_yu_release("...tu u mojoj duši stanuješ...", "2018-12", "rg-t")]),
+        _yu_recording("O jednoj mladosti", [_yu_release("Live", "2002", "rg-l", "Other", ["Live"])], "Josipa Lisac"),
+        _yu_recording("O Jednoj Mladosti", [_yu_release("...tu u mojoj duši stanuješ...", "2018-12", "rg-t")], "Josipa Lisac"),
         _yu_recording("O jednoj mladosti", [_yu_release("Dnevnik jedne ljubavi", "1973", "rg-d"),
-                                            _yu_release("Dnevnik jedne ljubavi", "1993", "rg-d")]),
+                                            _yu_release("Dnevnik jedne ljubavi", "1993", "rg-d")], "Josipa Lisac"),
     ])
     result = music_brainz_fetcher.get_release_year("Josipa Lisac", "O jednoj mladosti", is_single=True)
     assert (result.year, result.matched_title) == (1973, "O jednoj mladosti")
@@ -534,8 +534,8 @@ def test_an_undated_album_waits_for_the_other_recordings(monkeypatch):
 def test_first_appearance_year_counts_every_release_of_the_song(monkeypatch):
     _mock_search(monkeypatch, [
         _yu_recording("Stwardnieje ci łza", [_yu_release("C'est La Vie", "2004-12-13", "rg-c",
-                                                         secondary_types=["Compilation"])]),
-        _yu_recording("Inna piosenka", [_yu_release("Old", "1970", "rg-o")]),
+                                                         secondary_types=["Compilation"])], "Andrzej Zaucha"),
+        _yu_recording("Inna piosenka", [_yu_release("Old", "1970", "rg-o")], "Andrzej Zaucha"),
     ])
     assert music_brainz_fetcher.first_appearance_year("Andrzej Zaucha", "Stwardnieje ci łza") == 2004
 
@@ -544,10 +544,10 @@ def test_a_live_recording_named_only_in_its_disambiguation_doesnt_date_the_song(
     # 3 Doors Down - "Here Without You" (2002/2003): a live take of 2003 on a rarities edition
     # dated as the 2000 album it extends
     live = {**_yu_recording("Here Without You", [_yu_release("The Better Life (Rarities Edition)", "2000-02-08",
-                                                             "rg-r", secondary_types=["Live"])]),
+                                                             "rg-r", secondary_types=["Live"])], "3 Doors Down"),
             "disambiguation": "live, 2003-02: Cynthia Woods Mitchell Pavilion, Houston, TX, USA"}
     _mock_search(monkeypatch, [live, _yu_recording("Here Without You", [_yu_release("Away From the Sun", "2002",
-                                                                                    "rg-a")])])
+                                                                                    "rg-a")], "3 Doors Down")])
     assert music_brainz_fetcher.first_appearance_year("3 Doors Down", "Here Without You") == 2002
 
 
@@ -570,7 +570,7 @@ def test_a_lone_early_compilation_date_doesnt_make_the_album_a_reissue(monkeypat
     # Dido - "White Flag" (2003): MusicBrainz lists the box "Life for Rent / No Angel" as 1999
     box = _yu_release("Life for Rent / No Angel", "1999", "rg-box", secondary_types=["Compilation"])
     _mock_search(monkeypatch, [_yu_recording("White Flag", [
-        box, _yu_release("Life for Rent", "2003-09-29", "rg-l"), _yu_release("White Flag", "2004", "rg-s", "Single")])])
+        box, _yu_release("Life for Rent", "2003-09-29", "rg-l"), _yu_release("White Flag", "2004", "rg-s", "Single")], "Dido")])
 
     result = get_album_name("Dido", "White Flag")
     assert (result.album, result.year) == ("Life for Rent", None)  # the year is left to Years
@@ -823,6 +823,27 @@ def test_a_remastered_edition_filed_apart_is_dated_by_the_original_album(monkeyp
     assert queries[-1] == f'releasegroup:"Green" AND (arid:{YOSHIMURA})'
     assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=True).year == 1986
     assert get_album_name("Hiroshi Yoshimura", "Green").year == 1986
+
+
+def test_a_demo_tape_titled_as_the_album_isnt_its_original_edition(monkeypatch):
+    # 2026-12-26: Rage Against the Machine's 1991 demo gave "Killing in the Name" its id and year
+    _yoshimura_searches(monkeypatch)
+    demo = {"id": "demo", "title": "Green", "first-release-date": "1984", "primary-type": "Album",
+            "secondary-type-list": ["Demo"]}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_release_groups",
+                        lambda query, limit: {"release-group-list": [demo, *GREEN_GROUPS]})
+
+    assert get_album_name("Hiroshi Yoshimura", "Green").year == 1986
+    assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=True).year == 1986
+    # The stored album's year: the demo listed first loses to the album
+    assert music_brainz_fetcher.get_release_year("Hiroshi Yoshimura", "Green", is_single=False).year == 1986
+
+
+def test_only_a_demo_is_on_a_demo_tape():
+    tape = _release("First Tape", "Album", "2001", ["Demo"])
+    recordings = [_recording("Losing Grip (Demo)", [tape]), _recording("Losing Grip", [tape])]
+    assert _pick_release(recordings, title="Losing Grip") == (None, None)
+    assert _pick_release(recordings, title="Losing Grip (Demo)")[0] == "First Tape"
 
 
 def test_a_release_that_isnt_a_later_edition_isnt_looked_up_again(monkeypatch):
@@ -1088,3 +1109,179 @@ def test_a_various_artists_soundtrack_named_with_its_year_is_a_sampler():
     # a film's own soundtrack, its lead single out first ("Can't Stop the Feeling!")
     for film in ("Trolls: Original Motion Picture Soundtrack", "Cyberpunk 2077"):
         assert _pick_release(hits(film, "2016-09-23"), "Mike Perry", "The Ocean")[0] == film
+
+
+# ==================== 2026-12-25: imported playlists ====================
+
+def _good_times(*credits):
+    """Recordings of "Good Times", (artist credit names, year) each."""
+    return [{"title": "Good Times", "artist-credit": [{"name": name, "artist": {"name": name, "id": name}} for name in names],
+             "release-list": [_grouped_release(f"Release of {year}", "Album", year, year)]} for names, year in credits]
+
+
+def test_another_artist_whose_name_holds_the_asked_one_doesnt_date_the_song(monkeypatch):
+    # Jungle's "Good Times" (2022) lost its year to Ruby Fruit Jungle's (1997)
+    _mock_search(monkeypatch, _good_times((["Ruby Fruit Jungle"], "1997-10-01"), (["Jungle"], "2022-05-30")))
+    assert music_brainz_fetcher.first_appearance_year("Jungle", "Good Times") == 2022
+    assert music_brainz_fetcher.get_release_year("Jungle", "Good Times", is_single=True).year == 2022
+
+    _mock_search(monkeypatch, _good_times((["Ruby Fruit Jungle"], "1997-10-01")))
+    assert music_brainz_fetcher.first_appearance_year("Jungle", "Good Times") is None
+
+
+@pytest.mark.parametrize("asked, credited", [
+    ("Ани Лорак", ["Ani Lorak"]),  # another script
+    ("Prodigy", ["The Prodigy"]),
+    ("Queen", ["Queen & David Bowie"]),  # one MusicBrainz artist of a joined name
+    ("Merk", ["Merk & Kremont"]),  # the name as the lookups shorten it
+    ("Tyler", ["Tyler, the Creator"]),
+    ("Queen & David Bowie", ["Queen", "David Bowie"]),
+    ("Kremont", ["Merk", "Kremont"]),
+])
+def test_an_artist_credited_otherwise_still_dates_the_song(monkeypatch, asked, credited):
+    _mock_search(monkeypatch, _good_times((credited, "1981")))
+    assert music_brainz_fetcher.first_appearance_year(asked, "Good Times") == 1981
+
+
+def test_an_artist_known_by_its_musicbrainz_alias_still_dates_the_song(monkeypatch):
+    hits = _good_times((["吉村弘"], "1986"))
+    hits[0]["artist-credit"][0]["artist"]["alias-list"] = [{"alias": "Hiroshi Yoshimura", "sort-name": "Yoshimura, Hiroshi"}]
+    _mock_search(monkeypatch, hits)
+    assert music_brainz_fetcher.first_appearance_year("Hiroshi Yoshimura", "Good Times") == 1986
+
+
+def _edition(title, number, disc=1, discs=1, group="Slippery When Wet", release_id="cd"):
+    release = _placed_release(title, "Album", number, disc, discs, release_id)
+    release["release-group"].update({"id": "rg-album", "title": group})
+    return release
+
+
+def test_the_track_number_is_the_one_most_of_the_albums_releases_have(monkeypatch):
+    # "Livin' on a Prayer" got 6, its place on the video release listed first
+    loaded = []
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "get_release_by_id",
+                        lambda release_id, includes: loaded.append(release_id) or {"release": {}})
+    _mock_search(monkeypatch, [
+        _recording("Livin' on a Prayer", [_edition("Slippery When Wet: The Videos", "6", release_id="video")]),
+        _recording("Livin' on a Prayer", [_edition("Slippery When Wet", "A3", release_id="vinyl"),
+                                          _edition("Slippery When Wet", "3"), _edition("Slippery When Wet", "4"),
+                                          _edition("Slippery When Wet", "3", 1, 2)]),
+        _recording("Livin' on a Prayer (demo)", [_edition("Slippery When Wet", "14")] * 5),
+    ])
+    result = get_album_name("The Rare Occasions", "Livin' on a Prayer")
+    assert (result.album, result.track_number, result.disc_number) == ("Slippery When Wet", 3, None)
+    result.load_tracks()
+    assert loaded == ["cd"]  # the other songs' numbers come from the same edition
+
+
+def test_the_track_number_isnt_a_dvds_of_the_same_title(monkeypatch):
+    # "All Along the Watchtower" got 4 on disc 2, a DVD titled as the album
+    title = "Electric Ladyland"
+    _mock_search(monkeypatch, [
+        _recording("All Along the Watchtower", [_edition(title, "4", 2, 2, title)]),
+        _recording("All Along the Watchtower", [_edition(title, "6", 2, 2, title), _edition(title, "15", 1, 1, title),
+                                                _edition(title, "15", 1, 2, title)])])
+    result = get_album_name("The Rare Occasions", "All Along the Watchtower")
+    assert (result.track_number, result.disc_number) == (15, None)
+
+
+def _breathe(title, *releases):
+    return {"title": title, "artist-credit": _credit(("prodigy-id", "The Prodigy")), "release-list": list(releases)}
+
+
+def test_a_remix_on_a_much_later_soundtrack_isnt_the_songs_album(monkeypatch):
+    # The Prodigy's "Breathe" (1996) got "Fast & Furious 9" (2021), on it as a
+    # remix titled otherwise, so first out there
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    various = (VARIOUS_ARTISTS, "Various Artists")
+    samplers = _breathe("Breathe", _by(_release("Club Mix 97", "Album", "1996", ["Compilation"]), various),
+                        _by(_release("Hit Mix", "Album", "1997", ["Compilation"]), various))
+    soundtrack = _breathe("Breathe (Liam H and Rene LaVice re-amp)",
+                          _by(_release("Fast & Furious 9", "Album", "2021-06-17", ["Soundtrack"]), various))
+    _mock_search(monkeypatch, [samplers, soundtrack])
+    assert get_album_name("The Prodigy", "Breathe") is None
+    # asked for by its own title it is the remix's album
+    assert get_album_name("The Prodigy", "Breathe (Liam H and Rene LaVice re-amp)").album == "Fast & Furious 9"
+
+    # The artist's album, among the hits only by a 2025 edition with a remix as its bonus track
+    album = _by(_placed_release("The Fat of the Land", "Album", "11"), ("prodigy-id", "The Prodigy"))
+    album.update({"date": "2025-08-08"})
+    album["release-group"]["id"] = "fat"
+    remix = _breathe("Breathe (Mefjus remix)", _by(_release("Breathe (Mefjus remix)", "Single", "2022", ["Remix"]),
+                                                   ("prodigy-id", "The Prodigy")), album)
+    monkeypatch.setattr(music_brainz_fetcher, "mb_get",
+                        lambda url, params, **kwargs: _Answer({"first-release-date": "1997-06-30"}))
+    _mock_search(monkeypatch, [samplers, soundtrack, remix])
+    result = get_album_name("The Prodigy", "Breathe")
+    assert (result.album, result.year, result.track_number) == ("The Fat of the Land", 1997, None)
+
+
+def test_a_singles_year_isnt_that_of_a_collection_of_singles(monkeypatch):
+    # Nipplepeople's "Sutra", on a 2010 sampler, got the 2015 of their "Singles"
+    def hits(collection):
+        return [_yu_recording("Sutra", [_yu_release(collection, "2015-07-19", "rg-s"),
+                                        _yu_release("Yammat kompilacija", "2010-07-02", "rg-y",
+                                                    secondary_types=["Compilation"])], "Nipplepeople")]
+    for collection, year in (("Singles", 2010), ("Definitive Nipplepeople", 2010), ("Studio Album", 2015)):
+        _mock_search(monkeypatch, hits(collection))
+        assert music_brainz_fetcher.get_release_year("Nipplepeople", "Sutra", is_single=True).year == year
+
+
+def test_musicbrainz_not_answering_is_no_not_found(monkeypatch):
+    def busy(**kw):
+        raise music_brainz_fetcher.musicbrainzngs.NetworkError("503")
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", busy)
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_release_groups", busy)
+    for lookup in (lambda: get_album_name("Bee Gees", "Stayin' Alive"),
+                   lambda: music_brainz_fetcher.get_release_year("Bee Gees", "Stayin' Alive", True),
+                   lambda: music_brainz_fetcher.get_release_year("Bee Gees", "Saturday Night Fever", False)):
+        with pytest.raises(music_brainz_fetcher.musicbrainzngs.WebServiceError):
+            lookup()
+    # nor is its silence about a release group's first date, or a later edition's year is saved
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    monkeypatch.setattr(music_brainz_fetcher, "mb_get", lambda url, params, **kwargs: None)
+    with pytest.raises(ConnectionError):
+        music_brainz_fetcher._release_group_first_year("some-group")
+
+
+def test_an_album_sampler_isnt_the_album(monkeypatch):
+    # Out in the album's year: "She Hates Me" got the promo, listed first
+    hits = [_recording("She Hates Me", [_release("Come Clean Album Sampler", "Album", "2001"),
+                                        _release("Come Clean", "Album", "2001-08-28")])]
+    assert _pick_release(hits, title="She Hates Me")[0] == "Come Clean"
+
+
+def test_an_artist_filed_under_another_name_is_searched_by_id(monkeypatch):
+    # "SEATBELTS" is credited on the 2022 series' soundtrack only, "シートベルツ" on the 1998 one
+    def tank(credited, title, date, artist_id="belts"):
+        return {"title": "Tank!", "artist-credit": [{"name": credited, "artist": {"id": artist_id, "name": "シートベルツ"}}],
+                "release-list": [_grouped_release(title, "Album", date, title)]}
+    late, first = tank("Seatbelts", "Netflix Series", "2022"), tank("シートベルツ", "COWBOY BEBOP", "1998")
+    queries = []
+
+    def search(query, limit):
+        queries.append(query)
+        return {"recording-list": [late, first] if "arid:belts" in query else [late]}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", search)
+
+    result = get_album_name("SEATBELTS", "Tank!", delay=0)
+    assert (result.album, result.year, result.matched_artist) == ("COWBOY BEBOP", 1998, "SEATBELTS")
+    assert music_brainz_fetcher.first_appearance_year("SEATBELTS", "Tank!") == 1998
+    # Two artists credited so: no telling which one is asked about
+    assert music_brainz_fetcher._artist_filed_otherwise([late, tank("Seatbelts", "X", "2000", "other")], "SEATBELTS") is None
+
+
+def test_the_first_appearance_is_looked_up_by_the_corrected_spelling(monkeypatch):
+    # "Da Bog da lažem" is "Dabogda lažem" on MusicBrainz: Spotify's 2026 passed as nothing was known
+    hits = [_yu_recording("Dabogda lažem", [_yu_release("Dvoje", "2004", "rg-d")], "Neverne bebe")]
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: {
+        "recording-list": hits if "Dabogda" in query else []})
+    answer = {"found": True, "corrected_artist": "Neverne bebe", "corrected_title": "Dabogda lažem"}
+    monkeypatch.setattr(music_brainz_fetcher, "check_spelling", lambda artist, title: answer)
+    assert music_brainz_fetcher.first_appearance_year("Neverne bebe", "Da Bog da lažem") == 2004
+
+    # A spelling MusicBrainz didn't answer about is no "unknown song"
+    answer = {"found": None}
+    for lookup in (music_brainz_fetcher.first_appearance_year, get_album_name):
+        with pytest.raises(music_brainz_fetcher.musicbrainzngs.WebServiceError):
+            lookup("Neverne bebe", "Da Bog da lažem")

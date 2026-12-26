@@ -76,6 +76,7 @@ from config.constants import (
     SUBTITLE_UPLOAD_MARKER_WORDS,
     SUBTITLE_UPLOAD_WORDS,
     TITLE_JUNK_SUFFIXES,
+    VERSION_REMIX,
 )
 from utils.common.normalizer import name_key, normalize
 from utils.common.sanitize import strip_producer_credit, strip_trailing_junk_suffix
@@ -543,7 +544,10 @@ def _swapped_artist_title(artist: str | None, title: str, matcher) -> tuple | No
     (Lady Gaga Cover) Ft. Roomie" -> ("Walk off the Earth", "The Edge of
     Glory (Lady Gaga Cover) ft. Roomie") (2026-12-17). None for a short lone
     name ("Air"), which too many songs are called, and for a generic Topic
-    channel, which is no song title."""
+    channel, which is no song title. None too when the title is a song's own:
+    it names a remix or a guest in brackets ("Lucas & Steve" / "Perfect (feat.
+    Haris) [LUM!X Remix]" isn't the band Perfect's), or only a leading "The"
+    makes it the artist's name ("The Passenger (LaLaLa)", 2026-12-26)."""
     from utils.common.artist_credits import split_feat_credits
     from utils.common.cover_names import read_cover
 
@@ -553,10 +557,16 @@ def _swapped_artist_title(artist: str | None, title: str, matcher) -> tuple | No
     if len(name_key(name)) < SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS:
         return None
     db_artist = known_exactly(name, matcher)
-    joined = [db_artist.name] if db_artist is not None else _joined_known_artists(name, matcher)
-    if not joined:
+    if db_artist is not None and known_exactly(
+            name, matcher, key=lambda n: (normalize(n).startswith("the "), name_key(n))) is None:
         return None
-    kept = [b for b in BRACKETED.findall(title)
+    joined = [db_artist.name] if db_artist is not None else _joined_known_artists(name, matcher)
+    brackets = BRACKETED.findall(title)
+    version = read_version(title)
+    if (not joined or version is not None and version.kind == VERSION_REMIX
+            or any(_OPEN_FEAT_RE.search(b.strip("()[]")) for b in brackets)):
+        return None
+    kept = [b for b in brackets
             if read_version(f"{artist} {b}") or read_cover(None, f"{artist} {b}") is not None]
     return " & ".join(joined), " ".join([artist, *kept, *([f"ft. {', '.join(guests)}"] if guests else [])])
 
@@ -598,14 +608,15 @@ def _artist_words(words: list, i: int, title: str, channel: str | None, matcher)
     return None
 
 
-def known_exactly(name: str, matcher):
+def known_exactly(name: str, matcher, key=name_key):
     """The database artist named `name` (or with it as a synonym / Latin
-    form), not a fuzzy guess nor a part of a joined name - else None."""
+    form; compared by `key`), not a fuzzy guess nor a part of a joined name -
+    else None."""
     known = matcher.artist(name)
     if known is None:
         return None
     names = [known.name, getattr(known, "name_latin", None), *artist_synonyms(known)]
-    return known if name_key(name) in {name_key(n) for n in names if n} else None
+    return known if key(name) in {key(n) for n in names if n} else None
 
 
 _CLOSING_BRACKETS = {"(": ")", "[": "]", "{": "}"}
@@ -1095,8 +1106,11 @@ def channel_spelling_reading(artist: str | None, channel: str | None, matcher) -
     The channel is read without " - Topic" or a channel affix
     (channel_base_name(): "AdeleVEVO"), as the database spells it. None for
     an equal name (artist_is_channel()'s case, a Topic / VEVO channel of the
-    artist), a generic channel, an unrelated one ("Zas" on "Dat Guy") or
-    names too short to tell (SONG_REQUEST_CHANNEL_SPELLING_*)."""
+    artist), a generic channel, an unrelated one ("Zas" on "Dat Guy"), the
+    channel of one artist of a joint credit ("Sylwia Grzeszczak i Liber" on
+    "Sylwia Grzeszczak") or names too short to tell
+    (SONG_REQUEST_CHANNEL_SPELLING_*)."""
+    from utils.common.artist_credits import JOINING_WORD_SEPARATOR, propose_artist_split
     from utils.common.sanitize.text import strip_topic_channel
     from utils.common.text_utils import similarity
 
@@ -1111,7 +1125,11 @@ def channel_spelling_reading(artist: str | None, channel: str | None, matcher) -
         return None
     if min(len(asked), len(named)) < SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS:
         return None
-    if similarity(asked, named) < SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY:
+    alike = similarity(asked, named)
+    if alike < SONG_REQUEST_CHANNEL_SPELLING_MIN_SIMILARITY:
+        return None
+    credit = propose_artist_split(JOINING_WORD_SEPARATOR.sub(" & ", artist))
+    if credit and any(similarity(_letters_key(part), named) > alike for part in credit.names):
         return None
     spelt = _database_spelling(name, matcher)
     # A handle's glued words are no better spelling: "David A. Stewart" on

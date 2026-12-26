@@ -27,7 +27,7 @@ from utils.discoveries.discovery_modules.music_brainz_fetcher import first_appea
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from utils.discoveries.discovery_settings import YEARS
 from utils.database.latin_names import artist_match_synonyms
-from config.constants import (SINGLES_ALBUM, MANUAL_YEAR_SAMPLE_SONGS, MUSICBRAINZ_REISSUE_AFTER_YEARS,
+from config.constants import (ALBUM_TYPE_COMPILATION, SINGLES_ALBUM, MANUAL_YEAR_SAMPLE_SONGS, MUSICBRAINZ_REISSUE_AFTER_YEARS,
                               SONG_KIND_FULL_ALBUM)
 from utils.common.normalizer import compare, normalize
 from utils.common.script_utils import cyrillic_search_variant
@@ -183,8 +183,8 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
                                                             artist_match_synonyms(songs[0].artist), **extra)
             if result is not None and result.unchecked:
                 last = any(lookup is other for other in again)
-                print(f"Found year {YELLOW}{result.year}{RESET} for {YELLOW}{label}{RESET}, but MusicBrainz didn't "
-                      f"answer whether the song is older - looked up again {'next time' if last else 'at the end'}")
+                print(f"MusicBrainz didn't answer about {YELLOW}{label}{RESET} - looked up again "
+                      f"{'next time' if last else 'at the end'}")
                 if not last:
                     again.append(lookup)
                     lookups.append(lookup)
@@ -366,7 +366,9 @@ def _collect(label, result, songs, results, review_results, own_release: bool = 
         results.append((label, None, songs))
     elif result.needs_review:
         print(f"Found year {YELLOW}{result.year}{RESET} for {YELLOW}{label}{RESET} (unsure, to review at the end)")
-        review_results.append((label, result.year, songs, result.source_url, None))
+        # A compilation's year is most likely not the song's: unticked, as a held one
+        held = ALBUM_TYPE_COMPILATION if getattr(result, "release_kind", None) == ALBUM_TYPE_COMPILATION else None
+        review_results.append((label, result.year, songs, result.source_url, held))
     else:
         print(f"Found year {YELLOW}{result.year}{RESET} for {YELLOW}{label}{RESET} ({len(songs)} song(s))")
         results.append((label, result.year, songs))
@@ -411,7 +413,7 @@ def _review_unsure_years(review_results) -> list:
     review_header(f"REVIEW: {len(review_results)} unsure release year(s), taken from a YouTube video's date "
                   f"or a title, or a project's release" + (", or of a release that isn't the version's" if held else ""),
                   *([f"Unticked: {held} version(s) / cover(s) with the year of a release that isn't that version "
-                     "or the performer's - looked up "
+                     "or the performer's, or may be a compilation - looked up "
                      "by artist and title, it is most likely the original's. Tick one only if it's right."]
                     if held else []))
     selected = tick_items("Save the ticked years; untick a wrong one to type it (space toggles, enter confirms):",

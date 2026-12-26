@@ -7,11 +7,11 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
-from config.constants import PROJECT_ROOT, SPELLING_CHECK_THRESHOLD
+from config.constants import ALBUM_TYPE_COMPILATION, PROJECT_ROOT, SPELLING_CHECK_THRESHOLD
 from utils.common.debug import flog, slog
 from utils.common.selenium_sessions import get_global_driver
 from utils.common.soundtrack_names import soundtrack_work
-from utils.common.text_utils import is_blacklisted_album, similarity
+from utils.common.text_utils import is_blacklisted_album, looks_like_compilation, similarity
 from utils.discoveries.discovery_result import DiscoveryResult, YearDiscoveryResult
 
 # Scrapes the public open.spotify.com web player instead of calling the
@@ -208,7 +208,9 @@ def _load(driver, url: str, wait_selector: str) -> BeautifulSoup | None:
 
 def _extract_year_from_page(soup: BeautifulSoup, page_testid: str) -> YearDiscoveryResult | None:
     """Read the header of a track or album page. Its release-date is the
-    release date of the track's album (for a single, the single itself)."""
+    release date of the track's album (for a single, the single itself) -
+    only to be offered when the album reads like a compilation: "40 Piosenek
+    Danuty Rinn" is of 2015, its songs of the 1970s."""
     section = soup.select_one(f'[data-testid="{page_testid}"]')
     if not section:
         return None
@@ -219,8 +221,14 @@ def _extract_year_from_page(soup: BeautifulSoup, page_testid: str) -> YearDiscov
 
     title_el = section.select_one('[data-testid="entityTitle"]')
     artist_el = section.select_one('a[data-testid="creator-link"]')
+    album_el = section.select_one('a[href^="/album/"]') if page_testid == "track-page" else None
+    album = album_el.get_text(strip=True) if album_el else None
+    unsure = looks_like_compilation(album) and not soundtrack_work(album)
     return YearDiscoveryResult(
         year=int(match.group(0)),
+        needs_review=unsure,
+        source_url=f'"{album}", maybe a compilation' if unsure else None,
+        release_kind=ALBUM_TYPE_COMPILATION if unsure else None,
         matched_title=title_el.get_text(strip=True) if title_el else None,
         matched_artist=artist_el.get_text(strip=True) if artist_el else None,
     )

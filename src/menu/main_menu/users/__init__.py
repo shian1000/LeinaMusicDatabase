@@ -693,7 +693,7 @@ def _create_playlist_from_folder_and_youtube(username: str) -> None:
     print(f"\n{len(playlist.tracks)} track(s), {len(playlist.tracks) - without_link} with a link from the YouTube playlist."
           + (f" {len(added)} of them without a file." if added else ""))
     if _finish_folder_playlist(music_session, username, name, folder, playlist):
-        review_video_links(music_session, video_links(playlist.tracks))
+        review_video_links(music_session, video_links(playlist.tracks), entries=entries)
 
 
 _BACK = "Back"

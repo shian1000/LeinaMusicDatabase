@@ -44,14 +44,20 @@ ALBUM_QUERY_REGRESSION_CASES = [
     ("leading_bracket", "Beastie Boys", "(You Gotta) Fight For Your Right (To Party)", "Beastie Boys",
      "(You Gotta) Fight For Your Right (To Party)"),
     ("leading_bracket_artist", "(G)I-DLE", "Tomboy", "(G)I-DLE", "Tomboy"),
+    # cut at its comma it was the first part, "Alone", with that one's album (2026-12-26)
+    ("a_piece_s_part", "Alan Walker", "Alone, Pt. II", "Alan Walker", "Alone, Pt. II"),
+    ("a_piece_s_part_after_commas", "McKinley Dixon", "Run, Run, Run, Part 2", "McKinley Dixon", "Run, Run, Run, Part 2"),
+    ("a_part_with_a_subtitle", "Yerba Buena", "Island Blues Cures, Part I (Intro)", "Yerba Buena",
+     "Island Blues Cures, Part I"),
+    ("a_comma_still_cut", "Someone", "Song, Party People", "Someone", "Song"),
 ]
 
 
 @pytest.fixture(autouse=True)
 def no_stats(monkeypatch):
     # Keep the Statistics menu's real counters file out of this.
-    monkeypatch.setattr(discoveries_manager, "record_invocation", lambda module_id: None)
-    monkeypatch.setattr(discoveries_manager, "record_success", lambda module_id: None)
+    monkeypatch.setattr(discoveries_manager, "record_invocation", lambda *args: None)
+    monkeypatch.setattr(discoveries_manager, "record_success", lambda *args: None)
 
 
 @pytest.mark.parametrize(
@@ -76,6 +82,25 @@ def test_album_discovery_first_query(db_artist, db_title, expected_artist, expec
     discoveries_manager.discover_album_name(song, modules)
 
     assert queries[0] == (expected_artist, expected_title)
+
+
+def test_a_version_is_never_asked_for_as_its_original():
+    # 2026-12-26: "Compass" is the original's title, and gave its album and year
+    title = "Compass (Red Dead on Arrival Version)"
+    asked = []
+
+    def nothing(artist, asked_title, *args, **kwargs):
+        asked.append(asked_title)
+
+    module = SimpleNamespace(get_album_name=nothing, get_release_year=nothing)
+    modules = [("fake_fetcher", "Fake Fetcher", module)]
+    song = SimpleNamespace(artist=SimpleNamespace(name="Jamie Lidell", synonyms="Lidell"), title=title, album=None)
+    assert discoveries_manager.discover_album_name(song, modules) is None
+    discoveries_manager.discover_release_year_result("Jamie Lidell", title, True, modules, "Lidell", held=False)
+    assert set(asked) == {title}
+    # An album's year is still looked up by its plain title too
+    discoveries_manager.discover_release_year_result("Someone", "Hits (Deluxe Version)", False, modules, held=False)
+    assert "Hits" in asked
 
 
 # (id, db_artist, db_title, expected_album) - every fetcher returns nothing.

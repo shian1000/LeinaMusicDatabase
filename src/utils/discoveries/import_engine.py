@@ -20,6 +20,7 @@ from utils.common.version_names import read_version, title_with_version
 from utils.common.artist_credits import feat_credits, propose_artist_split, strip_feat_credits, with_credits
 from utils.database.latin_names import artist_synonyms, song_titles, transliterated_artist_ids
 from utils.database.other_titles import other_titles
+from utils.database.artist_splitting import artist_of_joined_synonym
 from utils.database.song_artists import song_all_artists, song_main_artists
 from utils.database.song_kinds import (
     is_full_album,
@@ -236,9 +237,9 @@ def find_similar_song(metadata: dict, artist_obj: Artist) -> Song | None:
     if(similarity_percent > SPELLING_CHECK_THRESHOLD):
         # Search DB again with corrected spelling - the same title, not one
         # merely containing it (a corrected "Low" isn't "Lowlands")
-        corrected_core = _title_core(corrected_spelling, drop_the=False)
+        cores = _title_cores(corrected_spelling, drop_the=False)
         for ex_son in existing_artists_songs:
-            if corrected_core and _title_core(ex_son.title, drop_the=False) == corrected_core:
+            if _stored_core(ex_son.title, drop_the=False) in cores:
                 slog(f"      [SPELLCHECK MATCH] Similar song found, deferring decision to caller", priority=1)
                 return ex_son
 
@@ -510,11 +511,16 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     # Optimization 1/2/3: exact match, then local fuzzy match against
     # length-similar candidates (see _match_artist_locally()).
     existing_artist, had_local_candidates = _match_artist_locally(new_artist_name)
+    joined_synonym = existing_artist is not None and existing_artist is artist_of_joined_synonym(
+        open_and_set_global_database_sessions()[0], new_artist_name)
+    if joined_synonym:
+        existing_artist = None  # a new joined artist: review_artist_splits() asks at the end
     # Found by a Latin form, a synonym or likeness, but its name is this one
     # with words more (2026-12-02), or none found but a similar one is there
     # (2026-12-23): asked after the batch, never taken silently
     to_ask = ([existing_artist] if existing_artist is not None and _junk_extension(new_artist_name, existing_artist.name)
-              else artists_to_ask_about(new_artist_name) if existing_artist is None and had_local_candidates else [])
+              else artists_to_ask_about(new_artist_name)
+              if existing_artist is None and had_local_candidates and not joined_synonym else [])
     if to_ask:
         show(f"Found artist {styled(to_ask[0].name, 'blue')} whose name is only similar to "
              f"{styled(new_artist_name, 'green')} - review deferred until the import finishes")
@@ -771,7 +777,7 @@ def find_existing_song(title: str, artist_songs: list, duration_s: int | None = 
     # "Dlaczego drzewa nic nie mówią", nor "Love" "Lovely" (2026-11-12, a
     # folder playlist gave the first one the other's video)
     return next((s for s in artist_songs
-                 if key in {_title_core(t, drop_feat=False, drop_the=False) for t in (s.title, title_with_version(s))}),
+                 if key in {_stored_core(t, drop_feat=False, drop_the=False) for t in (s.title, title_with_version(s))}),
                 None)
 
 
@@ -798,7 +804,7 @@ _TRAILING_YEAR = re.compile(r"\s+" + YEAR + r"(?:\s*r\.?)?\s*$")
 _LEADING_ARTICLE_RE = re.compile(r"^(?:the|an?) ")
 
 
-def _title_core(title: str, drop_feat: bool = True, drop_the: bool = True) -> str:
+def _title_core(title: str, drop_feat: bool = True, drop_the: bool = True, drop_year: bool = True) -> str:
     """A title without brackets, trailing junk ("Official Video", "HD"), a
     trailing "feat. X" (unless not `drop_feat`), a trailing year ("... 2006",
     "... 1997r"; "1979" alone stays), a leading track number ("T03: ") or a leading "The" /
@@ -806,15 +812,31 @@ def _title_core(title: str, drop_feat: bool = True, drop_the: bool = True) -> st
     Cruel Angel's Thesis", 2026-12-22), normalized:
     "Pay Your Respect (Official Lyric Video)" -> "pay your respect". Words
     standing for "&" are dropped too, since normalize() drops the "&" itself.
-    Both sides lose the year, so "Party Like It's 1999" still meets itself."""
+    A stored title keeps its year (_stored_core()): a song is compared by
+    _title_cores()."""
     title = remove_brackets(title or "")
     if drop_feat:
         title = strip_trailing_feat(title)
     title = strip_trailing_junk_suffix(title)
-    title = _TRAILING_YEAR.sub("", title) or title
+    if drop_year:
+        title = _TRAILING_YEAR.sub("", title) or title
     core = normalize(strip_track_number_prefix(title))
     core = " ".join(w for w in core.split() if w not in TITLE_AMPERSAND_WORDS) or core
     return _LEADING_ARTICLE_RE.sub("", core) if drop_the else core
+
+
+def _stored_core(title: str, drop_feat: bool = True, drop_the: bool = True) -> str:
+    """_title_core() of a song's own title, a year at its end being part of
+    it: New Order's "Blue Monday 1988" isn't "Blue Monday" (2026-12-26)."""
+    return _title_core(title, drop_feat, drop_the, drop_year=False)
+
+
+def _title_cores(title: str, drop_feat: bool = True, drop_the: bool = True) -> list[str]:
+    """What _stored_core() of the song an entry's `title` names may be: with
+    its year first ("Party Like It's 1999"), then without ("Skalinada 1986"
+    is "Skalinada"); [] for a title with no core."""
+    cores = _stored_core(title, drop_feat, drop_the), _title_core(title, drop_feat, drop_the)
+    return [core for core in dict.fromkeys(cores) if core]
 
 
 def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = None,
@@ -840,9 +862,9 @@ def find_song_loosely(title: str, artist_songs: list, duration_s: int | None = N
     artist_songs = songs_for_entry(artist_songs, title, duration_s, project, cover)
     for drop_the in (False, True):
         for drop_feat in (False, True):
-            if song is None and (core := _title_core(title, drop_feat, drop_the)):
-                song = next((s for s in artist_songs
-                             if core in (_title_core(t, drop_feat, drop_the) for t in song_titles(s))), None)
+            for core in _title_cores(title, drop_feat, drop_the) if song is None else ():
+                song = song or next((s for s in artist_songs
+                                     if core in (_stored_core(t, drop_feat, drop_the) for t in song_titles(s))), None)
     return (song or _spaceless_or_censored(title, artist_songs) or _dropped_g_twin(title, artist_songs)
             or _slash_as_bracket(title, artist_songs))
 
@@ -860,11 +882,9 @@ def _dropped_g_twin(title: str, artist_songs: list) -> Song | None:
     either side: "Since I've Been Lovin' You" is Led Zeppelin's "Since I've
     Been Loving You" (a Leina Radio request would have added it again,
     2026-12-03). None for none or several."""
-    key = _title_core(_with_ing(title), drop_feat=False, drop_the=False)
-    if not key:
-        return None
+    keys = _title_cores(_with_ing(title), drop_feat=False, drop_the=False)
     found = [s for s in artist_songs
-             if any(_title_core(_with_ing(t), drop_feat=False, drop_the=False) == key for t in song_titles(s))]
+             if any(_stored_core(_with_ing(t), drop_feat=False, drop_the=False) in keys for t in song_titles(s))]
     return found[0] if len(found) == 1 else None
 
 
@@ -891,7 +911,7 @@ def _slash_as_bracket(title: str, artist_songs: list) -> Song | None:
     for song in artist_songs:
         for stored in song_titles(song):
             m = _TRAILING_BRACKET_RE.match(stored or "")
-            if (m and _title_core(m[1], drop_feat=False, drop_the=False) == head
+            if (m and _stored_core(m[1], drop_feat=False, drop_the=False) == head
                     and similarity(normalize(m[2]), tail) >= FILE_TITLE_SIMILARITY_THRESHOLD):
                 found.append(song)
                 break
@@ -917,10 +937,11 @@ def _spaceless_or_censored(title: str, artist_songs: list) -> Song | None:
     file name's "*": "F**K PUTIN!" is "F__K PUTIN!", "J*BIĘ TO WSZYSTKO"
     "J_BIĘ ..." even with a "Jebię ..." beside it (2026-12-22).
     None for none or several - never across artists."""
-    key = _title_core(title, drop_feat=False, drop_the=False).replace(" ", "")
-    if len(key) >= FILE_TITLE_SPACELESS_MIN_CHARS:
+    keys = [key for core in _title_cores(title, drop_feat=False, drop_the=False)
+            if len(key := core.replace(" ", "")) >= FILE_TITLE_SPACELESS_MIN_CHARS]
+    if keys:
         found = [s for s in artist_songs
-                 if any(_title_core(t, drop_feat=False, drop_the=False).replace(" ", "") == key for t in song_titles(s))]
+                 if any(_stored_core(t, drop_feat=False, drop_the=False).replace(" ", "") in keys for t in song_titles(s))]
         if len(found) == 1:
             return found[0]
     if not _CENSORED_RE.search(title or ""):
@@ -930,7 +951,7 @@ def _spaceless_or_censored(title: str, artist_songs: list) -> Song | None:
     if len(found) == 1:
         return found[0]
     patterns = []
-    for form in (normalize, lambda t: _title_core(t, drop_feat=False, drop_the=False)):
+    for form in (normalize, lambda t: _stored_core(t, drop_feat=False, drop_the=False)):
         text = form(_CENSORED_RE.sub(_STARS, title))
         if len(re.sub(r"\W", "", text.replace(_STARS, ""))) < FILE_TITLE_CENSORED_MIN_LETTERS:
             return None
@@ -1090,23 +1111,26 @@ class LocalSongMatcher:
         an "<work> OST" album or a name ending in "OST",
         soundtrack_albums.credited_work()): the one song
         of that title, by any artist, whose album or artists name the work as
-        whole words - "Anna Tsuchiya Inspi' Nana (Black Stones)". None for any
+        whole words - "Anna Tsuchiya Inspi' Nana (Black Stones)", not a longer
+        listed one ("Persona 5 Strikers" for "Persona 5"). None for any
         other entry, or when no song or several do."""
-        from utils.database.soundtrack_albums import credited_work, matching_works
+        from utils.database.soundtrack_albums import credited_work, listed_works, longer_works, matching_works, names_work
 
         metadata = as_entry(metadata)
         name, title = metadata.artist, metadata.title
         if not name or not title:
             return None
         if self._works is None:
-            self._works = matching_works(self.session)
+            self._works, self._listed_works = matching_works(self.session), listed_works(self.session)
         work = credited_work(name, self._works)
         if not work:
             return None
         spellings = {normalize(work), *(key for key, known in self._works.items() if known == work)} - {""}
+        longer = longer_works(spellings, self._listed_works)
         found = [song for song in self._songs_by_title_core(title, metadata.duration_s, metadata.project,
                                                             metadata.is_cover)
-                 if any(_names_words(text, spellings) for text in (song.album, *_artist_names(song, split_parts=False)))]
+                 if any(names_work(text, spellings, longer)
+                        for text in (song.album, *_artist_names(song, split_parts=False)))]
         return found[0] if len(found) == 1 else None
 
     def without_project(self, metadata: dict) -> Song | None:
@@ -1295,12 +1319,12 @@ class LocalSongMatcher:
     def _wanted(metadata: dict) -> tuple:
         metadata = as_entry(metadata)
         title = metadata.title or ""
-        forms = [f for f in {normalize(title), _title_core(title)} if f]
+        forms = [f for f in {normalize(title), *_title_cores(title)} if f]
         return forms, normalize(metadata.artist or "")
 
     @staticmethod
     def _title_forms(song: Song) -> list:
-        return list({f for t in song_titles(song) for f in (normalize(t), _title_core(t)) if f})
+        return list({f for t in song_titles(song) for f in (normalize(t), _stored_core(t)) if f})
 
     def _with_reading(self, metadata: dict) -> tuple | None:
         """(the _wanted() of "Water with Mahalia & Swindle" read as "Water",
@@ -1399,15 +1423,13 @@ class LocalSongMatcher:
                              cover: bool = False) -> list:
         """Every song, any artist, whose title core is `title`'s (full
         albums only for an entry that looks like one)."""
-        core = _title_core(title)
-        if not core:
-            return []
         if self._by_title is None:
             self._by_title = {}
             for song in self.session.query(Song).all():
-                for song_core in {c for c in map(_title_core, song_titles(song)) if c}:
+                for song_core in {c for c in map(_stored_core, song_titles(song)) if c}:
                     self._by_title.setdefault(song_core, []).append(song)
-        return songs_for_entry(self._by_title.get(core, []), title, duration_s, project, cover)
+        found = next((self._by_title[core] for core in _title_cores(title) if core in self._by_title), [])
+        return songs_for_entry(found, title, duration_s, project, cover)
 
     def _similar_title(self, artist: Artist, title: str, duration_s: int | None = None,
                        project: str | None = None, cover: bool = False) -> Song | None:
@@ -1441,7 +1463,7 @@ class LocalSongMatcher:
         wanted = _title_core(title)
         found = []
         for song in songs_for_entry(self._artist_songs(artist), title, duration_s, project, cover):
-            cores = [c for c in map(_title_core, song_titles(song))
+            cores = [c for c in map(_stored_core, song_titles(song))
                      if len(c) >= FILE_TITLE_PREFIX_MIN_LENGTH and wanted.startswith(c + " ")]
             if cores:
                 found.append((max(map(len, cores)), song))
@@ -1467,12 +1489,6 @@ def _names_of(artist: Artist, split_parts: bool = True):
     yield from filter(None, (artist.name, *artist_synonyms(artist), *parts))
 
 
-def _names_words(text: str | None, keys: set) -> bool:
-    """Does normalize(text) hold one of `keys` (normalized) as whole words?"""
-    padded = f" {normalize(text or '')} "
-    return any(f" {key} " in padded for key in keys)
-
-
 def _artist_resembles(name: str, song: Song) -> bool:
     """Does `name` resemble one of _artist_names(song), or is it one with the
     first names cut to initials ("K. Pronko" / "Krystyna Prońko")?"""
@@ -1493,15 +1509,15 @@ def find_songs_by_title(session, title: str, limit: int = 15) -> list:
     usable artist: same title without brackets/junk first, then titles
     containing it or contained in it (at least 4 characters, so "Ja" doesn't
     match half the library). Read-only."""
-    core = _title_core(title)
-    if not core:
+    cores = _title_cores(title)
+    if not cores:
         return []
     exact, partial = [], []
     for song in session.query(Song).all():
-        candidates = [c for c in map(_title_core, song_titles(song)) if c]
-        if core in candidates:
+        candidates = [c for c in map(_stored_core, song_titles(song)) if c]
+        if any(core in candidates for core in cores):
             exact.append(song)
-        elif any(min(len(c), len(core)) >= 4 and (core in c or c in core) for c in candidates):
+        elif any(min(len(c), len(core)) >= 4 and (core in c or c in core) for c in candidates for core in cores):
             partial.append(song)
     by_label = lambda s: (s.artist.name.lower(), s.title.lower())
     return (sorted(exact, key=by_label) + sorted(partial, key=by_label))[:limit]
@@ -1626,6 +1642,10 @@ def find_song_of_main_artist(metadata: dict) -> Song | None:
     before the artist is resolved or created."""
     metadata = as_entry(metadata)
     name = metadata.artist
+    if (known := artist_of_joined_synonym(open_and_set_global_database_sessions()[0], name)) is not None:
+        # resolve_artist() makes the credit a new artist: a song the synonym's artist has is no new one
+        return find_existing_song(metadata.title, get_songs_from_db_session(artist_categories[2], known.id),
+                                  metadata.duration_s, metadata.feat_artists, metadata.project, metadata.is_cover)
     proposal = propose_artist_split(name) if name else None
     # Only a "feat." credit (proposal.feat): "A & B" may be one band's name
     if not proposal or not proposal.feat or len(proposal.main) != 1:
@@ -1791,7 +1811,7 @@ class _ImportBatch:
             _found_existing_song(metadata, main_song, self.entries)
             self.skipped.append((label, "Song already exists"))
             self.timings[label] = {'total': time.time() - entry_start, 'artist': 0.0, 'song': 0.0}
-            return f"song exists, id {main_song.id} by its main artist (featuring {', '.join(metadata.feat_artists)})"
+            return f"song exists, id {main_song.id} by its main artist (featuring {', '.join(metadata.feat_artists or ['nobody'])})"
 
         artist_start = time.time()
         new_artist_obj, artist_is_pending = resolve_artist(metadata, self.artist_cache, self.artist_conflicts)

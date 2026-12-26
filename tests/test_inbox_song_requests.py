@@ -1012,6 +1012,7 @@ def test_a_stylised_spelling_of_the_channel_name_is_offered_as_the_artist(env, m
     ("Brodka", "Brodka - Topic"),  # the artist's own channels, the same name
     ("Myslovitz", "MyslovitzVEVO"),
     ("Okean Elzy", "Okean Elzi"),  # an artist the database knows is no spelling
+    ("Sylwia Grzeszczak i Liber", "Sylwia Grzeszczak"),  # one artist of a joint credit
 ])
 def test_the_channel_name_isnt_offered_for_an_unrelated_or_the_same_name(env, monkeypatch, artist, channel):
     [case] = _channel_review_cases(env, monkeypatch, [
@@ -2676,7 +2677,9 @@ _MISSED_SONGS = [
     # Upload junk the cleanup lists don't know after the title
     ("Chumbawamba", "Tubthumping", {}, "Chumbawamba",
      "Tubthumping Officiel official Soundtrack World Cup 98 Coupe du monde 98"),
+    # ... or words that may be the title's: offered, not pre-selected (2026-12-26)
     ("Mínus", "The Long Face", {}, "Mínus", "-The Long Face -Icelandic Rock & Roll legends"),
+    ("Кино", "Звезда", {"title_latin": "Zvezda"}, "Кино", "A Star Called the Sun / Кино - Звезда по имени Солнце"),
     # The artist and the title in quotes in the artist field
     ("Jennifer Paige", "Crush", {}, "JENNIFER PAIGE 'CRUSH'", "Original Version"),
     # An unknown uploader, a distinctive title only one song has
@@ -2712,9 +2715,9 @@ def test_the_review_offers_the_song_the_database_has(env, artist, title, fields,
     assert case.possible[1]
     from utils.ui import inbox_request_review as review
     values = [choice.value for choice in review._song_request_choices(case)]
-    live = rs.read_version(asked_title) is not None
-    assert (values[0] == (review._SAME_SONG, song)) != live and (review._SAME_SONG, song) in values
-    assert bool(case.possible_doubt) == live
+    doubted = rs.read_version(asked_title) is not None or title in ("The Long Face", "Звезда")
+    assert (values[0] == (review._SAME_SONG, song)) != doubted and (review._SAME_SONG, song) in values
+    assert bool(case.possible_doubt) == doubted
 
 
 @pytest.mark.parametrize("stored, asked", [
@@ -3175,6 +3178,22 @@ def test_a_title_artist_swap_with_a_cover_and_guest_credit_is_the_channels_song(
     assert ("Walk off the Earth", "(Lady Gaga Cover) Ft. Roomie") not in case.suggestions
 
 
+@pytest.mark.parametrize("artist, title, swapped", [
+    # 2026-12-26: the title is the song's own, not the artist Perfect's or Passenger's name
+    ("Lucas & Steve", "Perfect (feat. Haris) [LUM!X Remix]", None),
+    ("Lucas & Steve", "Perfect (feat. Haris)", None),
+    ("LUM!X x MOKABY & D.T.E x Gabry Ponte", "The Passenger (LaLaLa)", None),
+    # Any other bracket says nothing against the swap
+    ("I Follow Rivers", "Passenger (La Vie d'Adèle)", ("Passenger", "I Follow Rivers")),
+    ("Live It Up", "Passenger feat. Will Smith", ("Passenger", "Live It Up ft. Will Smith")),
+])
+def test_a_title_that_only_sounds_like_an_artist_isnt_swapped(env, artist, title, swapped):
+    for name in ("Perfect", "Passenger"):
+        _add(env["session"], name, "Another Song")
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v1"}])
+    assert case.pending and case.suggested == swapped
+
+
 def test_a_reading_titled_only_with_credits_is_never_offered(env):
     [case] = _real_cases(env, [{"title": "Unrelated", "artist": "Nobody Known"}])
     case.suggested, case.also_suggested = ("Walk off the Earth", "(Lady Gaga Cover) Ft. Roomie"), [("A", "Song")]
@@ -3197,18 +3216,16 @@ def test_a_joined_readings_known_artist_with_a_song_of_that_title_is_offered(env
     assert _first_choice_is_the_song(case, song)  # not the joined reading
 
 
-def test_a_studio_version_request_is_the_original_pre_selected(env):
+def test_a_studio_version_request_is_the_original(env):
     # 2026-12-18: "Money - Pink Floyd HD (Studio Version)" found #1581 Pink
     # Floyd - Money but doubted it as "a version (other)": "Studio Version"
-    # names the original recording, like "Album Version"
+    # names the original recording, like "Album Version" (dropped from the title since 2026-12-26)
     song = _add(env["session"], "Pink Floyd", "Money", "Time")
 
     [case] = _reviewed_cases(env, [{"title": "Pink Floyd HD (Studio Version)", "artist": "Money",
                                     "youtube_video_id": "money1"}])
 
-    assert case.pending and case.possible is not None and case.possible[0].id == song.id
-    assert not case.possible_doubt
-    assert _first_choice_is_the_song(case, song)
+    assert case.status == rc.ALREADY_IN_DATABASE and case.existing.id == song.id
 
 
 def test_a_title_after_a_wave_dash_is_the_songs_title(env):
@@ -3267,6 +3284,10 @@ def _first_choice_is(case, song) -> bool:
     # A title of "?" and a bracket, a year and "Musikvideo" in the request
     ("Nena", "? Fragezeichen [1984] [Musikvideo]",
      {"title": "NENA | ? Fragezeichen [1984] [Musikvideo]", "channel": "NENA"}, ("Nena", "? (Fragezeichen)", {})),
+    # The bracket's text without its bracket, in quotes
+    ("Stray Kids", "(스트레이키즈) '특 S-Class'",
+     {"title": "Stray Kids (스트레이키즈) '특 S-Class' Official Audio", "channel": "Uploader"},
+     ("Stray Kids", "특 (S-Class)", {})),
     # "The" left out, the stored title "<title> - <its translation>"
     ("KLEZMATICS", "Barikadn",
      {"title": 'KLEZMATICS "Barikadn" (Barricades) - Live @ Town Hall NYC', "channel": "The Klezmatics"},
@@ -3854,3 +3875,55 @@ def test_a_remix_isnt_offered_for_the_plain_title(env, title, offered):
     [case] = _real_cases(env, [{"title": title, "artist": "Alan Walker"}])
     assert case.pending
     assert (case.possible is not None and case.possible[0].id == remix.id) == offered
+
+
+# ==================== Old YouTube playlists, batch 8, 2026-12-26 ====================
+
+@pytest.mark.parametrize("project, length, doubt", [
+    (None, 320, None),
+    (None, 312, "312 s"),            # the only known length is 332 s
+    ("Męskie Granie", 332, "Męskie Granie"),  # 2026-12-26: its recording was pre-selected for the studio one
+])
+def test_a_song_that_may_be_another_recording_is_offered_with_a_doubt(env, monkeypatch, project, length, doubt):
+    from utils.database.datatables import Project
+    song = _add(env["session"], "Krzysztof Zalewski", "Jak dobrze")
+    song.project = Project(name=project) if project else None
+    env["session"].commit()
+    _library(monkeypatch, (332, song, "x.mp3"))
+    [case] = _reviewed_cases(env, [{"title": "Jak dobrze by Krzysztof Zalewski", "artist": "Whoever",
+                                    "duration_s": length}])
+    assert case.pending and case.possible[0].id == song.id
+    assert (case.possible_doubt is None) if doubt is None else doubt in case.possible_doubt
+    assert _first_choice_is(case, song) == (doubt is None)
+
+
+def test_a_song_whose_guests_only_are_named_is_offered(env):
+    # Kojey Radical's "Water" was offered nothing: only its guests are named in full
+    session = env["session"]
+    water = _add(session, "Kojey Radical", "Water")
+    _add(session, "Someone", "Kojey")
+    for guest in ("Mahalia", "Swindle"):
+        _credit(session, water.id, guest, "main")
+    session.commit()
+    env["videos"]["v1"] = {"title": "Kojey- Water with Mahalia & Swindle (FIFA 19 Official Soundtrack)", "channel": "fan"}
+    [case] = _reviewed_cases(env, [{"title": "Kojey", "artist": "Water with Mahalia & Swindle",
+                                    "youtube_video_id": "v1"}])
+    assert case.possible is not None and case.possible[0].id == water.id
+
+
+def test_a_videos_whole_title_is_a_song_stored_without_its_article(env, monkeypatch):
+    song = _add(env["session"], "Robert Burns", "Man's a Man for A' That Rabbie Burns")
+    title = "A Man's a Man for A' That Rabbie Burns."
+    monkeypatch.setitem(rc._video_infos, "v1", {"title": title, "channel": "HAZRIC"})
+    [case] = _real_review_cases(env, [{"title": title, "artist": "HAZRIC", "youtube_video_id": "v1"}])
+    assert case.possible is not None and case.possible[0].id == song.id
+
+
+def test_an_artist_only_the_videos_description_credits_is_no_doubt(env):
+    # "Release" / "Resist and Disorder": the description lists co-writers beside Rezodrone
+    song = _add(env["session"], "Rezodrone", "Resist and Disorder")
+    env["descriptions"]["v1"] = ("Provided to YouTube by X\n\nResist and Disorder · Rezodrone · The Cartesian Duelists"
+                                 "\n\nResist and Disorder")
+    [case] = _reviewed_cases(env, [{"title": "Resist and Disorder", "artist": "Release", "youtube_video_id": "v1"}])
+    assert case.pending and case.possible[0].id == song.id
+    assert case.possible_doubt is None and _first_choice_is(case, song)

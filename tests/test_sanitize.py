@@ -474,6 +474,7 @@ def test_a_field_that_is_only_a_site_name_is_emptied_only_where_something_else_n
     ("Full Lyrics Video", "Full Lyrics Video"),
     ("Don't Be So Shy (Filatov & Karas Remix) /", "Don't Be So Shy (Filatov & Karas Remix)"),
     ("Dance with Somebody (UK Radio Edit)", "Dance with Somebody"),
+    ("Jak dobrze (studio version)", "Jak dobrze"),
     # ... but nothing a stored title may be made of
     ("Lambada 1989", "Lambada 1989"),
     ("Bumerang (PL)", "Bumerang (PL)"),

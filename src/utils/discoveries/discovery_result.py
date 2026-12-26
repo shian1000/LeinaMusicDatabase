@@ -91,10 +91,13 @@ class YearDiscoveryResult:
     needs_review marks a year that's only a guess (e.g. a YouTube upload
     date) - the caller shows it to the user instead of writing it straight
     away. source_url is what to show them alongside it. release_kind: as
-    DiscoveryResult's, of the release the year is of. unchecked: set by the
-    manager only, see discoveries_manager.discover_release_year_result().
+    DiscoveryResult's, of the release the year is of; also
+    ALBUM_TYPE_COMPILATION for one that may be a compilation (the year starts
+    unticked in the review). unchecked: set by the
+    manager only, see discoveries_manager.discover_release_year_result()
+    (year None then: MusicBrainz's own lookup failed).
     """
-    year: int
+    year: Optional[int]
     matched_title: Optional[str] = None
     matched_artist: Optional[str] = None
     needs_review: bool = False

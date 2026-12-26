@@ -270,6 +270,7 @@ YOUTUBE_TITLE_JUNK_PHRASES = [
     "US Radio Edit",
     "Radio Version",
     "Album Version",
+    "Studio Version",
     "Original Mix",
     "Explicit",
     "Clean Version",

@@ -15,6 +15,7 @@ A soundtrack the owner confirms goes on the list (list_album_work()): its
 album brought to "<work> OST" in "Resolve soundtrack album names", or saved
 from the Albums step's soundtrack guesses."""
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
@@ -79,6 +80,26 @@ def credited_work(artist_name: str | None, works: dict[str, str]) -> str | None:
     matching_works()), or one ending in a soundtrack word ("Tekken 5 OST" ->
     "Tekken 5") - or None."""
     return works.get(normalize(artist_name or "")) or soundtrack_work(artist_name)
+
+
+def names_work(text: str | None, spellings: set[str], other: set[str] = frozenset()) -> bool:
+    """Does normalize(text) hold one of `spellings` (normalized) as whole
+    words, outside every name of `other` (longer_works())?"""
+    padded = f" {normalize(text or '')} "
+    for name in other:
+        padded = padded.replace(f" {name} ", " | ")
+    return any(f" {spelling} " in padded for spelling in spellings)
+
+
+def longer_works(spellings: set[str], listed: dict[str, str]) -> set[str]:
+    """The spellings of other listed works holding one of `spellings` as
+    whole words: "persona 5 strikers" for "persona 5". Not of one named
+    "<work>: <subtitle>" ("Ghost in the Shell: Stand Alone Complex") or
+    "<work> Remastered", which uploads call by the work alone. Leina Radio's
+    SoundtrackWorks.longerThan() is the same rule."""
+    return {key for key, name in listed.items()
+            if key not in spellings and names_work(key, spellings)
+            and normalize(re.sub(r"\s+remastered$", "", name.split(":")[0], flags=re.IGNORECASE)) not in spellings}
 
 
 def soundtrack_work_named(session, name: str | None) -> SoundtrackWork | None:

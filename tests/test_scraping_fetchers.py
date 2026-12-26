@@ -126,6 +126,17 @@ def test_spotify_single_year_from_its_track_page(monkeypatch):
     assert (result.year, result.matched_title, result.matched_artist) == (1975, "Bohemian Rhapsody", "Queen")
 
 
+def test_a_year_from_a_compilations_track_page_is_only_offered(monkeypatch):
+    # Danuta Rinn's 1970s song got 2015 from "40 Piosenek Danuty Rinn" (2026-12-26)
+    for album, unsure in (("40 Piosenek Danuty Rinn", True), ("A Night at the Opera", False)):
+        page = SPOTIFY_TRACK_PAGE.replace("</section>", f'<a href="/album/A1">{album}</a></section>')
+        FakeBrowser({spotify._search_url("Queen Bohemian Rhapsody", "tracks"): SPOTIFY_TRACKS,
+                     "https://open.spotify.com/track/T1": page}).install(spotify, monkeypatch)
+        result = spotify.get_release_year("Queen", "Bohemian Rhapsody", is_single=True)
+        assert (result.year, result.needs_review, result.release_kind) == (
+            1975, unsure, "compilation" if unsure else None)
+
+
 def _spotify_track_page(album):
     return f"""
 <section data-testid="track-page">

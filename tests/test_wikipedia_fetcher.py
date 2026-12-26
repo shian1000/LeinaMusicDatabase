@@ -220,3 +220,13 @@ def test_sections_of_songs_outside_albums_give_no_album(monkeypatch):
     _track_listing_page(monkeypatch, module, "Depeche Mode discography", f"<html><body>{page}</body></html>")
 
     assert module.get_album_name("Depeche Mode", "Heroes") is None
+
+
+def test_a_composers_list_of_works_is_no_album(monkeypatch):
+    # Bronius Kutavičius' piece got the album "Works" (2026-12-26)
+    module = load_wikipedia_fetcher_module()
+    page = '<div class="mw-heading mw-heading2"><h2>{}</h2></div><ul><li>Last Pagan Rites (1978)</li></ul>'
+    for heading, album in (("Works", None), ("Selected works", None), ("Compositions", None), ("Requiem", "Requiem")):
+        _track_listing_page(monkeypatch, module, "Bronius Kutavičius",
+                            f"<html><body>{page.format(heading)}</body></html>")
+        assert getattr(module.get_album_name("Bronius Kutavičius", "Last Pagan Rites"), "album", None) == album

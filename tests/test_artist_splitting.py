@@ -38,6 +38,10 @@ PARSE_CASES = [
     ("MIUOSH | SMOLIK | NOSPR", ["MIUOSH", "SMOLIK", "NOSPR"], [], False),
     ("NAVIBAND || VOLNY CHOR", ["NAVIBAND", "VOLNY CHOR"], [], False),
     ("Ленинград | Leningrad", ["Ленинград", "Leningrad"], [], False),
+    # one duo's name, not two artists "Jack"
+    ("Jonas Blue feat. Jack & Jack", ["Jonas Blue"], ["Jack & Jack"], True),
+    ("Jonas Blue & Jack & Jack", ["Jonas Blue", "Jack & Jack"], [], False),
+    ("Jack & Jack", None, None, None),
     # "Group (lineup)": the group plus its members, never pre-selected
     ("Męskie Granie Orkiestra 2026 (Igor Herbut, Zalia, Vito Bambino)",
      ["Męskie Granie Orkiestra 2026", "Igor Herbut", "Zalia", "Vito Bambino"], [], False),
@@ -113,6 +117,17 @@ def test_joining_words_split_only_when_a_part_already_exists(session):
     assert set(candidates[one_known.name].existing) == {"Скрябін"}
     assert not candidates[one_known.name].preselected
     assert candidates[all_known.name].preselected
+
+
+def test_x_and_the_y_is_split_only_when_both_are_artists(session):
+    bands = [_artist_with_song(session, name) for name in ("The Mamas & the Papas", "Tyler, The Creator")]
+    joint = _artist_with_song(session, "John Legend & The Roots", "Wake Up Everybody")
+    _artist_with_song(session, "John Legend", "Ordinary People")
+    assert split.find_split_candidates(session) == []
+
+    _artist_with_song(session, "The Roots", "The Seed")
+    assert [c.artist for c in split.find_split_candidates(session)] == [joint]
+    assert all(split.proposed_split_of_new_name(session, band.name + " ") is None for band in bands)
 
 
 def test_a_new_name_joined_by_and_of_musicbrainz_artists_is_proposed_preselected(session, monkeypatch):

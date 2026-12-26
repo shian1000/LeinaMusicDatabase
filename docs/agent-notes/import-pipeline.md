@@ -251,7 +251,9 @@ imports.
 `check_spelling(artist, title)` always returns a dict with `corrected_artist` /
 `corrected_title` **present**: on a MusicBrainz hit they hold the corrected
 values (plus `_norm` variants, scores, `"found": True`); on no match they echo
-the unchanged inputs with `"found": False`.
+the unchanged inputs with `"found": False`. `"found": None` = MusicBrainz didn't answer, nothing
+is cached: also when the precise query failed and the keyword one found only another song
+("Neverne bebe - Da Bog da lažem" had Oliver Mandić's "Neverne Bebe" cached for good, 2026-12-26).
 
 MusicBrainz's artist is taken only when its title resembles ours too
 (`_takes_mb_artist()`): a near-identical name on another title is another artist
@@ -329,7 +331,10 @@ hands every artist the batch *created* to `review_artist_splits()` (see `docs/da
 becomes A + guest B in the same sitting. Only new artists: an artist that already existed was
 matched as a whole name, which is the "it's already one artist in the DB" signal. Splitting isn't
 done inline because the review has to be one batch, and the resolve/dedup machinery above works on
-whole names. The id snapshot is the hook — no flag is threaded through `resolve_artist()`.
+whole names. One exception: a joined credit that is only a *synonym* of one of its parts, every part an artist here
+by that very name ("Fisz & Emade & Tworzywo Sztuczne", Fisz's synonym), is made a new artist and so offered
+(`artist_splitting.artist_of_joined_synonym()`); a song Fisz already has is still found. "Nick Cave & The Bad Seeds"
+and a duo that is an artist's other name stay the artist's. The id snapshot is the hook — no flag is threaded through `resolve_artist()`.
 
 ## The "Spell check existing data" menu batches the same way
 

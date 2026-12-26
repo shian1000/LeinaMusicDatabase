@@ -108,6 +108,23 @@ def test_an_empty_answer_after_an_unanswered_query_is_not_cached(cache, monkeypa
     assert spellcheck_cache.get("Rammstein", "Seemann") is None
 
 
+def test_another_song_found_after_an_unanswered_query_is_not_cached(cache, monkeypatch):
+    # The keyword query's Oliver Mandić - "Neverne Bebe" stayed the answer for good,
+    # and the song got a 2026 single's album and year (2026-12-26)
+    def answer(artist, title):
+        class Response:
+            def json(self):
+                return {"recordings": [{"title": title, "artist-credit": [{"artist": {"name": artist}}]}]}
+        answers = iter([None, Response()])
+        monkeypatch.setattr(text_utils, "mb_get", lambda *a, **k: next(answers))
+        return text_utils.check_spelling("Neverne bebe", "Da Bog da lažem")
+
+    assert text_utils.spelling_lookup_failed(answer("Oliver Mandić", "Neverne Bebe"))
+    assert spellcheck_cache.get("Neverne bebe", "Da Bog da lažem") is None
+    # The song itself is an answer, whichever query found it
+    assert answer("Neverne bebe", "Dabogda lažem")["corrected_title"] == "Dabogda lažem"
+
+
 def test_an_empty_answer_is_still_cached_as_not_found(cache, monkeypatch):
     _musicbrainz(monkeypatch, [])
 

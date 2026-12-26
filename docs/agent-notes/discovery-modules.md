@@ -79,7 +79,12 @@ the stop-word list (which is inherently ambiguous — a comma could be a real cr
 part of the title), `discover_album_name()` compensates with a fallback: if a module's truncated
 query comes up empty *and* truncation actually changed something, it retries that same module once
 more with the original, untruncated (but still parenthetical-stripped) artist/title before moving
-on. This runs before the synonym-retry step. Because it's implemented in the manager rather than
+on. A piece's part is the exception, kept by the regex itself: "Alone, Pt. II" asked for as "Alone" was
+answered with the first part's album, so no retry followed (Alan Walker, 2026-12-26). For the same reason a
+song's title naming a version (`read_version()`: "Compass (Red Dead on Arrival Version)") is asked for only
+whole, never as "Compass"; an album's title still is, "(Deluxe Version)" being an edition. A surely read
+version is stored without its marker, so this is about the plain "... version" ones left in titles. The
+retry runs before the synonym-retry step. Because it's implemented in the manager rather than
 per-module, every fetcher gets the fallback for free. The synonym retry needs the same pair. It
 tries the truncated title first and then the untruncated one, once per synonym (`split_synonyms()`:
 the column is a comma-separated list, and sending it whole, "Taras Chubai, Тарас Чубай", matched
@@ -516,7 +521,8 @@ normal DB → YouTube `search_video_ytdlp()` matching (yt-dlp, no API quota) and
 the date with `get_video_release_year()`, which prefers yt-dlp's `release_date`/`release_year`
 (YouTube Music's "Released on") over `upload_date`. An upload date is often not the release date (a
 live session, a reupload), so it returns `YearDiscoveryResult(needs_review=True, source_url=...)`.
-`discover_release_year_result()` passes that flag through. `fill_missing_years.py` doesn't write flagged years straight away:
+Spotify's flags the year of a track whose album is titled like a compilation (`release_kind` "compilation": unticked
+in the review, no facts for a rule). `discover_release_year_result()` asks on after a flagged year and returns it only when nobody has a sure one. `fill_missing_years.py` doesn't write flagged years straight away:
 `_review_unsure_years()` lists them all at the end in one checkbox prompt, all ticked, and like
 every other checkbox review the ticked years are written. An unticked one asks for the right year
 (1900 to next year), and an empty answer leaves the song without one. The same review takes a year an imported title named ("Legenda (1991)", from the import's `SongEntry` hints) when no module found one - only when Years runs with the import's `entries` (`fill_missing_years(songs, entries)`). Albums are looked up too (one track's video date says little about
@@ -907,8 +913,8 @@ discarded. It's an exact key match, so "Lee" or "Cody Lee Band" still don't pass
   scan is the only guard, and it can fire on the wrong section: the manager's first query cuts a title at "&" ("Initial
   D - Night & Day" → "Night"), Wikipedia answers with the franchise page "Initial D", and its
   "See also" list held "Wangan Midnight" — "See also" came back as the album. So the scan skips
-  `NON_TRACK_HEADINGS` (see also, references, music videos, charts, ... - a discography's "Music
-  videos" table gave Depeche Mode's "Heroes" that album) and matches the title as
+  `NON_TRACK_HEADINGS` (see also, references, music videos, charts, works, ... - a discography's "Music
+  videos" table gave Depeche Mode's "Heroes" that album, a composer's list Kutavičius' piece "Works") and matches the title as
   whole words (`_contains_words()`), never as a substring.
 
 ## MusicBrainz: which release becomes the album, and what it can't find
@@ -932,7 +938,8 @@ a soundtrack), then 25 without live ones. Never `NOT secondarytype:live`: it dro
 of whose releases is live, the studio one too. A hit whose comment says live or re-recorded
 (`_OTHER_TAKE_COMMENT_RE`) is skipped, unless the title asked is a live version's. A "Various Artists"
 Album counts only as a soundtrack - any other is a sampler nobody typed Compilation; "Promo Only"
-releases, which MusicBrainz credits otherwise, are in `blacklist.txt`, and a soundtrack named with its
+releases, which MusicBrainz credits otherwise, and "... Sampler" (Puddle of Mudd's "Come Clean Album Sampler", of
+the album's own year) are in `blacklist.txt`, and a soundtrack named with its
 own or the next year is one too (`_is_yearly_sampler()`: "Berlin Tag & Nacht: Party & Feiern 2017", out 2016;
 a film's soundtrack still beats its lead single, "Can't Stop the Feeling!"). Measured on 48 songs: 46 right
 in 84 requests, before 35 in 141.
@@ -945,6 +952,25 @@ So a truly joint song on only the second artist's album gets its single (David G
 Leray's "Baby Don't Hurt Me", not Anne-Marie's "UNHEALTHY"). Of 70 stored songs with several artists 3
 changed their album; the others are that one, "Symphony" (Clean Bandit's own album) and "Panamera Flow".
 
+**A track's place is the one most of the album's releases have** (`_usual_edition()`): the first release listed
+may be a video's in the same release group ("Livin' on a Prayer" got 6 from "Slippery When Wet: The Videos", not 3)
+or a DVD titled as the album ("All Along the Watchtower", 4 on disc 2, not 15). The tracklist for the run's cache is
+that release's too. Vinyl sides ("A3") don't vote. Found only through a version's recording, the album comes without
+a place (a remix is a bonus track).
+
+**A soundtrack with a remix of the song isn't its album**: the remix, titled otherwise, is first out there, so
+`_is_reissue()` by the recording's title let "Fast & Furious 9" (2021) through for The Prodigy's "Breathe" (1996).
+`_pick_release_with_entry()` holds a "Various Artists" release of a recording that isn't the song's own against the
+song's first appearance; as every later one it is dropped, not offered. MusicBrainz's search returns no recording of
+"Breathe" on the original "The Fat of the Land", only a remix on a 2025 edition: its release group's first date
+(1997) then gives the album.
+
+**An artist filed under another name is searched by id** (`_search_recordings()`, `_artist_filed_otherwise()`):
+`artist:"..."` finds only recordings credited with that name. SEATBELTS' "Tank!" came with the 2022 Netflix
+soundtrack alone, its 1998 recording being credited to "シートベルツ", the artist's own name there. When all hits
+credited as asked are one artist of another name, the search is repeated with its `arid:` (one more request) and
+the credits read as asked, so the manager's artist check passes.
+
 **A title starting with a bracket is searched whole** (`text_utils.unbracketed()`, the queries and iTunes): "(You
 Gotta) Fight For Your Right (To Party)" without its brackets' text was once cut to nothing and searched as such.
 
@@ -956,9 +982,14 @@ Gotta) Fight For Your Right (To Party)" without its brackets' text was once cut 
   (`year_after_the_song()`, one MusicBrainz request), is only a guess - the next modules are asked, and if
   none knows better it waits in the "unsure album" review, never saved unattended. The answer is
   remembered (`AlbumMatch.year_held`), so `_save_album_details()` doesn't ask again. MusicBrainz not answering
-  is no "nothing older known": such an album is a guess too (`AlbumMatch.unchecked`), looked up once more at the end
-  of the run, then left to the review (Spotify's "Beastie Boys Music", 2020, was saved for the 1986 song,
-  2026-12-25). Not caught: a live
+  is no "nothing older known" (Spotify's "Beastie Boys Music", 2020, was saved for the 1986 song), nor is its own
+  album lookup failing a "not found": `get_album_name()` / `get_release_year()` raise then (they returned None, and
+  Spotify's "Staying Alive (OST)", which came without a year to hold, was saved for "Stayin' Alive"). Either way
+  `discover_album()` ends with an `AlbumMatch.unchecked` - no other module, no fallback -, the song is looked up once
+  more at the end of the run and, still unanswered, neither saved, asked about nor marked done: the next run asks
+  again. A title like a
+  compilation's (`looks_like_compilation()`: "40 Piosenek Danuty Rinn") from a source not typing it an album
+  (Spotify's pages) is a guess too, and its year is dropped. Not caught: a live
   release neither its title, its track nor its year gives away (Spotify's "Montreal 1983" for "Let's Dance").
 
 **An album's tracklist must hold a song music.db has on the album.**
@@ -999,7 +1030,7 @@ release-group search by Zaucha finds nothing. But MusicBrainz has his song on a 
 so 2014 can't be its year. `discoveries_manager.year_after_the_song(year, artist, title, modules,
 source)` asks a module among `modules` with `first_appearance_year()` (MusicBrainz, one request)
 and calls a year more than the margin later a reissue's (True / False, None = MusicBrainz didn't answer: another
-module's year is preferred, else the result is `unchecked` - Years looks it up again at the end of the run and,
+module's year is preferred, else the result is `unchecked`, as it is with no year at all when MusicBrainz's own year lookup failed - Years looks it up again at the end of the run and,
 still unanswered, leaves the song for the next run instead of saving or asking). Years drops such a result and asks the
 next module (an album's first song is held against); Albums leaves the year out of
 `_save_album_details()`. Not asked about MusicBrainz's own single-mode or album answers, which
@@ -1058,6 +1089,12 @@ reissue. Further rules, each from a real miss (2026-11-19, second round):
 - **A version's recording isn't the song** (`_is_queried_song()`: `read_version()` +
   `sure_version()`, unless the query is a version too): "Losing Grip (Demo)" is on a 2001 "Let
   Go: Demo Tracks". **Bootleg** releases never count.
+- **A demo tape** (secondary type "Demo") counts only for a title naming a demo. The 1991 tape "Rage Against
+  the Machine" was no pick itself: `_original_album()` took it for the original of the album's 20th anniversary
+  edition, and "Killing in the Name" got its id and year (2026-12-26).
+- **Left as it is: an EP gathering earlier singles.** Joel Corry's "Lonely" and "Head & Heart" (2020 singles) get
+  "Four for the Floor" (2021). An EP months after its lead single is the usual case and beats the single on
+  purpose; nothing in the search hits tells the two apart, only the first dates of all the EP's tracks would.
 - **A lone early compilation** more than the margin before every other release doesn't set the
   first appearance (`_first_appearances()`): MusicBrainz lists Dido's box "Life for Rent / No
   Angel" as 1999. A lone EP or album does (Denis & Denis). For the *year* the album answer
@@ -1109,7 +1146,15 @@ reissue. Further rules, each from a real miss (2026-11-19, second round):
   release-group search still takes the first title-matching group it gets (its answer carries no
   release disambiguation, and self-titled albums share titles).
 - **`first_appearance_year()`**: the same earliest year as one request, for the manager's
-  `year_after_the_song()` (below). A re-check of the 68 songs with a
+  `year_after_the_song()` (below), only of recordings credited to the artist asked about (`_is_credited()`: the
+  manager's artist check, the whole credit, MusicBrainz's aliases): `artist:"Jungle"` also finds Ruby Fruit Jungle,
+  whose "Good Times" (1997) cost Jungle's (2022) its year. The single-mode year filters the same way. The album
+  search doesn't: the manager drops another artist's album anyway. No hit at all is asked again by
+  `check_spelling()`'s spelling, as in `get_album_name()`: "Da Bog da lažem" (2001) is "Dabogda lažem" there, and a
+  2026 re-release's year passed as nothing was known. Both raise when the spelling wasn't answered.
+- **A collection's year isn't the song's** in single mode: when the best release is titled "Singles" or like a
+  compilation, the recording's earliest release counts, a lone compilation too (Nipplepeople's "Sutra": 2010, not
+  the 2015 of "Singles"). A re-check of the 68 songs with a
 MusicBrainz album on 2026-11-19 changed only reissues and compilations ("CDN", 2017, for Hey's
 1990s songs; "ZKM Live"; a chart) besides the cases above. The single-mode year
 (`get_release_year(is_single=True)`) never takes a reissue's year and takes the earliest one, not

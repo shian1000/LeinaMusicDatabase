@@ -57,7 +57,7 @@ songs without one (grouped and decided with the dead links' `group_link_reports(
 have (`song_requests`): added automatically only by a rule of the owner's for
 `song_request` (owner's choice 2026-11-13, ending "never automatically";
 `song_request_facts()`, the import run unattended; MusicBrainz unreachable = its facts None) - else the owner adds them (the review
-may suggest a swap or split MusicBrainz knows, `musicbrainz_suggestion()` - before it the video's channel name for an artist only stylised from it, `suggest_from_channel_spelling()` -, asked per case right
+may suggest a swap or split MusicBrainz knows, `musicbrainz_suggestion()` - before it the video's channel name for an artist only stylised from it (not the channel of one artist of a joint credit), `suggest_from_channel_spelling()` -, asked per case right
 before it's shown, never the pass; a rejection is undone by its menu's "Reopen rejected
 requests", `reopen_rejected_requests()`; through
 `run_import_batch()`; a "ft. X" / "(feat. X)" in the title becomes the metadata's `feat_artists`, which
@@ -106,7 +106,7 @@ also reads the YouTube Music credit, `artists` / `track` - "Группа кро�
 "Группа КИНО" -, artist names in Latin letters (`matching_key()`, "N.R.M." / "Н.Р.М."), without a leading
 "The" (6+ letters) and a joined name's parts in any order (`ArtistNames`), and a stored title by each part
 of "<title> - <translation>", bracketed when nothing else is left ("? (Fragezeichen)") or in the other
-alphabet ("Minsk-Mensk" / "Мінск-Менск"), `_title_phrases()` - 2026-12-18);
+alphabet ("Minsk-Mensk" / "Мінск-Менск") or without its brackets' signs ("특 S-Class" / "특 (S-Class)"), `_title_phrases()` - 2026-12-18);
 a reading that cut a known artist out of a title MusicBrainz has as asked ("Mountain" / "Mississippi Queen")
 isn't pre-selected, `doubt_title_split()` → `case.reading_doubt`, and a record label's channel
 (`RECORD_LABEL_CHANNELS`, "... Records") is never read as the artist, `is_label_channel()`;
@@ -149,7 +149,8 @@ table, stops using them. A trigger on `song_id_changes` keeps its `song_id` curr
 known video or its names; `_unsure_match()` holds one the names reach only loosely (the matcher drops
 every bracket and looks a joined artist up by its first name, right for files): only the stored title has
 a bracket saying something (not junk, a guest, a year, the release), the request credits a main or guest
-artist the song doesn't, or - only when artist and title aren't the very same - the length is
+artist the song doesn't (named only by the video's description, which lists co-writers: offered with no doubt,
+"Resist and Disorder"), or - only when artist and title aren't the very same - the length is
 `SONG_REQUEST_FAR_LENGTH_RATIO` off every known one of the song (videos, library files). It becomes
 `case.possible`, not pre-selected, and nothing is added or settled by itself. Why: "When we split up"
 was settled as the street take "... (Vilnius Temperature (-9 °C)", "MIUOSH, SMOLIK, NOSPR - Wizje" as
@@ -200,6 +201,22 @@ Readings and offers of the same day, after five requests were offered nothing (`
   the doubt about a live version. "Live" itself may be a title's word and stays;
 - the video's whole title being that of exactly one song, 3 words and 12 characters or more, whoever is asked for
   (`video_titled_song()`: "SNK" / "KOF XIV"). Only from data the run has already, only offered.
+
+Rules of 2026-12-26: a song that may be (`case.possible`) isn't pre-selected when it is a project's recording the
+request doesn't name, or its nearest known length is over `SONG_REQUEST_DOUBTED_LENGTH_DIFF_S` off
+(`_another_recording()`; "Jak dobrze" was offered Męskie Granie's). "Studio Version" is no doubt: it names the
+original. `named_artist_song()` also tries the songs the named artists are only credited on, when their own give
+nothing ("Kojey" / "Water with Mahalia & Swindle"); `video_titled_song()` forgives a leading "A" / "The". Left out on
+purpose: a title that is only a part of the song's ("ПЕРЕМЕН!!!" - an other title does it) and a short title with
+no artist ("Bad Apple!!", under `NAMELESS_AUTO_ACCEPT_MIN_WORDS`).
+
+Also of 2026-12-26: a title that is a known artist's name isn't swapped with an unknown artist when it names a remix
+or a guest in brackets ("Lucas & Steve" / "Perfect (feat. Haris) [LUM!X Remix]") or only a leading "The" tells it from
+the name ("The Passenger (LaLaLa)" / Passenger) - `_swapped_artist_title()`. Any other bracket still allows the swap: of
+~2000 settled requests "Lykke Li (La Vie d'Adèle)" and two more were right so, and the rule turned none of the right
+swaps away. A title running on 3+ words past the song's is pre-selected only when one is an upload's word
+(`UPLOAD_TAIL_WORDS`) or the song's version label, else doubted (`_title_tail()`): "Звезда" for "Звезда по имени
+Солнце". Most such tails are harmless ("- Pokémon HeartGold/SoulSilver", "by Scott Joplin"), so the song is still offered.
 
 **A title naming no song** ("Official Soundtrack", "OST": `song_request_case.is_generic_title()`) with a video: the
 video decides, never the names - in the case's key (`case_key()`, "song:<names>|<video>"), in the rows of

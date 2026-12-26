@@ -229,3 +229,19 @@ def test_a_year_musicbrainz_didnt_answer_about_is_asked_once_more_then_left_for_
 
     assert asked == ["Later", "Never", "Later", "Never"]
     assert (touched, later.year, never.year, done) == ([later], 1986, None, [later.id])
+
+
+def test_a_compilations_year_starts_unticked_and_is_never_taken_unattended(session, monkeypatch):
+    song = _songs(session)["close"]
+    result = YearDiscoveryResult(year=2015, needs_review=True, source_url='"40 Piosenek", maybe a compilation',
+                                 release_kind="compilation")
+    review = []
+    years._collect("X", result, [song], [], review)
+    seen = {}
+
+    def tick(question, items, label, checked, facts, **kwargs):
+        seen.update(ticked=[checked(i) for i in items], facts=[facts(i) for i in items])
+    monkeypatch.setattr(years, "tick_items", tick)
+    monkeypatch.setattr(years, "leave_for_later", list)
+    assert years._review_unsure_years(review) == []
+    assert seen == {"ticked": [False], "facts": [None]}

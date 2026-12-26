@@ -67,11 +67,12 @@ class SplitCandidate:
 def _joined_parts(name: str) -> list[str] | None:
     """The parts of a name joined by "and" / "i" / ... (JOINING_WORD_SEPARATOR),
     None when there's no such word or a part looks like a band's own name
-    ("Tom Petty and the Heartbreakers") or is too short."""
+    ("Tom Petty and the Heartbreakers") or is too short, or all are the same
+    ("Jack and Jack")."""
     if not JOINING_WORD_SEPARATOR.search(name or ""):
         return None
     parts = [p.strip() for p in JOINING_WORD_SEPARATOR.split(name) if p.strip()]
-    if len(parts) < 2 or any(p.lower().startswith(("the ", "his ", "her ")) or len(p) <= 2 for p in parts):
+    if len(set(map(normalize, parts))) < 2 or any(p.lower().startswith(("the ", "his ", "her ")) or len(p) <= 2 for p in parts):
         return None
     return parts
 
@@ -148,6 +149,20 @@ def _propose_split_on_existing_parts(
     return proposal
 
 
+def _propose_split(artist: Artist, by_name: dict[str, Artist]) -> SplitProposal | None:
+    """The split of a joined name by its text and the artists in the DB.
+    "X & the Y" / "X, The Y" is a band's name ("The Mamas & the Papas",
+    "Tyler, The Creator") unless both are artists already ("John Legend &
+    The Roots")."""
+    proposal = propose_artist_split(artist.name)
+    if (proposal and not proposal.feat and len(proposal.main) == 2 and proposal.main[1].lower().startswith("the ")
+            and not all(normalize(n) in by_name for n in proposal.main)):
+        return None
+    return (proposal
+            or _propose_split_on_existing_parts(artist, by_name, UPPERCASE_X_SEPARATOR, require_all=True)
+            or _propose_split_on_existing_parts(artist, by_name, JOINING_WORD_SEPARATOR, require_all=False))
+
+
 def find_split_candidates(session, artists: list[Artist] | None = None, skip=frozenset(),
                           not_joined: list | None = None) -> list[SplitCandidate]:
     """Joined-looking artists (all of them, or just `artists`), minus the ids
@@ -164,11 +179,7 @@ def find_split_candidates(session, artists: list[Artist] | None = None, skip=fro
     for artist in pool:
         if artist.id in skip:
             continue
-        proposal = (
-            propose_artist_split(artist.name)
-            or _propose_split_on_existing_parts(artist, by_name, UPPERCASE_X_SEPARATOR, require_all=True)
-            or _propose_split_on_existing_parts(artist, by_name, JOINING_WORD_SEPARATOR, require_all=False)
-        )
+        proposal = _propose_split(artist, by_name)
         on_musicbrainz = False
         if proposal is None and artists is not None and (parts := _parts_on_musicbrainz(artist.name)):
             proposal, on_musicbrainz = SplitProposal(artist.name, parts, [], False), True
@@ -194,6 +205,23 @@ def find_split_candidates(session, artists: list[Artist] | None = None, skip=fro
     return candidates
 
 
+def artist_of_joined_synonym(session, name: str | None, by_name: dict | None = None) -> Artist | None:
+    """The artist `name` is only a synonym of, though it reads as a credit of
+    that artist and others, each an artist of the database by that very name:
+    "Fisz & Emade & Tworzywo Sztuczne" is Fisz's synonym, but a new song so
+    credited is all three's (2026-12-26: stored as Fisz's alone). None for a
+    duo's synonym that is an artist's other name (the artist is no part of it)
+    and for a singer's band ("Nick Cave & The Bad Seeds")."""
+    proposal = propose_artist_split(name) if name else None
+    if proposal is None or proposal.feat or any(n.lower().startswith("the ") for n in proposal.main):
+        return None
+    by_name = _artists_by_name(session) if by_name is None else by_name
+    parts = [by_name.get(normalize(n)) for n in proposal.main]
+    if any(a is None or normalize(a.name) != normalize(n) for a, n in zip(parts, proposal.main)):
+        return None
+    return next((a for a in parts if normalize(name) in map(normalize, artist_synonyms(a))), None)
+
+
 def proposed_split_of_new_name(session, name: str) -> SplitCandidate | None:
     """The split find_split_candidates() would propose for an import's new
     artist called `name`, before the artist is made (a song request the
@@ -202,14 +230,11 @@ def proposed_split_of_new_name(session, name: str) -> SplitCandidate | None:
     when it wouldn't propose one. Asks MusicBrainz as it does (cached).
     The candidate has no artist row and counts the one song to be added."""
     by_name = _artists_by_name(session) if session is not None else {}
-    if normalize(name) in by_name:
+    known = by_name.get(normalize(name))
+    if known is not None and known is not artist_of_joined_synonym(session, name, by_name):
         return None  # an artist already: the import adds no new one
     joined = Artist(name=name)  # never added to the session
-    proposal = (
-        propose_artist_split(name)
-        or _propose_split_on_existing_parts(joined, by_name, UPPERCASE_X_SEPARATOR, require_all=True)
-        or _propose_split_on_existing_parts(joined, by_name, JOINING_WORD_SEPARATOR, require_all=False)
-    )
+    proposal = _propose_split(joined, by_name)
     on_musicbrainz = False
     if proposal is None and (parts := _parts_on_musicbrainz(name)):
         proposal, on_musicbrainz = SplitProposal(name, parts, [], False), True

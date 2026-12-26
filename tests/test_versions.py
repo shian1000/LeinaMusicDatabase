@@ -64,6 +64,12 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     ("BLUE [short ver.]", ("BLUE", "other", "short ver.")),
     ("Song (UK Mix)", ("Song", "remix", "UK Mix")),
     ("Song (German Single Version)", ("Song", "other", "German Single Version")),
+    # Takes left off the record, before "sessions" and "mix" (2026-12-26)
+    ("Dreams (Sessions, Roughs & Outtakes)", ("Dreams", "other", "Sessions, Roughs & Outtakes")),
+    ("Song (Outtake)", ("Song", "other", "Outtake")),
+    ("Song (Rough Mix)", ("Song", "other", "Rough Mix")),
+    ("Song (Rough)", ("Song", "other", "Rough")),
+    ("Song (Studio Sessions)", ("Song", "live", "Studio Sessions")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)
@@ -87,6 +93,7 @@ def test_read_version(title, expected):
     "Last Rhythm (Original Club Mix)",
     "Dance with Somebody (UK Radio Edit)", "Song (US Album Version)", "Song (European Single Edit)",
     "Volverte a ver", "Nada a Ver",
+    "GFRIEND - Rough", "I'm Finding It Rough", "Romeo & Juliet [If Love Be Rough]",
 ])
 def test_not_a_version(title):
     assert read_version(title) is None
@@ -225,6 +232,12 @@ def test_an_arrangement_is_kept_apart_from_the_original(session):
     assert find_existing_song(title, [original, song]) is song
     # A plain "version" in another language still narrows nothing
     assert songs_for_entry([original], "Jeigu Aš Būčiau Vyras (nauja versija)") == [original]
+
+
+def test_an_outtake_is_kept_apart_from_the_original(session):
+    original = _song(session, "Fleetwood Mac", "Dreams")
+    assert songs_for_entry([original], "Dreams (Outtake)") == []
+    assert songs_for_entry([original], "Dreams (Rough Mix)") == []
 
 
 def test_a_new_song_gets_its_version_and_original(session):

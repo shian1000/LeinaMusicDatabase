@@ -4,6 +4,7 @@ from utils.common.text_utils import (
     unbracketed,
     is_blacklisted_album,
     is_soundtrack_artist,
+    looks_like_compilation,
     has_singles_marker,
     similarity,
     scaled_similarity_threshold,
@@ -277,7 +278,8 @@ class AlbumMatch:
     source: the module's id (None for a fallback). doubt: why the manager
     made it one to review (_doubt()). year_held: its year was held against
     the song's first release already (year_after_the_song()). unchecked:
-    that was asked and MusicBrainz didn't answer."""
+    MusicBrainz didn't answer that, or its own album lookup (`album` is ""
+    then): nothing to save, the song is looked up again."""
     album: str
     track_number: int | None = None
     disc_number: int | None = None
@@ -304,13 +306,14 @@ def _call_module(module, module_id: str, module_name: str, artist: str, title: s
     such retry is a real call to get_album_name().
     """
     match = _call_module_match(module, module_id, module_name, artist, title, credited_artists)
-    return match.album if match else None
+    return match.album or None if match else None
 
 
 def _call_module_match(module, module_id: str, module_name: str, artist: str, title: str,
                        credited_artists: list[str] | None = None) -> AlbumMatch | None:
     """_call_module() keeping what else the module reported (track position,
-    tracklist loader)."""
+    tracklist loader). A failure of MusicBrainz, whose album goes before the
+    others' and whom they are held against, is an `unchecked` match."""
     artist, title = composed(artist), composed(title)
     record_invocation(module_id)
     try:
@@ -318,7 +321,7 @@ def _call_module_match(module, module_id: str, module_name: str, artist: str, ti
     except Exception as e:
         flog(f"[{module_name}] crashed while looking up '{artist} - {title}': {e}")
         print(f"{module_name} failed unexpectedly, skipping it for this song")
-        return None
+        return AlbumMatch("", unchecked=True) if hasattr(module, "first_appearance_year") else None
     if result is None:
         flog(f"[{module_name}] found no album for '{artist} - {title}'")
     album = _validate_result(result, artist, title, module_name, credited_artists)
@@ -458,14 +461,18 @@ def _short_name(name: str) -> str:
 
 
 def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: str | None = None,
-                    other_scripts=()) -> dict[tuple[str, str], str]:
+                    other_scripts=(), of_album: bool = False) -> dict[tuple[str, str], str]:
     """The (artist, title) pairs to ask a module about, in order, until one
     is answered, each with what it's by (for the log). Shortening the names
     can cut into them - "Bang, Bang" -> "Bang", "Merk & Kremont" -> "Merk",
     "Sad Story (Out of Luck)" - so the whole ones follow, then each of the
     artist's synonyms, all main artists (`multi_label`) and the title in
-    `other_scripts` (None = no such form) by the artist's every name."""
+    `other_scripts` (None = no such form) by the artist's every name. A song's
+    title naming a version is asked for only whole: "Compass (Red Dead on
+    Arrival Version)" as "Compass" got the original's album (2026-12-26)."""
     short_artist, short, whole = _short_name(artist), _short_name(title), unbracketed(title)
+    if not of_album and read_version(title):
+        short, whole, other_scripts = title, title, ()
     tries = [(short_artist, short, "short names"), (unbracketed(artist), whole, "untruncated names"),
              (artist, title, "full names including parentheses")]
     for synonym in synonyms:
@@ -487,7 +494,14 @@ def _doubt(song, match: AlbumMatch, modules) -> str | None:
     request: "S&M", 1999, for "Enter Sandman", 1991; iTunes' "Furthermore",
     2024, for a 1987 single) - a reissue of the right album at best. Its year
     is dropped then. Also one whose year couldn't be held against the song
-    (`unchecked`)."""
+    (`unchecked`). First, for any song, a title like a compilation's from a
+    source not calling it an album ("40 Piosenek Danuty Rinn"), its year
+    dropped too - not the song's own title or an album its artist has."""
+    from utils.database.albums import artist_has_album
+    if (match.album_type is None and looks_like_compilation(match.album) and not soundtrack_work(match.album)
+            and normalize(match.album) != normalize(song.title) and not artist_has_album(song.artist.name, match.album)):
+        match.year = None
+        return "maybe a compilation"
     if version_needing_own_release(song) or read_version(song.title):
         return None
     track = read_version(match.matched_title)
@@ -514,7 +528,9 @@ def discover_album_name(song, modules):
 def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> AlbumMatch | None:
     """The song's album and its place there: from the run's tracklists
     (`cache`) when one already has it, else from the modules in order, then
-    the last-resort fallbacks (those never know a place)."""
+    the last-resort fallbacks (those never know a place). MusicBrainz not
+    answering ends it with an `unchecked` match: "Stayin' Alive" got
+    Spotify's "Staying Alive (OST)" while it was busy (2026-12-25)."""
     if cache:
         cached = cache.lookup(song)
         if cached:
@@ -541,9 +557,11 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
             match = _call_module_match(module, module_id, module_name, artist, title, credited)
             if match:
                 break
-        if match and not match.needs_review and (doubt := _doubt(song, match, modules)):
+        if match and not match.needs_review and not match.unchecked and (doubt := _doubt(song, match, modules)):
             mlog(f"{module_name}: {match.album} is {doubt}, asking the other modules")
             match.needs_review, match.doubt = True, doubt
+        if match and match.unchecked:
+            return match
         if match and match.needs_review:
             unsure = unsure or match
         elif match:
@@ -594,7 +612,7 @@ def discover_album_after_swap(song, modules) -> AlbumMatch | None:
         print(f"Looking in {module_name} module with the artist and title swapped")
         for artist, title in queries:
             match = _call_module_match(module, module_id, module_name, artist, title)
-            if match:
+            if match and match.album:
                 return match
     flog(f"No module found an album for '{song.artist.name} - {song.title}' with the names swapped either")
     return None
@@ -698,7 +716,7 @@ def _call_year_module(module, module_id: str, module_name: str, artist: str, que
     except Exception as e:
         flog(f"[{module_name}] crashed while looking up release year for '{artist} - {query}': {e}")
         print(f"{module_name} failed unexpectedly, skipping it for this lookup")
-        return None
+        return YearDiscoveryResult(None, unchecked=True) if hasattr(module, "first_appearance_year") else None
     if result is None:
         flog(f"[{module_name}] found no release year for '{artist} - {query}' (is_single={is_single})")
     result = _validate_year_result(result, artist, query, module_name, credited_artists)
@@ -731,7 +749,9 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
     (year_after_the_song()): the next module is asked - unless not `held`:
     a project's recording is years after its studio song by nature. One that
     couldn't be held against it (no answer) is returned `unchecked`, when no
-    other module gave a year.
+    other module gave a year; so is a year of None when MusicBrainz's own
+    lookup failed and no module knew one. A `needs_review` year is kept for
+    when no other module has a sure one.
     """
     credited, multi_label = _multi_artist_query(song) if song is not None else (None, None)
     songs = [song] if song is not None else album_songs
@@ -740,8 +760,9 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
     synonyms = split_synonyms(artist_synonyms)
     # The alternative query: a Latin-transliterated one the sources only know in
     # its own script ("Neformat" -> "Неформат"), see script_utils.cyrillic_search_variant()
-    queries = _search_queries(artist, query, synonyms, multi_label, [alt_script_query])
-    unchecked = None
+    queries = _search_queries(artist, query, synonyms, multi_label, [alt_script_query],
+                              of_album=not is_single)
+    unchecked = unsure = None
 
     for module_id, module_name, module in modules:
         print(f"Looking for release year in {module_name} module")
@@ -752,14 +773,19 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
             if result:
                 break
 
+        if result and result.year is None:
+            unchecked = unchecked or result
+            continue
         late = result and year_after_the_song(result.year, _short_name(artist), song_title, modules,
                                               source=module_id if is_single else None)
         if result and late is None:
             unchecked = unchecked or replace(result, unchecked=True)
         elif result and not late:
-            return result
-    if unchecked:
-        return unchecked
+            if not result.needs_review:
+                return result
+            unsure = unsure or result
+    if unsure or unchecked:
+        return unsure or unchecked
     flog(f"No module found a release year for '{artist} - {query}'")
     return None
 

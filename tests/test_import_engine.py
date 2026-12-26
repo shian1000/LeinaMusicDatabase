@@ -1030,3 +1030,30 @@ def test_a_remix_added_before_its_original_or_under_a_joined_artist_gets_its_ori
     assert version("Revolution").version_of == revolution.id
     assert (version("Light It Up").version_of, version("Light It Up").version_label) == (light.id, None)
     assert version("Lean On").version_of is None  # two could be it
+
+
+def test_a_joined_credit_that_is_a_synonym_of_one_of_its_artists_is_a_new_artist_to_split(env):
+    # "Fisz & Emade & Tworzywo Sztuczne" was stored as Fisz's alone (2026-12-26)
+    session = env["session"]
+    _artist(session, "Fisz", "Polepiony", synonyms="Fisz Emade Tworzywo Sztuczne")
+    _artist(session, "Emade")
+    _artist(session, "Tworzywo Sztuczne")
+    credit = "Fisz & Emade & Tworzywo Sztuczne"
+
+    result = ie.run_import_batch([_entry(credit, "Polepiony"), _entry(credit, "Wiosna 86"), _entry(credit, "30 cm")])
+
+    assert {(s.artist.name, s.title) for s in result} == {(credit, "Wiosna 86"), (credit, "30 cm")}  # one new artist
+    assert [[a.name for a in offer] for offer in env["split_offers"]] == [[credit]]
+
+
+@pytest.mark.parametrize("name, synonym, others, credit", [
+    ("Nick Cave", "Nick Cave and the Bad Seeds", ["The Bad Seeds"], "Nick Cave & The Bad Seeds"),  # his band
+    ("Fisz", "Fisz Emade", [], "Fisz & Emade"),                                     # a part unknown here
+    ("Sofa", "Kasia & Tomek", ["Kasia", "Tomek"], "Kasia & Tomek"),                 # a duo's other name
+])
+def test_a_joined_synonym_that_may_be_one_artists_name_is_that_artist(env, name, synonym, others, credit):
+    _artist(env["session"], name, synonyms=synonym)
+    for other in others:
+        _artist(env["session"], other)
+    [song] = ie.run_import_batch([_entry(credit, "Nowa piosenka")])
+    assert song.artist.name == name

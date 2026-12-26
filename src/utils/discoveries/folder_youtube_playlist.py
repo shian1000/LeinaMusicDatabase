@@ -17,9 +17,11 @@ from config.constants import SPELLING_CHECK_THRESHOLD
 from utils.common.normalizer import extract_unknown_data, name_key, normalize
 from utils.common.sanitize import SOURCE_FILE_NAME, sanitize_raw
 from utils.common.song_entry import as_entry
-from utils.common.text_utils import scaled_similarity_threshold, similarity, title_resembles
+from utils.common.text_utils import scaled_similarity_threshold, similarity, title_resembles, title_spelling_variant
+from utils.common.version_names import read_version, title_with_version
+from utils.database.song_kinds import sure_version
 from utils.discoveries.folder_playlist import FolderPlaylist, FolderTrack, assign_song, match_track, song_suggestions
-from utils.discoveries.import_engine import LocalSongMatcher
+from utils.discoveries.import_engine import LocalSongMatcher, _artist_names
 from utils.youtube.import_from_playlist import _resolve_artist_synonyms, is_placeholder_title, playlist_item_metadata
 
 # Pairs found through the database outrank any by name
@@ -251,6 +253,24 @@ def set_tracks(playlist: FolderPlaylist, tracks: list) -> None:
     playlist.unmatched = [t for t in playlist.unmatched if id(t) in kept]
     playlist.auto_accepted = [(t, a) for t, a in playlist.auto_accepted if id(t) in kept]
     playlist.auto_accepted_scored = [entry for entry in playlist.auto_accepted_scored if id(entry[0]) in kept]
+
+
+def names_another_recording(entry: YouTubeEntry, song) -> bool:
+    """Whether the video's title names another version than `song` is ("The
+    Dream (Live on KEXP)" for the studio song) or, itself and not its channel,
+    an artist who isn't the song's, none of whose names it holds ("Courtney
+    Barnett - City Looks Pretty" for George Barnett's "City Streets"): never
+    ticked for the song by itself, however sure the pairing (2026-12-26)."""
+    reading, own = read_version(entry.label), read_version(title_with_version(song))
+    if reading is not None and sure_version(reading) and (own is None or own.kind != reading.kind):
+        return True
+    artist = normalize(entry.metadata.artist)
+    label, whole = (f" {normalize(text)} " for text in (entry.label, f"{entry.label} {entry.channel}"))
+    names = [n for n in _artist_names(song) if normalize(n)]
+    # Not _artists_resemble(): "Courtney Barnett" is 0.7 like "George Barnett"
+    return bool(artist) and f" {artist} " in label and not any(
+        f" {normalize(n)} " in whole or f" {artist} " in f" {normalize(n)} " or title_spelling_variant(artist, n)
+        for n in names)
 
 
 def video_links(tracks: list) -> list[tuple]:

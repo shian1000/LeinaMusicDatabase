@@ -26,7 +26,9 @@ from utils.database.inbox_requests import mark_bad_videos
 from utils.database.song_duplicates import merge_songs
 from utils.database.song_references import register_song_reference_sync
 from utils.discoveries.folder_playlist import FolderTrack
-from utils.discoveries.folder_youtube_playlist import video_links
+from utils.discoveries.folder_youtube_playlist import YouTubeEntry, video_links
+from utils.discoveries.import_engine import as_entry
+from utils.ui import video_link_review
 
 
 @pytest.fixture
@@ -132,6 +134,28 @@ def test_only_certain_pairings_are_sure():
     no_video = FolderTrack(file=Path("f.mp3"), title="F", artist="X", song_id=6)
     assert video_links([by_name, by_hand, videos_song, picked, no_song, no_video]) == [
         (1, "v1", False), (2, "v2", True), (3, "v3", True), (4, "v4", True)]
+
+
+@pytest.mark.parametrize("artist, title, version, video, video_artist, channel, other", [
+    # A whole-batch check of folder playlists (2026-12-26)
+    ("Thee Oh Sees", "The Dream", None, "Thee Oh Sees - The Dream (Live on KEXP)", "Thee Oh Sees", "KEXP", True),
+    ("Thee Oh Sees", "The Dream", "live", "Thee Oh Sees - The Dream (Live on KEXP)", "Thee Oh Sees", "KEXP", False),
+    ("George Barnett", "City Streets", None, "Courtney Barnett- City Looks Pretty", "Courtney Barnett", "fan", True),
+    ("George Barnett", "City Streets", None, "City Streets by George Barnett", "City Streets by George", "fan", False),
+    ("George Barnett", "City Streets", None, "City Streets", "fan", "fan", False),  # only the channel's name
+    ("George Barnett", "City Streets", None, "George Barnet - City Streets (Radio Edit)", "George Barnet", "fan", False),
+])
+def test_a_video_of_another_version_or_artist_starts_unticked(session, monkeypatch, artist, title, version, video,
+                                                              video_artist, channel, other):
+    song = Song(title=title, artist=Artist(name=artist), version_kind=version)
+    session.add(song)
+    session.commit()
+    entry = YouTubeEntry("v", video, channel, as_entry({"artist_name": video_artist, "title": title}), None)
+    seen = []
+    monkeypatch.setattr(video_link_review, "tick_items",
+                        lambda question, items, label, checked: seen.extend(map(checked, items)))
+    video_link_review.review_video_links(session, [(song.id, "v", True)], entries=[entry])
+    assert seen == [not other]
 
 
 def test_migration_matches_the_model(tmp_path):

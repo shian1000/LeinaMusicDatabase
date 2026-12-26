@@ -15,7 +15,8 @@ folder. It's deliberately looser than the import's own `find_existing_song()` ch
 the main artist of "A ft. B", a tag title that starts with the artists ("A & B — Title",
 `import_engine.title_after_artists()`), and titles with brackets, trailing junk, a trailing
 unbracketed "feat. X" (tried after the title with it, so an original beats its "ft." version), a
-trailing year ("... [Full Length] 2006", on both sides, so "Party Like It's 1999" still meets itself), a leading track number
+trailing year of the asked title ("... [Full Length] 2006"; a stored title keeps its own, and is tried with it first, so
+"Party Like It's 1999" meets itself and "Blue Monday" isn't "Blue Monday 1988": `_title_cores()` / `_stored_core()`), a leading track number
 ("T03: ", `text_utils.strip_track_number_prefix()`), a leading "The" (tried after the title with it, so
 "The Man" beats "Man") and words standing for "&"
 (`TITLE_AMPERSAND_WORDS`: "and", "i", "und", ...; `normalize()` drops the "&" itself) stripped. Don't swap one
@@ -90,7 +91,8 @@ link", since the most alike is often another song of the artist and an Enter too
 link becomes the track's (`FolderTrack.youtube_link`, which `assign_song()` keeps). Once the
 playlist is saved, the videos are offered to their songs in one checkbox list
 (`utils/ui/video_link_review.py`; certain pairings ticked - the same song, picked by hand under a
-resembling name - ones by resembling names or picked by hand under another title not): a song without a link gets the video as its own, one with a link (or
+resembling name - ones by resembling names or picked by hand under another title not, nor, however sure, a video whose
+title names another version or artist than the song's, `names_another_recording()`: "The Dream (Live on KEXP)"): a song without a link gets the video as its own, one with a link (or
 "N/A") as an additional video (`utils/database/additional_videos.py`, [catalog-songs.md](catalog-songs.md)). A saved playlist's
 "Save its YouTube videos on the songs" offers the same, none ticked. A video
 without a file can be a track with `file` None; one whose title is a known artist and whose artist

@@ -31,7 +31,7 @@ from config.constants import (
 )
 from utils.common.cover_names import read_cover
 from utils.common.normalizer import normalize
-from utils.common.version_names import ARRANGEMENT_WORDS, PLAIN_VERSION_WORDS, read_version, title_with_version
+from utils.common.version_names import ARRANGEMENT_WORDS, OUTTAKE_WORDS, PLAIN_VERSION_WORDS, read_version, title_with_version
 from utils.common.project_names import is_project_of
 from utils.common.title_patterns import YEAR
 from utils.database.albums import is_singles
@@ -40,7 +40,7 @@ from utils.database.genres import is_known_genre
 
 
 _PLAIN_VERSION_WORD_RE = re.compile(rf"(?:^| )(?:{PLAIN_VERSION_WORDS})(?: |$)")
-_ARRANGEMENT_RE = re.compile(rf"(?:^| )(?:{ARRANGEMENT_WORDS})(?: |$)")
+_OWN_RECORDING_RE = re.compile(rf"(?:^| )(?:{ARRANGEMENT_WORDS}|{OUTTAKE_WORDS})(?: |$)")
 _NORMALIZED_MARKERS = sorted({normalize(m) for m in FULL_ALBUM_TITLE_MARKERS}, key=len, reverse=True)
 # Raw-title forms, for cutting a marker out: longest first, so "full album
 # stream" goes whole rather than leaving "stream"
@@ -169,11 +169,12 @@ def sure_version(reading) -> bool:
     """Whether a version_names.VersionReading surely names another recording:
     every kind but a plain "version", which may be the title itself ("Best
     Version Ever") - unless it names a genre ("Disco Version", "wersja rock")
-    or an arrangement ("Harp Arrangement", "T. Stirnos aranžuotė")."""
-    if reading.kind != VERSION_OTHER:
+    or an arrangement ("Harp Arrangement", "T. Stirnos aranžuotė"), or an
+    outtake ("Outtake", "Rough Mix")."""
+    if reading.kind != VERSION_OTHER or _OWN_RECORDING_RE.search(normalize(reading.label or "")):
         return True
     style = _PLAIN_VERSION_WORD_RE.sub(" ", normalize(reading.label or "")).strip()
-    return bool(style) and (is_known_genre(style) or bool(_ARRANGEMENT_RE.search(style)))
+    return bool(style) and is_known_genre(style)
 
 
 def set_song_kind(songs: list[Song], kind: str | None, file_under_album: bool = True) -> list[Song]:
