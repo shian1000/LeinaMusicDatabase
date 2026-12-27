@@ -310,14 +310,17 @@ def _call_module(module, module_id: str, module_name: str, artist: str, title: s
 
 
 def _call_module_match(module, module_id: str, module_name: str, artist: str, title: str,
-                       credited_artists: list[str] | None = None) -> AlbumMatch | None:
+                       credited_artists: list[str] | None = None, with_artists=()) -> AlbumMatch | None:
     """_call_module() keeping what else the module reported (track position,
-    tracklist loader). A failure of MusicBrainz, whose album goes before the
+    tracklist loader). A module whose get_album_name() takes `with_artists`
+    gets the song's other main artists. A failure of MusicBrainz, whose album goes before the
     others' and whom they are held against, is an `unchecked` match."""
     artist, title = composed(artist), composed(title)
     record_invocation(module_id)
     try:
-        result = module.get_album_name(artist, title)
+        others = ({"with_artists": with_artists} if with_artists
+                  and "with_artists" in inspect.signature(module.get_album_name).parameters else {})
+        result = module.get_album_name(artist, title, **others)
     except Exception as e:
         flog(f"[{module_name}] crashed while looking up '{artist} - {title}': {e}")
         print(f"{module_name} failed unexpectedly, skipping it for this song")
@@ -463,7 +466,9 @@ def _short_name(name: str) -> str:
 def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: str | None = None,
                     other_scripts=(), of_album: bool = False) -> dict[tuple[str, str], str]:
     """The (artist, title) pairs to ask a module about, in order, until one
-    is answered, each with what it's by (for the log). Shortening the names
+    is answered, each with what it's by (for the log). A song's title with a
+    bracket that is no credit goes first as it is: "Friendships (Lost My Love)"
+    (2020) as "Friendships" got the 2017 instrumental (2026-12-27). Shortening the names
     can cut into them - "Bang, Bang" -> "Bang", "Merk & Kremont" -> "Merk",
     "Sad Story (Out of Luck)" - so the whole ones follow, then each of the
     artist's synonyms, all main artists (`multi_label`) and the title in
@@ -473,7 +478,10 @@ def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: s
     short_artist, short, whole = _short_name(artist), _short_name(title), unbracketed(title)
     if not of_album and read_version(title):
         short, whole, other_scripts = title, title, ()
-    tries = [(short_artist, short, "short names"), (unbracketed(artist), whole, "untruncated names"),
+    exact = truncate_at_word(title)
+    if of_album or exact.count("(") != exact.count(")"):
+        exact = short
+    tries = [(short_artist, exact, "short names"), (short_artist, short, "short names"), (unbracketed(artist), whole, "untruncated names"),
              (artist, title, "full names including parentheses")]
     for synonym in synonyms:
         tries += [(synonym, short, f"synonym {synonym}"), (synonym, whole, f"synonym {synonym}")]
@@ -538,6 +546,7 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
             return cached
     art_full, son_full, alb = song.artist.name, song.title, song.album
     credited, multi_label = _multi_artist_query(song)
+    with_artists = [a.name for a in song_main_artists(song)[1:]] if multi_label else []
     slog(f"{art_full} - {son_full} ({alb})")
     son_cln = _short_name(son_full)
     synonyms = split_synonyms(artist_match_synonyms(song.artist))
@@ -554,7 +563,7 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
         match = None
         for (artist, title), how in queries.items():
             mlog(f"Looking in {module_name} by {how}")
-            match = _call_module_match(module, module_id, module_name, artist, title, credited)
+            match = _call_module_match(module, module_id, module_name, artist, title, credited, with_artists)
             if match:
                 break
         if match and not match.needs_review and not match.unchecked and (doubt := _doubt(song, match, modules)):

@@ -1,6 +1,7 @@
 """The search layer (src/utils/database/database_getter.py) on an
 in-memory music.db: searching artists by id, songs by artist id and year,
-and an unknown category."""
+an unknown category, and artists by name in memory (ArtistPool): what SQL's
+LIKE finds, never out of date."""
 import sys
 from pathlib import Path
 
@@ -13,7 +14,8 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
 from utils.database import database_getter as g
-from utils.database.datatables import Artist, Base, Song
+from utils.database.datatables import Artist, Base, NameTransliteration, Song
+from utils.database.song_artists import artist_name_or_synonym_contains
 
 
 @pytest.fixture
@@ -83,3 +85,55 @@ def test_an_unknown_category_finds_nothing_instead_of_a_keyerror(session, capsys
     assert g.get_songs_with_empty_category("colour") == []
     assert capsys.readouterr().out.count("Invalid category 'colour'") == 3
 
+
+
+@pytest.mark.parametrize("query", [
+    "kino", "KINO", "KIN%", "k_no", "%", "_", "a_b", "50%", "the kino", "ørg", "Ελλά", "okean", "Bo",
+])
+def test_artists_are_found_by_name_as_sql_like_finds_them(session, query):
+    session.add_all([
+        Artist(name="Кино", name_latin="Kino"), Artist(name="The Kinoteka"), Artist(name="KNO\nKINO"),
+        Artist(name="a_b", synonyms="50% Off, Axb"), Artist(name="Ørganek"), Artist(name="ΕΛΛΆΣ"),
+        Artist(name="BECK", synonyms="Bo"), Artist(name="Beck", synonyms="Bo"), Artist(id=99, name="Океан Ельзи"),
+        NameTransliteration(table_name="artists", row_id=99, column_name="name", method="m", value="Okean Elzy",
+                            source="owner"),
+        NameTransliteration(table_name="songs", row_id=1, column_name="title", method="m", value="Okean", source="owner"),
+    ])
+    session.commit()
+
+    by_sql = session.query(Artist).filter(
+        *(artist_name_or_synonym_contains(Artist, word) for word in query.split())).order_by(Artist.name).all()
+
+    assert by_sql and g.ArtistPool.of(session).search(query.split()) == by_sql
+
+
+def test_an_artist_changed_mid_run_is_found_by_its_new_names_only(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'music.db'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    session, other = Session(), Session()
+    artist = Artist(name="Kino")
+    session.add(artist)
+    pool = g.ArtistPool.of(session)
+    assert g.ArtistPool.of(session) is pool and pool.named("kino") is artist
+    session.commit()
+
+    artist.name = "Kombi"  # not flushed yet
+    assert pool.named("kino") is None and pool.named("kombi") is artist
+    session.rollback()
+    assert pool.named("kombi") is None and pool.search(["kin"]) == [artist]
+
+    artist.synonyms = "Gruppa"
+    assert pool.search(["gruppa"]) == [artist]
+    session.add(NameTransliteration(table_name="artists", row_id=artist.id, column_name="name", method="m",
+                                    value="Kyno", source="owner"))
+    assert pool.named("kyno") is artist
+    session.commit()
+
+    other.query(Artist).one().name = "Akwarium"
+    other.commit()
+    assert pool.named("kino") is None and pool.named("akwarium") is artist
+    session.delete(artist)
+    assert pool.named("akwarium") is None
+    session.close()
+    other.close()

@@ -1,5 +1,6 @@
 import time
 from collections import defaultdict
+from datetime import date
 
 import musicbrainzngs
 from utils.common.debug import flog, slog
@@ -28,6 +29,7 @@ from config.constants import (
     MUSICBRAINZ_ALBUM_SEARCH_LIMIT,
     MUSICBRAINZ_API_LIMIT,
     MIN_PLAUSIBLE_RELEASE_YEAR,
+    MUSICBRAINZ_LEAD_SINGLE_MAX_DAYS,
     MUSICBRAINZ_REISSUE_AFTER_YEARS,
     MUSICBRAINZ_VARIOUS_ARTISTS_ID,
     MUSICBRAINZ_WS_ROOT,
@@ -83,7 +85,7 @@ def _pick_release(recordings, artist: str | None = None, title: str | None = Non
     The earliest Album wins (its release group's earliest year among the
     hits, result order on a tie), of a recording titled like
     `title` before one titled otherwise, the artist's own before a "Various
-    Artists" one (a soundtrack), any before a guest's (_is_guests_release()). Otherwise the best-ranked other release of
+    Artists" one (a soundtrack), any before a guest's (_credit_rank()). Otherwise the best-ranked other release of
     the first recording that has any, by type then earliest date (undated
     last). Compilations, live albums, remixes, blacklisted titles, another
     artist's release and another song's single never count; a reissue
@@ -140,10 +142,11 @@ def _pick_release_with_entry(recordings, artist: str | None = None,
     # "My Love" (Route 94 feat. Jess Glynne) got her album (2026-12-25)
     for own_song in (True, False):
         queried = [r for r in recordings if _is_queried_song(r, title) == own_song]
-        for guests in (False, True):
+        for credit in sorted({_credit_rank(release, recording, artist) for recording in queried
+                              for release in recording.get("release-list", [])}):
             found = _pick_among(queried, lambda release, recording, reissues: (
                 counts(release, recording, reissues)
-                and _is_guests_release(release, recording, artist) == guests), album_rank)
+                and _credit_rank(release, recording, artist) == credit), album_rank)
             if found[0] is not None:
                 return found
     return None, None, None
@@ -422,17 +425,25 @@ def _is_other_artists_release(release, recording) -> bool:
     return not release_ids & _artist_ids(recording.get("artist-credit"))
 
 
-def _is_guests_release(release, recording, artist: str | None) -> bool:
-    """A release credited only to others of the recording's artists than its
-    first one and `artist`, the one asked about: Pitbull's "Global Warming"
+def _credit_rank(release, recording, artist: str | None) -> tuple[bool, bool]:
+    """How far the hit is from `artist`, the one asked about; the lowest is taken.
+
+    First: is the recording another artist's with `artist` only credited
+    after them? "Mouki & Loooech feat. The Kid LAROI" have a "Stay" of their
+    own, whose "Death Love" beat his "F*CK LOVE 3" (2026-12-27).
+
+    Then: is the release credited only to others of the recording's artists
+    than its first one and `artist`? Pitbull's "Global Warming"
     for Jennifer Lopez's "Dance Again". By the credit's order, not its "feat.":
     MusicBrainz has that recording as "Jennifer Lopez & Pitbull". "Hot Space"
     is Queen's and David Bowie's "Under Pressure"'s, whoever is asked."""
     credits = [c for c in recording.get("artist-credit") or [] if isinstance(c, dict)]
     asked = _credited_name_like(recording, artist) if artist else None
-    own = _artist_ids(credits[:1] + [c for c in credits if asked and asked in (c.get("name"), c.get("artist", {}).get("name"))])
+    named = [c for c in credits if asked and asked in (c.get("name"), c.get("artist", {}).get("name"))]
+    own = _artist_ids(credits[:1] + named)
     release_ids = _artist_ids(release.get("artist-credit"))
-    return bool(own and release_ids) and not _is_various_artists_release(release) and not release_ids & own
+    return (bool(named) and named[0] is not credits[0] and name_key(asked) == name_key(artist),
+            bool(own and release_ids) and not _is_various_artists_release(release) and not release_ids & own)
 
 
 def _is_various_artists_release(release) -> bool:
@@ -494,13 +505,30 @@ def _is_reissue(release, recording, recordings, first_appearances) -> bool:
     Rodowicz's undated "Wola 2", a re-recording, for "Sing Sing" of 1976).
     So does a "Various Artists" album (a soundtrack) of any later year: it
     collected a song already out ("Will & Grace: Let the Music Out!", 2004,
-    for Dido's "White Flag" of 2003)."""
+    for Dido's "White Flag" of 2003), and one of the same year out more than
+    MUSICBRAINZ_LEAD_SINGLE_MAX_DAYS after the artist's own release: "He's All
+    That" (August 2021) for ATB's single "Your Love (9PM)" (January)."""
     first = first_appearances.get(normalize(recording.get("title", "")))
     if not first:
         return False
     year = _release_group_year(recordings, release)
-    margin = 0 if _is_various_artists_release(release) else MUSICBRAINZ_REISSUE_AFTER_YEARS
-    return not year or year > first + margin
+    if not _is_various_artists_release(release):
+        return not year or year > first + MUSICBRAINZ_REISSUE_AFTER_YEARS
+    if not year or year > first:
+        return True
+    title, group_id = normalize(recording.get("title", "")), release.get("release-group", {}).get("id")
+    same_song = [(r, other) for r in recordings if normalize(r.get("title", "")) == title
+                 for other in r.get("release-list", [])]
+    collected = _first_day([release, *(o for _, o in same_song
+                                       if group_id and o.get("release-group", {}).get("id") == group_id)])
+    own = _first_day(o for r, o in same_song
+                     if not _is_various_artists_release(o) and not _is_other_artists_release(o, r))
+    return bool(own and collected) and (collected - own).days > MUSICBRAINZ_LEAD_SINGLE_MAX_DAYS
+
+
+def _first_day(releases) -> date | None:
+    """The earliest full date ("2021-01-15") of `releases`, None without one."""
+    return min((date.fromisoformat(r["date"]) for r in releases if len(r.get("date") or "") == 10), default=None)
 
 
 def _is_queried_song(recording, title: str | None) -> bool:
@@ -612,11 +640,12 @@ def _artist_filed_otherwise(hits, artist: str) -> str | None:
     return ids.pop() if len(ids) == 1 and name_key(entities[0].get("name")) != name_key(artist) else None
 
 
-def _search_recordings(artist: str, title: str, limit: int, only: str = "") -> tuple[list, int]:
+def _search_recordings(artist: str, title: str, limit: int, only: str = "", with_artists=()) -> tuple[list, int]:
     """(the hits, how many MusicBrainz sent) of `title` by `artist`, narrowed
     by the query's end `only` - the hits without the live recordings and
     re-recordings, unless `title` is a live version's: they are titled as the
-    studio one, only the disambiguation tells.
+    studio one, only the disambiguation tells. Those credited to `with_artists`
+    too come first.
 
     The search by name takes only recordings credited with it: "SEATBELTS"
     finds "Tank!" on a 2022 soundtrack, the 1998 one is credited to
@@ -628,7 +657,10 @@ def _search_recordings(artist: str, title: str, limit: int, only: str = "") -> t
         slog(query, priority=1)
         return musicbrainzngs.search_recordings(query=query, limit=limit).get("recording-list", [])
 
-    hits = search(f"artist:{lucene_quote(artist)}")
+    by = f"artist:{lucene_quote(artist)}"
+    if with_artists:
+        by = f'({by} OR ({" AND ".join([by, *(f"artist:{lucene_quote(name)}" for name in with_artists)])}))'
+    hits = search(by)
     if artist_id := _artist_filed_otherwise(hits, artist):
         hits = search(f"arid:{artist_id}")
         for credit in (c for r in hits for c in r.get("artist-credit") or [] if isinstance(c, dict)):
@@ -643,31 +675,46 @@ def _names_version(title: str | None, kind: str) -> bool:
     return reading is not None and reading.kind == kind
 
 
-def _search_album(artist: str, song: str) -> DiscoveryResult | None:
+def _search_album(artist: str, song: str, with_artists=()) -> DiscoveryResult | None:
     """The album of the recordings on official albums (_ON_OFFICIAL_ALBUMS,
     up to MUSICBRAINZ_ALBUM_SEARCH_LIMIT in one request). Only when they don't
     give the artist's own studio album that isn't a reissue, the first 25 of
     all recordings - a song on an EP, a single or a soundtrack only -, and
     when all 25 were hits, 25 that aren't live. A later search's pick counts
     only when better (Bob Dylan's "The Times They Are A-Changin'" had only a
-    2015 stereo remix's edition without live recordings, 2026-12-09)."""
-    found, found_rank = None, None
+    2015 stereo remix's edition without live recordings, 2026-12-09).
+    `with_artists`: the song's other main artists, whose joint recordings are
+    chosen from first, dated by themselves: "Santa Claus Is Coming to Town" by
+    Frank Sinatra & Seal (2017) got Sinatra's own album of 1957 (2026-12-27)."""
+    found, found_rank, found_hit = None, None, ()
     searches = [("", 25), (_WITHOUT_LIVE_RECORDINGS, 25)]
     if not _names_version(song, VERSION_LIVE):
         searches.insert(0, (_ON_OFFICIAL_ALBUMS, MUSICBRAINZ_ALBUM_SEARCH_LIMIT))
     for only, limit in searches:
-        recordings, sent = _search_recordings(artist, song, limit, only)
-        result, result_recording, result_release = _pick_release_with_entry(recordings, artist, song)
+        recordings, sent = _search_recordings(artist, song, limit, only, with_artists)
+        joint = [r for r in recordings if not with_artists or _is_queried_song(r, song)
+                 and all(_is_credited(r, name) for name in with_artists)]
+        result, result_recording, result_release = _pick_release_with_entry(joint, artist, song)
+        if result:
+            recordings = joint
+        elif len(joint) < len(recordings):
+            joint = None
+            result, result_recording, result_release = _pick_release_with_entry(recordings, artist, song)
         slog(result)
         if result:
-            rank = (not _is_guests_release(result_release, result_recording, artist),
+            rank = (joint is not None,
+                    *(not worse for worse in _credit_rank(result_release, result_recording, artist)),
                     result_release.get("release-group", {}).get("primary-type") == "Album",
                     not _is_various_artists_release(result_release),
                     not _is_reissue(result_release, result_recording, recordings, _first_appearances(recordings)),
                     _is_queried_song(result_recording, song))
-            if found_rank is None or rank > found_rank:
+            # The soundtrack found among the albums, once the hits hold the song's earlier single
+            collected = (bool(found_hit) and all(rank[:3]) and rank[-1]
+                         and _is_various_artists_release(found_hit[0])
+                         and _is_reissue(*found_hit, recordings, _first_appearances(recordings)))
+            if found_rank is None or collected or rank > found_rank:
                 found = _album_result(result, result_recording, result_release, artist, recordings)
-                found_rank = rank
+                found_rank, found_hit = rank, (result_release, result_recording)
                 # A version's place is a bonus track's: the remix 11th on "The Fat of the Land", not "Breathe"
                 version = None if rank[-1] else read_version(result_recording.get("title", ""))
                 if version and sure_version(version):
@@ -698,7 +745,8 @@ def first_appearance_year(artist: str, title: str) -> int | None:
     return min(_first_appearances(recordings).values(), default=None)
 
 
-def get_album_name(artist: str, song: str, delay: float = 1.0, spell_check = False) -> DiscoveryResult | None:
+def get_album_name(artist: str, song: str, delay: float = 1.0, spell_check = False,
+                   with_artists=()) -> DiscoveryResult | None:
     """Album of (artist, song) from a MusicBrainz recordings search, or None
     when nothing is found. Raises when MusicBrainz doesn't answer: that is no
     "not found", the manager then leaves the song for later.
@@ -706,17 +754,18 @@ def get_album_name(artist: str, song: str, delay: float = 1.0, spell_check = Fal
     Searches as given first. Only when that finds nothing, searches again with
     the spelling check_spelling() corrects (if it corrects anything).
     spell_check=True corrects the spelling before the first search instead.
+    `with_artists`: the song's other main artists, whose joint recording is preferred.
     """
     slog(f"{artist} - {song}", priority=1)
     if spell_check:
         artist, song = _spell_checked(artist, song)
-    result = _search_album(artist, song)
+    result = _search_album(artist, song, with_artists)
     if result is None and not spell_check:
         corrected = _spell_checked(artist, song)
         if corrected != (artist, song):
             artist, song = corrected
             slog(f"{artist} - {song}", priority=1)
-            result = _search_album(artist, song)
+            result = _search_album(artist, song, with_artists)
     time.sleep(delay)
     return result
 

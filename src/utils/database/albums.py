@@ -60,7 +60,7 @@ from settings import Settings
 from utils.common.debug import mlog
 from utils.common.normalizer import normalize
 from utils.common.soundtrack_names import soundtrack_work
-from utils.common.text_utils import is_blacklisted_album, looks_like_compilation
+from utils.common.text_utils import is_blacklisted_album, looks_like_compilation, title_resembles
 from utils.database.datatables import Album, AlbumCover, Artist, NameTransliteration, Song
 from utils.database.transliterations import keep_transliterations_on_merge
 from utils.common.artist_credits import split_synonyms
@@ -414,7 +414,9 @@ def give_own_album(session, song: Song, album_type: str | None, album_ids: dict)
     enough for a song on no row, when every row of the title is another
     artist's and none that very album: Coldplay's "Ghost Stories" beside Gary
     Numan's (2026-12-25). Not for a title like a compilation's or a
-    soundtrack's, nor to take a song off a shared row."""
+    soundtrack's, nor to take a song off a shared row. So is MusicBrainz's
+    release group of a single, titled as the song: INNA's "UP" beside
+    another artist's album "Up" (2026-12-27)."""
     from utils.database.song_artists import song_all_artists
 
     group, spotify = album_ids.get("musicbrainz_release_group_id"), album_ids.get("spotify_album_id")
@@ -423,9 +425,11 @@ def give_own_album(session, song: Song, album_type: str | None, album_ids: dict)
         return
     index = _AlbumIndex(session)
     if not (group and album_type in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP)):
-        if (not spotify or current is not None or album_type not in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP, None)
+        single = group and title_resembles(song.title, song.album)
+        ids = {group, spotify} - {None}
+        if (not (spotify or single) or current is not None or album_type not in (ALBUM_TYPE_ALBUM, ALBUM_TYPE_EP, None)
                 or looks_like_compilation(song.album) or soundtrack_work(song.album)
-                or any(_artist_key(row) is None or row.spotify_album_id == spotify
+                or any(_artist_key(row) is None or ids & {row.musicbrainz_release_group_id, row.spotify_album_id}
                        for row in index.albums_for(album_key(song.album)))):
             return
     if current is not None:

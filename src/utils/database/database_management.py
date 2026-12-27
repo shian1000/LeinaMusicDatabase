@@ -3,6 +3,7 @@ from sqlalchemy import func
 from utils.database.datatables import song_categories, artist_categories
 from utils.common.debug import slog
 from utils.common.normalizer import composed
+from utils.common.text_utils import name_numbers, title_resembles
 from sqlalchemy import text
 from sqlalchemy.orm import object_session
 from utils.database.database_sessions import (
@@ -11,7 +12,7 @@ from utils.database.database_sessions import (
     require_global_database_sessions,
 )
 from utils.database.song_artists import count_artist_songs, merge_artist_synonyms, reassign_additional_artist_links
-from utils.database.albums import clear_song_albums, reassign_artist_albums
+from utils.database.albums import album_key, clear_song_albums, reassign_artist_albums
 from utils.database.showcase import inherit_showcase_flag
 
 
@@ -50,7 +51,8 @@ def edit_db_entry(db_object, category: str, new_value: str | None) -> bool:
     """Set one field of a song or an artist (the caller commits). A category
     it can't edit, or a year that isn't a number, is reported and changes
     nothing. None clears one of CLEARABLE_SONG_FIELDS: a cover's original's
-    year, a live version's studio album. True = changed."""
+    year, a live version's studio album. Another album (not the same one
+    respelt) clears the track / disc number, the old one's. True = changed."""
     category = category.strip().lower()
     if new_value is not None:
         new_value = new_value.strip()
@@ -94,6 +96,10 @@ def edit_db_entry(db_object, category: str, new_value: str | None) -> bool:
 
     old_value = getattr(db_object, attribute)
     setattr(db_object, attribute, value)
+    if attribute == "album" and old_value and album_key(old_value) != album_key(value) and not (
+            (title_resembles(old_value, value) or title_resembles(value, old_value))
+            and name_numbers(old_value) == name_numbers(value)):
+        db_object.track_number = db_object.disc_number = None
     old_text = "---" if old_value in (None, "") else str(old_value)
     # What was stored: the validators spell a language or a country their one way ("usa" -> "United States")
     print(f"Updated {category} for {label}: '{old_text}' --> '{getattr(db_object, attribute)}'.")

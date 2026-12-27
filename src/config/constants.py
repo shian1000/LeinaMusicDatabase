@@ -1324,6 +1324,10 @@ MUSICBRAINZ_VARIOUS_ARTISTS_ID = "89ad4ac3-39f7-470e-963a-56509c546377"
 # kompjutera", 1995, typed a plain Album. A lead single a year or two before
 # its album stays within it.
 MUSICBRAINZ_REISSUE_AFTER_YEARS = 2
+# A "Various Artists" soundtrack out more days than this after the artist's own
+# release of the song only collected it; a film's lead single is out sooner before
+# it ("Can't Stop the Feeling!" 161 days, "Your Love (9PM)" 224).
+MUSICBRAINZ_LEAD_SINGLE_MAX_DAYS = 183
 # (connect, read) timeout in seconds for a single MusicBrainz HTTP request, so a
 # stalled connection can never hang an import forever.
 MUSICBRAINZ_API_TIMEOUT = (5, 12)

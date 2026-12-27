@@ -183,6 +183,13 @@ marker) is offered as the plain song, never pre-selected.
 A title ending "ft. <known artist>" isn't read as "<title> <artist>" (`_artist_at_end()`): "Luis Fonsi" /
 "Despacito ft. Daddy Yankee" had "Daddy Yankee" / "Despacito ft." pre-selected (2026-12-22). Nor one whose rest
 is part of the request's artist: "Crash Twinsanity Soundtrack" / "Twinsanity Island" isn't ISLAND's (2026-12-25).
+`guessed_against_video()` covers that reading too ("Tom Grennan" / "Don't Break the Heart" was offered as Heart's), but
+not a credit in a bracket or after "by" ("... Mashup by Creador"), right in settled requests whose video starts with
+the asked artist. A title split at its dash whose second part names a film's music, or whose artist field is in quotes,
+has its title in the artist field, when the first part is a known artist: "03 I Never Woke Up In Handcuffs Before" /
+"Hans Zimmer - Sherlock Holmes Score". Not for every unknown artist field before a known artist: "Fifa 2000
+Soundtrack" / "Gay Dad - Joy!" and "KARAOKE" / "Łzy - Narcyz się nazywam" are read right. No split at a colon before
+upload words ("Narwhals : animated music video", 2026-12-27).
 
 More rules of 2026-12-25: a stored version ("Extended 12'' Version") the request doesn't name isn't pre-selected
 (`possible_doubt()`, the other way round of `_names_another_version()`); a channel's glued name ("DaveStewart") is no

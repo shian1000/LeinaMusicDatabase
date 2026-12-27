@@ -1087,6 +1087,56 @@ def test_a_joint_artists_album_is_either_ones():
         assert _pick_release([recording], artist, "Under Pressure")[0] == "Hot Space"
 
 
+def test_a_recording_the_artist_is_only_a_guest_on_goes_last():
+    # 2026-12-27: another song of the title, by Mouki & Loooech, gave "Death Love"
+    laroi, mouki = ("laroi-id", "The Kid LAROI"), ("mouki-id", "Mouki & Loooech")
+    recordings = [
+        {"title": "Stay", "artist-credit": _credit(mouki, laroi),
+         "release-list": [_by(_release("Death Love", "Album", "2021-04-15"), mouki)]},
+        {"title": "STAY", "artist-credit": _credit(laroi, ("bieber-id", "Justin Bieber")),
+         "release-list": [_by(_release("F*CK LOVE 3: OVER YOU", "Album"), laroi)]}]
+    assert _pick_release(recordings, "The Kid LAROI", "STAY")[0] == "F*CK LOVE 3: OVER YOU"
+    # nothing else left, or asked about the other artist
+    assert _pick_release(recordings[:1], "The Kid LAROI", "STAY")[0] == "Death Love"
+    assert _pick_release(recordings, "Mouki & Loooech", "Stay")[0] == "Death Love"
+
+
+def test_a_song_of_two_main_artists_prefers_their_joint_recording(monkeypatch):
+    # 2026-12-27: the 2017 recording got Frank Sinatra's own album of 1957. Among
+    # the album hits it is only on a sampler, its single comes with the next search
+    title, sinatra, seal = "Santa Claus Is Coming to Town", ("fs-id", "Frank Sinatra"), ("seal-id", "Seal")
+    solo = {"title": title, "artist-credit": _credit(sinatra),
+            "release-list": [_by(_release("A Jolly Christmas", "Album", "1957-09"), sinatra)]}
+    joint = {"title": title, "artist-credit": _credit(sinatra, seal), "release-list": [
+        _by(_release("Christmas All the Way 2019", "Album", "2019-11-22"), (VARIOUS_ARTISTS, "Various Artists"))]}
+    single = {**joint, "release-list": [_by(_release(title, "Single", "2017-12-08"), sinatra, seal)]}
+    queries = []
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: queries.append(
+        query) or {"recording-list": [joint, solo] if limit == 100 else [joint, single, solo]})
+
+    found = music_brainz_fetcher._search_album("Frank Sinatra", title, ["Seal"])
+    assert (found.album, found.year) == (title, 2017)
+    assert '(artist:"Frank Sinatra" OR (artist:"Frank Sinatra" AND artist:"Seal"))' in queries[0]
+    assert music_brainz_fetcher._search_album("Frank Sinatra", title).album == "A Jolly Christmas"
+    # no joint recording known: the main artist's
+    assert music_brainz_fetcher._search_album("Frank Sinatra", title, ["Dean Martin"]).album == "A Jolly Christmas"
+
+
+def test_a_soundtrack_months_after_the_single_isnt_the_songs_album(monkeypatch):
+    # 2026-12-27: "He's All That" (August 2021) for a single out in January; the
+    # search on official albums has no single to hold it against
+    atb = ("atb-id", "ATB")
+    soundtrack = {"title": "Your Love (9PM)", "artist-credit": _credit(atb), "release-list": [
+        _by(_release("He’s All That", "Album", "2021-08-27", ["Soundtrack"]), (VARIOUS_ARTISTS, "Various Artists"))]}
+    single = _by(_release("Your Love (9PM)", "Single", "2021-01-15"), atb)
+    everything = {**soundtrack, "release-list": [*soundtrack["release-list"], single]}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", lambda query, limit: {
+        "recording-list": [soundtrack if limit == 100 else everything]})
+    assert music_brainz_fetcher._search_album("ATB", "Your Love (9PM)").album == "Your Love (9PM)"
+    single["date"] = "2021-06-11"  # a film's lead single
+    assert music_brainz_fetcher._search_album("ATB", "Your Love (9PM)").album == "He’s All That"
+
+
 def test_a_later_search_doesnt_bring_the_guests_album_back(monkeypatch):
     route, jess = ("route-id", "Route 94"), ("jess-id", "Jess Glynne")
     single = {"title": "My Love", "artist-credit": _credit(route, jess),

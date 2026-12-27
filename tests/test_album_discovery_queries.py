@@ -48,7 +48,11 @@ ALBUM_QUERY_REGRESSION_CASES = [
     ("a_piece_s_part", "Alan Walker", "Alone, Pt. II", "Alan Walker", "Alone, Pt. II"),
     ("a_piece_s_part_after_commas", "McKinley Dixon", "Run, Run, Run, Part 2", "McKinley Dixon", "Run, Run, Run, Part 2"),
     ("a_part_with_a_subtitle", "Yerba Buena", "Island Blues Cures, Part I (Intro)", "Yerba Buena",
-     "Island Blues Cures, Part I"),
+     "Island Blues Cures, Part I (Intro)"),
+    # asked for as "Friendships" it got the 2017 instrumental's album (2026-12-27)
+    ("a_subtitle_in_a_bracket", "Pascal Letoublon", "Friendships (Lost My Love)", "Pascal Letoublon",
+     "Friendships (Lost My Love)"),
+    ("a_bracket_cut_at_its_joiner", "Someone", "Krewe du Vieux (Comedy & Tragedy)", "Someone", "Krewe du Vieux"),
     ("a_comma_still_cut", "Someone", "Song, Party People", "Someone", "Song"),
 ]
 
@@ -82,6 +86,18 @@ def test_album_discovery_first_query(db_artist, db_title, expected_artist, expec
     discoveries_manager.discover_album_name(song, modules)
 
     assert queries[0] == (expected_artist, expected_title)
+
+
+def test_the_other_main_artists_go_only_to_a_module_that_takes_them(monkeypatch):
+    names = [SimpleNamespace(name=name, synonyms=None) for name in ("Frank Sinatra", "Seal", "A Guest")]
+    monkeypatch.setattr(discoveries_manager, "song_all_artists", lambda song: names)
+    monkeypatch.setattr(discoveries_manager, "song_main_artists", lambda song: names[:2])
+    asked = []
+    plain = SimpleNamespace(get_album_name=lambda artist, title: asked.append("plain"))
+    joint = SimpleNamespace(get_album_name=lambda artist, title, with_artists=(): asked.append(with_artists))
+    song = SimpleNamespace(artist=names[0], title="Santa Claus", album=None)
+    discoveries_manager.discover_album_name(song, [("a", "A", plain), ("b", "B", joint)])
+    assert asked[0] == "plain" and asked[-1] == ["Seal"]
 
 
 def test_a_version_is_never_asked_for_as_its_original():

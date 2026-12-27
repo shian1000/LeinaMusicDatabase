@@ -173,8 +173,8 @@ aliases       other spellings, comma-separated
   (Manage database → Manual management → Edit artist, or Artist actions → Edit) and Artist
   actions → "Add synonym" / "Remove synonym" - all through `song_artists.set_artist_synonyms()`:
   trimmed, empties and repeats after `normalize()` dropped, the artist's own name / Latin form
-  dropped, joined by ", ", none = NULL. Nothing caches them across a pass (`LocalSongMatcher` /
-  `ArtistPool` are made per run; the library index rematches because `catalog_fingerprint`
+  dropped, joined by ", ", none = NULL. Nothing keeps them out of date (`LocalSongMatcher` is made
+  per run, `ArtistPool` read again after any write; the library index rematches because `catalog_fingerprint`
   hashes them); the sharing copy carries the column as part of music.db.
 - Transliterations (migration 0027): `name_transliterations(table_name, row_id, column_name,
   method, value, source)`, one Latin form of `artists.name` / `songs.title` / `albums.title` per

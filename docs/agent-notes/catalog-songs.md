@@ -11,7 +11,7 @@ file under `local_library_dir` (path relative to it), its `songs.id` matched wit
 Server → "Index music library", and once a day at startup after the backup, right before the
 databases are copied for the phone (which downloads `files.db` too). Only new/changed files are
 re-read, and old unmatched ones are rematched only when the catalog fingerprint changes — the
-artist search's fallback goes through the matcher's `database_getter.ArtistPool`. A file matched to the
+artists are looked up in memory (`database_getter.ArtistPool`). A file matched to the
 wrong song is pinned by hand to another, or to none (`link_file_to_song()`, `mdcli file set`). "Import data from
 YouTube playlist" ends by offering that scan for its songs without a file
 (`utils/ui/library_link_prompt.py`). Schema only from `migrations/files/`;

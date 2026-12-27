@@ -76,10 +76,12 @@ from config.constants import (
     SUBTITLE_UPLOAD_MARKER_WORDS,
     SUBTITLE_UPLOAD_WORDS,
     TITLE_JUNK_SUFFIXES,
+    UPLOAD_TAIL_WORDS,
     VERSION_REMIX,
 )
-from utils.common.normalizer import name_key, normalize
+from utils.common.normalizer import and_word_key, name_key, normalize
 from utils.common.sanitize import strip_producer_credit, strip_trailing_junk_suffix
+from utils.common.text_utils import strip_track_number_prefix
 from utils.common.title_patterns import FEAT_WORD
 from utils.common.version_names import read_version
 from utils.database.datatables import AdditionalSongArtist, Song
@@ -211,6 +213,12 @@ def _no_title_left(title: str | None) -> bool:
     return bare != (title or "") and not _PUNCTUATION_RE.sub("", _YEAR_WORD_RE.sub("", bare))
 
 
+_QUOTES = "\"“”„«»"
+_QUOTED_RE = re.compile(rf"[{_QUOTES}][^{_QUOTES}]+[{_QUOTES}]$")
+# An album named as a film's music, two words before "Score" ("The Score" is a song)
+_SCORE_RE = re.compile(r"\S (?:\S+ score|soundtrack|ost)$")
+
+
 def _suggested_artist_title(artist: str | None, title: str | None, matcher) -> tuple | None:
     title = without_label_parts(title or "")
     parts = _split_title(title, colon=not credits_several_artists(artist))
@@ -243,6 +251,13 @@ def _suggested_artist_title(artist: str | None, title: str | None, matcher) -> t
     if in_title is None and (at_end := known_exactly(parts[1], matcher)) is not None \
             and known_exactly(parts[0], matcher) is None:
         return at_end.name, parts[0]
+    # The album stands last, the title before the artist: "03 I Never Woke Up In
+    # Handcuffs Before" / "Hans Zimmer - Sherlock Holmes Score" (2026-12-27),
+    # ""Refugee"" / "Tom Petty & The Heartbreakers - DAMN THE TORPEDOES". Not any
+    # artist field: "Fifa 2000 Soundtrack" / "Gay Dad - Joy!", "KARAOKE" / "Łzy - ..."
+    if (artist and asked is None and known_exactly(parts[0], matcher, key=and_word_key) is not None
+            and (_SCORE_RE.search(normalize(parts[1])) or _QUOTED_RE.match(artist.strip()))):
+        return in_title.name, re.sub(r"^0\d\s+", "", strip_track_number_prefix(artist.strip().strip(_QUOTES)))
     return (in_title.name if in_title is not None else parts[0]), parts[1]
 
 
@@ -479,8 +494,9 @@ def guessed_against_video(case: SongRequestCase, matcher) -> bool:
     itself: "Gladys Knight & The Pips" / "Midnight Train to Georgia" was
     offered as "The Midnight" / "Train to Georgia" first, "Basia
     Trzetrzelewska" / "Piosenka zakochanie - Opole 76" as the artist
-    "Piosenka zakochanie" (2026-12-23). A guess: words at the start of a
-    title with no separator, or the part before a dash that no known artist
+    "Piosenka zakochanie" (2026-12-23), "Tom Grennan" / "Don't Break the
+    Heart" as Heart's (2026-12-27). A guess: words at the start or the end of a
+    title with no separator (not "... by X" or "... [X]", which credit X), or the part before a dash that no known artist
     is named. Not for a game's or a soundtrack's name as the artist. The
     video is asked about only when the reading is one."""
     artist, title = case.latest.artist, without_label_parts(case.latest.title or "")
@@ -488,7 +504,9 @@ def guessed_against_video(case: SongRequestCase, matcher) -> bool:
         return False
     parts = _split_title(title, colon=not credits_several_artists(artist))
     if parts is None:
-        guess = case.suggested == _artists_at_start(artist, title, matcher)
+        guess = case.suggested == _artists_at_start(artist, title, matcher) or (
+            case.suggested == _artist_at_end(title, matcher, artist)
+            and not title.endswith((")", "]")) and not case.suggested[1].lower().endswith(" by"))
     else:
         guess = case.suggested == parts and matcher.artist(parts[0]) is None
     if not guess:
@@ -660,13 +678,18 @@ def split_outside_brackets(separator: re.Pattern, title: str) -> list[str]:
 def _split_title(title: str, colon: bool = True) -> tuple[str, str] | None:
     """(artist part, title part) of a video title, by " - " first, else
     (`colon`) by ": " after at most SONG_REQUEST_COLON_ARTIST_MAX_WORDS words;
-    never inside a bracket, nor into a side with unbalanced brackets."""
+    never inside a bracket, nor into a side with unbalanced brackets, nor at a
+    colon before words about the upload ("Narwhals : animated music video :
+    MrWeebl", 2026-12-27)."""
     parts = split_outside_brackets(TITLE_ARTIST_SEPARATOR, title)
     if len(parts) < 2:
         if not colon:
             return None
         parts = split_outside_brackets(_TITLE_ARTIST_COLON, title)
         if len(parts) < 2 or len(parts[0].split()) > SONG_REQUEST_COLON_ARTIST_MAX_WORDS:
+            return None
+        after = set(normalize(parts[1].split(" : ")[0]).split())
+        if after & UPLOAD_TAIL_WORDS and after <= UPLOAD_TAIL_WORDS | {"animated", "animation", "music"}:
             return None
     left, right = parts[0].strip(), parts[1].strip()
     if not (left and right and _brackets_balanced(left) and _brackets_balanced(right)):

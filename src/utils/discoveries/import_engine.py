@@ -10,7 +10,7 @@ from utils.database.database_sessions import open_and_set_global_database_sessio
 
 from utils.common.debug import slog, mlog
 from utils.common import trace
-from utils.database.database_getter import EAGER_ADDITIONAL_ARTISTS, ArtistPool, get_artists_from_db_session, get_songs_from_db_session
+from utils.database.database_getter import EAGER_ADDITIONAL_ARTISTS, ArtistPool, like, get_artists_from_db_session, get_songs_from_db_session
 from utils.database.datatables import artist_categories
 from utils.database.database_management import add_db_entry
 from utils.common.text_utils import normalize, check_spelling, spelling_lookup_failed, similarity, are_artists_entries_similar, scaled_similarity_threshold, remove_brackets, strip_track_number_prefix, similarity_at_least, strip_trailing_feat, is_blacklisted_album, title_spelling_variant
@@ -18,7 +18,7 @@ from utils.common.sanitize.text import strip_trailing_junk_suffix
 from utils.common.sanitize.pipeline import SOURCE_REQUEST
 from utils.common.version_names import read_version, title_with_version
 from utils.common.artist_credits import feat_credits, propose_artist_split, strip_feat_credits, with_credits
-from utils.database.latin_names import artist_synonyms, song_titles, transliterated_artist_ids
+from utils.database.latin_names import artist_synonyms, song_titles
 from utils.database.other_titles import other_titles
 from utils.database.artist_splitting import artist_of_joined_synonym
 from utils.database.song_artists import song_all_artists, song_main_artists
@@ -245,7 +245,7 @@ def find_similar_song(metadata: dict, artist_obj: Artist) -> Song | None:
 
     return None
 
-def find_matching_artist(name: str, session=None, artist_pool=None) -> Artist | None:
+def find_matching_artist(name: str, session=None) -> Artist | None:
     """
     Look up whether `name` matches an artist already in the database - exact
     match (case-insensitive) first, falling back to another spelling of the
@@ -258,9 +258,8 @@ def find_matching_artist(name: str, session=None, artist_pool=None) -> Artist | 
     swap detection (checking whether a parsed *title* is actually an
     existing artist's name). Looks in `session`, default the global music
     session - pass the one the found artist will be attached to.
-    `artist_pool`: see get_artists_from_db_session().
     """
-    artist, _ = _match_artist_locally(name, session, artist_pool)
+    artist, _ = _match_artist_locally(name, session)
     return artist
 
 
@@ -292,7 +291,7 @@ def same_name_artists(name: str | None, session=None) -> list[Artist]:
     return music_session.query(Artist).filter(Artist.id.in_(ids)).order_by(Artist.id).all() if ids else []
 
 
-def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
+def _match_artist_locally(name: str, session=None) -> tuple:
     """Does the exact/fuzzy local lookup for find_matching_artist(), also
     returning whether the broad (pre-similarity-filter) search found any
     candidates at all.
@@ -306,19 +305,9 @@ def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
         return None, False
 
     music_session = session or open_and_set_global_database_sessions()[0]
-    candidates = music_session.query(Artist).filter(
-        func.lower(Artist.name) == name.lower()
-    ).all()
-    if candidates:
-        return candidates[0], True
-    # The owner's Latin form of a name in another alphabet, or a
-    # transliteration of it: "Kino" is "Кино"
-    candidates = music_session.query(Artist).filter(or_(
-        func.lower(Artist.name_latin) == name.lower(),
-        Artist.id.in_(transliterated_artist_ids(lambda value: value == name.lower())),
-    )).order_by(Artist.id).all()
-    if candidates:
-        return candidates[0], True
+    artist = ArtistPool.of(music_session).named(name)
+    if artist is not None:
+        return artist, True
     # "The Ball And Chain" is "The Ball & Chain" (normalize() drops the "&")
     twins = and_word_twins(music_session, name)
     if twins:
@@ -334,13 +323,11 @@ def _match_artist_locally(name: str, session=None, artist_pool=None) -> tuple:
         # Punctuation only (")" read from a broken file name): nothing to search by
         return None, False
     key = name_key(name)
-    existing_artists = get_artists_from_db_session(artist_categories[0], search, session=music_session,
-                                                   artist_pool=artist_pool)
+    existing_artists = get_artists_from_db_session(artist_categories[0], search, session=music_session)
     if not existing_artists and search.startswith("the "):
         # The search is substring-based, so "The Caesars" never finds
         # "Caesars": only the same name without its "The" is taken then
-        same = [a for a in get_artists_from_db_session(artist_categories[0], search[4:], session=music_session,
-                                                       artist_pool=artist_pool)
+        same = [a for a in get_artists_from_db_session(artist_categories[0], search[4:], session=music_session)
                 if any(name_key(n) == key and not _initials_or_word(name, n) for n in known_names(a))]
         return (same[0], True) if same else (None, False)
     if not existing_artists:
@@ -436,7 +423,7 @@ def _junk_extension(name: str, known: str) -> bool:
     return fold_diacritics(short).isascii() != fold_diacritics(extra).isascii()
 
 
-def artists_to_ask_about(name: str, session=None, artist_pool=None) -> list[Artist]:
+def artists_to_ask_about(name: str, session=None) -> list[Artist]:
     """The artists the local search finds for `name` whose name (or
     synonym) is it with words of another alphabet more (_junk_extension()),
     is only similar (_similar_name(): "Small Talk" for "Talk Talk") or is
@@ -446,7 +433,7 @@ def artists_to_ask_about(name: str, session=None, artist_pool=None) -> list[Arti
         return []
     music_session = session or open_and_set_global_database_sessions()[0]
     return [artist for artist in get_artists_from_db_session(artist_categories[0], normalize(name),
-                                                             session=music_session, artist_pool=artist_pool)[:50]
+                                                             session=music_session)[:50]
             if any(_junk_extension(name, known) or _similar_name(name, known) or _initials_or_word(name, known)
                    for known in (artist.name, *artist_synonyms(artist)) if known)]
 
@@ -1014,9 +1001,9 @@ def and_word_twins(session, name: str) -> list:
     words = [w for w in key.split() if w != "and"]
     if not words:
         return []
-    word = max(words, key=len)
-    found = session.query(Artist).filter(func.lower(Artist.name).like(f"%{word}%")).order_by(Artist.id).all()
-    return [a for a in found if a.name and a.name.lower() != name.lower() and and_word_key(a.name) == key]
+    holds_word = like(max(words, key=len))
+    return [session.get(Artist, a.id) for a in sorted(ArtistPool.of(session).names(), key=lambda a: a.id)
+            if holds_word(a.name.lower()) and a.name.lower() != name.lower() and and_word_key(a.name) == key]
 
 
 class LocalSongMatcher:
@@ -1034,14 +1021,10 @@ class LocalSongMatcher:
     artist search is substring-based, so a typo in the tag - "Liiquid
     Tension Experiment" - leaves it no candidates at all), the song is
     looked up by title instead, among songs whose artist resembles the
-    tag's.
-
-    The artist search's fallback filters one ArtistPool instead of
-    loading every artist per name."""
+    tag's."""
 
     def __init__(self, session):
         self.session = session
-        self._artist_pool = ArtistPool(session)
         self._artists = {}
         self._twins = {}  # name -> and_word_twins()
         self._songs = {}
@@ -1052,14 +1035,14 @@ class LocalSongMatcher:
 
     def _artist(self, name: str) -> Artist | None:
         if name not in self._artists:
-            artist = find_matching_artist(name, self.session, self._artist_pool)
+            artist = find_matching_artist(name, self.session)
             proposal = None if artist else propose_artist_split(name)
             if proposal and proposal.main:
-                artist = find_matching_artist(proposal.main[0], self.session, self._artist_pool)
+                artist = find_matching_artist(proposal.main[0], self.session)
             if artist is None and (bare := strip_track_number_prefix(name, glued=True)) != name:
                 # A file's track number run into the artist, "06.coma": only
                 # an artist named exactly the rest ("5. element" is a band)
-                artist = find_matching_artist(bare, self.session, self._artist_pool)
+                artist = find_matching_artist(bare, self.session)
                 if artist is not None and normalize(bare) not in map(normalize, _names_of(artist, False)):
                     artist = None
             self._artists[name] = artist

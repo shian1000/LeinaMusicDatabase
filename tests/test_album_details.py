@@ -327,6 +327,30 @@ def test_a_spotify_album_gets_a_row_beside_another_artists(session, title, row, 
         assert song.album_entry is not first.album_entry
 
 
+@pytest.mark.parametrize("title, album, row, own", [
+    ("UP", "UP", {}, True),
+    ("UP", "UP", {"musicbrainz_release_group_id": "rg-1"}, False),  # that very release
+    ("Bebe", "UP", {}, False),                                       # another song's single
+    ("UP", "UP", {"artist": None}, False),                           # songs of several artists share it
+    ("Greatest Hits", "Greatest Hits", {}, False),
+])
+def test_a_single_gets_a_row_beside_another_artists_album(session, title, album, row, own):
+    # INNA's "UP" and Shawn Mendes' "Summer of Love" stayed without one (2026-12-27)
+    first = _by(session, "Shania Twain", "Up!", album)
+    song = _by(session, "INNA", title, album)
+    assert song.album_entry is None
+    for field, value in row.items():
+        setattr(first.album_entry, field, value)
+    session.flush()
+
+    fill_albums._save_album_details([(song, _match(album, album_type=None))])
+
+    assert (song.album_entry is not None) is own
+    if own:
+        assert song.album_entry.artist is song.artist and song.album_entry is not first.album_entry
+        assert song.album_entry.musicbrainz_release_group_id == "rg-1"
+
+
 @pytest.mark.parametrize("shared_id, credited, match", [
     ("rg-1", False, {}),                                            # that very release
     (None, True, {}),                                               # an album made together

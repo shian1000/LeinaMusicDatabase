@@ -133,7 +133,7 @@ performer stays on the album, which becomes a various artists' one (`_keeps_curr
 "GTA 2 OST", 2026-12-22). A song just looked up gets a row of its artist's own when MusicBrainz has the album as
 that artist's and the title put it on an artist-less row or on none (`give_own_album()`: R.E.M.'s "Green",
 2026-12-25) - also when only Spotify knows it as an album or EP (its album id; Coldplay's "Ghost Stories" beside Gary
-Numan's), but then never off a row it is on, nor by a compilation's or soundtrack's title - not from the row of that very release group, nor from songs sharing an artist with it; the artist's
+Numan's) or MusicBrainz has it as a single titled as the song (INNA's "UP", 2026-12-27), but then never off a row it is on, nor by a compilation's or soundtrack's title - not from the row of that very release group, nor from songs sharing an artist with it; the artist's
 own row wins over an artist-less one for later songs too. Rules, the "Singles" one-song albums, stable ids:
 `docs/data-model.md`.
 

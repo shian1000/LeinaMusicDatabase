@@ -225,6 +225,8 @@ anonymous clients to roughly 1 request/second and answers 503 above that.
    after the answer's `Retry-After` (1 s in practice; without one `MUSICBRAINZ_BUSY_BACKOFF` * try):
    MusicBrainz's 503 "currently busy" is its own load, not our rate - 65% of 1,527 requests on
    2026-12-23, also of single ones 3 s apart - so two tries 5 s apart lost ~42% of the lookups.
+   A cache of the answers would save little: 44 of 316 were repeats while songs were added and their
+   albums and years looked up (1,046 requests for 390 questions, 2026-12-27; genres not measured).
    Plain connection/timeout errors (`RequestException` that isn't an `HTTPError`) get *one* quick
    retry after 2s (`network_tries`): each may cost the whole timeout.
 

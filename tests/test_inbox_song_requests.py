@@ -3585,16 +3585,18 @@ def test_a_generic_channels_censored_title_is_the_credited_artists_song(env):
      'Basia Trzetrzelewska - "Piosenka zakochanie" - Opole 76'),
     ("Marino-Marini", "Nie Płacz Kiedy Odjadę - 1961 - H264 - Bibloteka - BICEPS",
      "Marino-Marini - Nie Płacz Kiedy Odjadę - 1961 - H264 - Bibloteka - BICEPS"),
+    ("Tom Grennan", "Don't Break the Heart", "Tom Grennan - Don't Break the Heart (Official Video)"),  # 2026-12-27
 ])
 def test_no_artist_is_guessed_when_the_video_starts_with_the_asked_one(env, artist, title, video_title):
-    env["matcher"].artists += [Artist(id=501, name="The Midnight"), Artist(id=502, name="Urszula")]
+    env["matcher"].artists += [Artist(id=501, name="The Midnight"), Artist(id=502, name="Urszula"),
+                               Artist(id=503, name="Heart")]
     row = {"artist": artist, "title": title, "youtube_video_id": "hist"}
     env["videos"]["hist"] = {"title": video_title, "channel": "Fan"}
     _request(env["inbox"], "2026-12-23_09-23-31_060.db", [row])
 
     _, [case] = _cases(env)
 
-    assert all(reading[0] not in ("The Midnight", "Urszula", "Piosenka zakochanie", title.split(" - ")[0])
+    assert all(reading[0] not in ("The Midnight", "Urszula", "Heart", "Piosenka zakochanie", title.split(" - ")[0])
                for reading in case.suggestions)
 
 
@@ -3607,6 +3609,48 @@ def test_the_guess_stays_when_the_video_doesnt_start_with_the_asked_artist(env):
     _, [case] = _cases(env)
 
     assert case.suggested == rd.suggested_artist_title("Some Uploader", "Midnight Train to Georgia", env["matcher"])
+
+
+@pytest.mark.parametrize("artist, title, read", [
+    ("He-man", "HEYYEYAAEYAAAEYAEYAA (Ukrainian Cover) [UkrTrashDub]", "UkrTrashDub"),
+    ("Weeknd & Кино", "Закрой за мной дверь (Blinding Lights) Mashup by Creador", "Creador"),
+])
+def test_a_credit_at_the_titles_end_stays_whatever_the_video_starts_with(env, artist, title, read):
+    # Both right among the settled requests, their videos titled "<asked artist> - ..."
+    # (the bracket: the real matcher compares without punctuation)
+    env["matcher"].artists.append(Artist(id=501, name=read, synonyms=f"[{read}]"))
+    env["videos"]["v"] = {"title": f"{artist} - {title}", "channel": "Fan"}
+    _request(env["inbox"], "2026-12-27_10-00-00_001.db", [{"artist": artist, "title": title, "youtube_video_id": "v"}])
+
+    _, [case] = _cases(env)
+
+    assert case.suggested[0] == read
+
+
+@pytest.mark.parametrize("artist, title, read", [
+    ("03 I Never Woke Up In Handcuffs Before", "Hans Zimmer - Sherlock Holmes Score",
+     ("Hans Zimmer", "I Never Woke Up In Handcuffs Before")),
+    ('"Refugee"', "Tom Petty & The Heartbreakers - DAMN THE TORPEDOES", ("Tom Petty and the Heartbreakers", "Refugee")),
+    # The artist field names no song: read as before
+    ("Fifa 2000 Soundtrack", "Hans Zimmer - Joy!", ("Hans Zimmer", "Joy!")),
+    ("KARAOKE", "Hans Zimmer - The Score", ("Hans Zimmer", "The Score")),
+    ("Some Uploader", "Nobody Known - Sherlock Holmes Score", ("Nobody Known", "Sherlock Holmes Score")),
+])
+def test_a_title_before_a_known_artist_and_the_album(env, artist, title, read):
+    env["matcher"].artists += [Artist(id=501, name="Hans Zimmer"), Artist(
+        id=502, name="Tom Petty and the Heartbreakers", synonyms="Tom Petty & The Heartbreakers")]
+    assert rd.suggested_artist_title(artist, title, env["matcher"]) == read
+
+
+@pytest.mark.parametrize("title, split", [
+    ("Narwhals : animated music video : MrWeebl", None),
+    ("Narwhals: Official Video", None),
+    ("Paramore: crushcrushcrush official video", ("Paramore", "crushcrushcrush official video")),
+    ("Madonna: Music", ("Madonna", "Music")),
+    ("Disgaea : Hell's Whisper", ("Disgaea", "Hell's Whisper")),
+])
+def test_a_colon_before_upload_words_splits_nothing(title, split):
+    assert rd._split_title(title) == split
 
 
 def test_the_videos_are_asked_of_the_data_api_at_once(env, monkeypatch):

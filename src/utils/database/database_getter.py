@@ -1,13 +1,15 @@
 from utils.database.tag_db_manager import Tag, SongTag
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
-from utils.database.datatables import artist_categories, song_categories, search_only_categories, Song, Artist, AdditionalSongArtist, Album
+from utils.database.datatables import artist_categories, song_categories, search_only_categories, Song, Artist, AdditionalSongArtist, Album, NameTransliteration
 from utils.common.debug import slog
 from utils.common.text_utils import is_soundtrack_artist, normalize_text
 from utils.common.language_names import language_code, language_label
 from utils.common.normalizer import normalize
 from utils.common.soundtrack_names import soundtrack_work, work_key
-from collections import Counter
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+import re
 from utils.database.database_sessions import require_global_database_sessions
 from utils.database.song_artists import (
     additional_artist_name_contains,
@@ -109,7 +111,7 @@ _WHOLE_NUMBER_CATEGORIES = {
 EAGER_ADDITIONAL_ARTISTS = selectinload(Song.additional_artist_links).selectinload(AdditionalSongArtist.artist)
 
 
-def _artist_name_and_synonyms(artist: Artist) -> str:
+def _artist_name_and_synonyms(artist: "Artist | ArtistNames") -> str:
     names = " ".join(t.value for t in artist.transliterations)
     return normalize_text(f"{artist.name or ''} {artist.name_latin or ''} {artist.synonyms or ''} {names}")
 
@@ -241,28 +243,105 @@ def _validate_category(category: str, valid_categories: set) -> str | None:
         return None
     return normalized
 
+@dataclass
+class ArtistNames:
+    """One artist's names, as ArtistPool holds them."""
+    id: int
+    name: str
+    name_latin: str | None
+    synonyms: str | None
+    transliterations: list  # rows with a .value, as Artist.transliterations
+    lowered: str = ""  # all of them lowered, one per line
+
+    def __post_init__(self):
+        names = (self.name, self.name_latin, self.synonyms, *(t.value for t in self.transliterations))
+        self.lowered = "\n".join((n or "").replace("\n", " ") for n in names).lower()
+
+
+def like(word: str):
+    """SQL's `lower(text) LIKE '%word%'` as a function of an already lowered
+    text, a line at a time: "%" and "_" in the word are wildcards there too
+    (normalize() keeps "_")."""
+    word = word.lower()
+    if "%" not in word and "_" not in word:
+        return lambda text: word in text
+    return re.compile("".join({"%": ".*", "_": "."}.get(c) or re.escape(c) for c in word)).search
+
+
+# Built once: asked before every lookup
+_DATABASE_VERSIONS = (func.pragma_data_version().table_valued("data_version").c.data_version, func.total_changes())
+
+
 class ArtistPool:
-    """Every artist, by name, with the text the name search's Python-side
-    fallback filters (name, Latin form, synonyms) normalized once - for a
-    pass looking up many names, where loading and normalizing every artist
-    per name took ~250 ms each. Read at the first lookup and again once an
-    artist was added or removed; one only renamed meanwhile keeps its old
-    text here (the SQL search still sees the new name)."""
+    """Every artist's names in memory, for every lookup of an artist by name:
+    in SQL each was a scan of the whole table, most of a minute for the names
+    in Leina Radio's requests. One per session (of()). Read again after any
+    write, by this session or another connection, and after a rollback, so
+    it never answers anything the database wouldn't."""
 
     def __init__(self, session):
         self._session = session
-        self._artists = []
-        self._stamp = None
+        self._stamp = self._read = None
 
-    def matching(self, words: list[str]) -> list[Artist]:
-        """What _normalized_python_filter() keeps for these words."""
-        stamp = tuple(self._session.query(func.count(Artist.id), func.max(Artist.id)).one())
-        if stamp != self._stamp:
-            self._stamp = stamp
-            self._artists = [(a, _artist_name_and_synonyms(a).casefold())
-                             for a in self._session.query(Artist).order_by(Artist.name)]
-        normalized_words = [normalize_text(w).casefold() for w in words]
-        return [a for a, field in self._artists if all(w in field for w in normalized_words)]
+    @classmethod
+    def of(cls, session) -> "ArtistPool":
+        if "artist_pool" not in session.info:
+            session.info["artist_pool"] = cls(session)
+        return session.info["artist_pool"]
+
+    def names(self) -> list[ArtistNames]:
+        """Every artist's names, by name."""
+        session = self._session
+        # A query, so that unsaved changes are flushed first. total_changes() counts this
+        # connection's writes, data_version the others'; a rollback changes neither, but
+        # ends the transaction
+        versions = session.query(*_DATABASE_VERSIONS).one()
+        stamp = (*versions, session.get_transaction(), session.get_nested_transaction())
+        if stamp == self._stamp:
+            return self._names
+        artists = session.query(Artist.id, Artist.name, Artist.name_latin, Artist.synonyms).order_by(Artist.name).all()
+        forms = session.query(NameTransliteration.row_id, NameTransliteration.value).filter(
+            NameTransliteration.table_name == "artists", NameTransliteration.column_name == "name",
+        ).order_by(NameTransliteration.method).all()
+        if (artists, forms) != self._read:  # most writes are to songs
+            by_artist = defaultdict(list)
+            for form in forms:
+                by_artist[form.row_id].append(form)
+            self._names = [ArtistNames(*artist, by_artist.get(artist.id, [])) for artist in artists]
+            self._normalized = None  # only the fallback needs it
+            self._by_name, self._by_other_form = {}, {}
+            for artist in sorted(self._names, key=lambda a: a.id):
+                self._by_name.setdefault(artist.name.lower(), artist.id)
+                for form in (artist.name_latin, *(t.value for t in artist.transliterations)):
+                    if form:
+                        self._by_other_form.setdefault(form.lower(), artist.id)
+            self._read = artists, forms
+        self._stamp = stamp
+        return self._names
+
+    def named(self, name: str) -> Artist | None:
+        """The artist of exactly this name, case aside, else of this Latin
+        form or transliteration ("Kino" is "Кино"); the oldest of several."""
+        self.names()
+        found = self._by_name.get(name.lower()) or self._by_other_form.get(name.lower())
+        return self._session.get(Artist, found) if found else None
+
+    def search(self, words: list[str], normalized: bool = False) -> list[Artist]:
+        """The artists whose name, Latin form, synonyms or transliterations
+        hold every word, by name: as written (case aside), else - or at once
+        with `normalized` - after normalize()."""
+        names = self.names()
+        found = [] if normalized else names
+        for holds in map(like, words):
+            found = [a for a in found if holds(a.lowered)]
+        if not found:
+            slog("Falling back to Python-side normalized filtering")
+            if self._normalized is None:
+                self._normalized = {a.id: _artist_name_and_synonyms(a) for a in names}
+            found = _normalized_python_filter(names, words, lambda a: self._normalized[a.id])
+        if not found:
+            return []
+        return self._session.query(Artist).filter(Artist.id.in_([a.id for a in found])).order_by(Artist.name).all()
 
 
 def _normalized_python_filter(candidates: list, words: list[str], get_field) -> list:
@@ -271,8 +350,9 @@ def _normalized_python_filter(candidates: list, words: list[str], get_field) -> 
     every word, case-insensitively. Used when DB-level LIKE filtering can't be
     trusted (non-ASCII queries) or came back empty.
     """
-    normalized_words = [normalize_text(w).casefold() for w in words]
-    return [c for c in candidates if all(w in get_field(c).casefold() for w in normalized_words)]
+    for word in (normalize_text(w).casefold() for w in words):
+        candidates = [c for c in candidates if word in get_field(c).casefold()]
+    return candidates
 
 def extract_db_object_info(songs, categories: str = None) -> list[tuple]:
     if not songs:
@@ -488,12 +568,10 @@ def get_artists_from_db_session(
     query: str = None,
     aggressive_search: bool = False,
     session=None,
-    artist_pool: "ArtistPool | None" = None,
 ) -> list[Artist]:
     """The artists matching `query` in `category`, by name; every artist
     without a category, none without a query. `session` defaults to the
-    global music session. With `artist_pool` the Python-side fallback for
-    names filters it instead of loading and normalizing every artist again."""
+    global music session. Names are searched in the session's ArtistPool."""
 
     slog(category)
     slog(query)
@@ -521,46 +599,17 @@ def get_artists_from_db_session(
 
     # Determine if the query contains any ASCII alphanumeric characters,
     # same logic as get_songs_from_db_session.
-    query_has_any_standard_latin_characters = any(c.isascii() and c.isalnum() for c in query)
+    normalized_only = aggressive_search or not any(c.isascii() and c.isalnum() for c in query)
 
-    CATEGORY_DB_FILTERS = {
-        artist_categories[0]: lambda w: artist_name_or_synonym_contains(Artist, w),
-        artist_categories[1]: lambda w: func.lower(Artist.origin).contains(w.lower()),
-    }
-
-    CATEGORY_NORMALIZED_FIELDS = {
-        artist_categories[0]: _artist_name_and_synonyms,
-        artist_categories[1]: lambda artist: normalize_text(artist.origin),
-    }
-
-    if aggressive_search or not query_has_any_standard_latin_characters:
-        # Python-side normalized filtering — handles Polish and other non-ASCII characters
-        slog("Falling back to Python-side normalized filtering")
-        get_field = CATEGORY_NORMALIZED_FIELDS[category]
-        if artist_pool is not None and category == artist_categories[0]:
-            return artist_pool.matching(words)
-        candidates = db_query.all()
-        filtered = _normalized_python_filter(candidates, words, get_field)
-        if not filtered:
-            slog("No such artists found")
-        return filtered
-
-    # Primary DB-level filtering (ASCII queries)
-    filtered_query = db_query
-    for word in words:
-        filtered_query = filtered_query.filter(CATEGORY_DB_FILTERS[category](word))
-    results = filtered_query.all()
-    if results:
-        return results
-
-    # Python fallback even for ASCII queries, in case DB-level filtering missed anything
-    slog("Falling back to Python-side normalized filtering")
-    get_field = CATEGORY_NORMALIZED_FIELDS[category]
-    if artist_pool is not None and category == artist_categories[0]:
-        return artist_pool.matching(words)
-    candidates = db_query.all()
-    filtered = _normalized_python_filter(candidates, words, get_field)
-    if not filtered:
+    if category == artist_categories[0]:
+        results = ArtistPool.of(music_session).search(words, normalized_only)
+    else:  # "artist origin"
+        filtered_query = db_query
+        for word in words:
+            filtered_query = filtered_query.filter(func.lower(Artist.origin).contains(word.lower()))
+        results = [] if normalized_only else filtered_query.all()
+        if not results:
+            results = _normalized_python_filter(db_query.all(), words, lambda artist: normalize_text(artist.origin))
+    if not results:
         slog("No such artists found")
-    return filtered
-
+    return results

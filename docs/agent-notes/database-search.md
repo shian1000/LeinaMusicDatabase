@@ -3,6 +3,7 @@
 **In this note:** the `database_getter` search API and
 category system: why `get_artists_from_db_session()` returns alphabetical order rather than best
 match (the "Sting" → "POLKADOT STINGRAY" bug), the shared `_normalized_python_filter` fallback,
+artists looked up by name in memory (`ArtistPool`), when it is read again,
 why `search_only_categories` must never reach artist search (`KeyError: None`), and the shared
 `search_and_pick_db_object()` flow.
 
@@ -14,9 +15,9 @@ for `music.db` (`artists`, `songs`), `tag_db_manager.py` for `tag.db` (`tags`,
 
 ## `get_artists_from_db_session()` returns alphabetical order, not best match
 
-`database_getter.get_artists_from_db_session(category, query)` runs a SQL
-substring `contains()` search on `query` — **not** an exact match — and returns
-the hits **ordered alphabetically by name**. So `results[0]` is whichever
+`database_getter.get_artists_from_db_session(category, query)` runs a
+substring search on `query` (names in memory, `ArtistPool` below; origins in SQL) —
+**not** an exact match — and returns the hits **ordered alphabetically by name**. So `results[0]` is whichever
 matching name sorts first, not the closest match to the query.
 
 The trap: calling it with an already-resolved artist's name just to re-fetch that
@@ -44,13 +45,29 @@ That logic lives in exactly one place: `database_getter._normalized_python_filte
 candidates, words, get_field)`. Any new fallback-filtering call site in this file
 should call it, not re-inline the word/casefold loop.
 
-The one sanctioned twin is `ArtistPool.matching()` (same rule, fields normalized
-once): without it the artist fallback loads and normalizes every artist per call
-(~250 ms with 4.7k artists), which was most of the time of reviewing requests and
-matching folders. `LocalSongMatcher` always has one; another caller looking up many
-names passes `artist_pool=ArtistPool(session)`. It reads the artists at its first
-lookup and again once their number or highest id changed, so one added mid-run is
-found; only a rename mid-run is missed by the fallback. Change the filter rule in both.
+## `ArtistPool`: artists looked up by name in memory
+
+Every lookup of an artist by name - `get_artists_from_db_session("artist name", ...)`,
+`import_engine._match_artist_locally()`, `and_word_twins()` - goes through the session's one
+`ArtistPool` (`ArtistPool.of(session)`, kept in `session.info`), which holds each artist's name,
+Latin form, synonyms and transliterations. In SQL each was a scan of the whole table with
+Python's `lower()`, up to five per name: ~1,500 names read from Leina Radio's requests took most
+of a minute. There is no second path without it.
+
+- **Same rules as SQL's.** Exact name, then Latin form / transliteration, the lowest id of several;
+  the search is `LIKE '%word%'` on lowered text (`like()`): "%" and "_" in the word stay wildcards
+  (`normalize()` keeps "_"), no folding of accents - that is only the fallback,
+  `_normalized_python_filter()`, on a second try. Artists come back ordered by the database.
+  `song_artists.artist_name_or_synonym_contains()` is the SQL form, for *song* searches; change
+  both together (`tests/test_database_getter.py` compares them).
+- **Never out of date.** One small query per lookup flushes unsaved changes and reads
+  `total_changes()` (this connection's writes, triggers and bulk updates included) and
+  `data_version` (other connections' commits); any difference, or another transaction (a rollback
+  changes neither number), and the names are read again (~20-30 ms, two to three times that when an artist did change). So a rename, a new synonym or a
+  refreshed transliteration mid-run is seen at once. Don't replace it with a listener on `Artist`:
+  bulk updates, triggers and other connections pass it by.
+- What callers cache on top (`LocalSongMatcher._artists`, an import's `artist_cache`) is theirs, for
+  one run.
 
 ## "artist name" and "name" searches also match synonyms
 

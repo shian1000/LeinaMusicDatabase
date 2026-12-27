@@ -66,6 +66,21 @@ def test_edit_db_entry_sets_songs_and_artists_fields(song, capsys):
     assert "'United Kingdom' --> 'GB'" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("album, kept", [
+    ("Outlandos D’Amour", True), ("Outlandos d'Amour (Remastered)", True), ("Reggatta de Blanc", False), ("", False),
+    ("Outlandos d'Amour 2", False),
+])
+def test_another_album_takes_the_track_number_with_it(song, album, kept):
+    song.album, song.track_number, song.disc_number = "Outlandos d'Amour", 3, 1
+    assert dm.edit_db_entry(song, "album", album)
+    assert (song.track_number, song.disc_number) == ((3, 1) if kept else (None, None))
+
+
+def test_a_first_album_keeps_the_files_track_number(song):
+    song.track_number = 3
+    assert dm.edit_db_entry(song, "album", "Outlandos d'Amour") and song.track_number == 3
+
+
 def test_song_editor_offers_only_editable_fields(song, monkeypatch):
     offered = []
 

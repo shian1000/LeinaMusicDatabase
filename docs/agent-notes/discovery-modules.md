@@ -80,7 +80,9 @@ part of the title), `discover_album_name()` compensates with a fallback: if a mo
 query comes up empty *and* truncation actually changed something, it retries that same module once
 more with the original, untruncated (but still parenthetical-stripped) artist/title before moving
 on. A piece's part is the exception, kept by the regex itself: "Alone, Pt. II" asked for as "Alone" was
-answered with the first part's album, so no retry followed (Alan Walker, 2026-12-26). For the same reason a
+answered with the first part's album, so no retry followed (Alan Walker, 2026-12-26). Nor did one for a
+subtitle: "Friendships (Lost My Love)" (2020) as "Friendships" got the 2017 instrumental, so a song's title whose
+bracket holds no credit is asked for whole first, then without it (2026-12-27; 3% of the catalog). For the same reason a
 song's title naming a version (`read_version()`: "Compass (Red Dead on Arrival Version)") is asked for only
 whole, never as "Compass"; an album's title still is, "(Deluxe Version)" being an edition. A surely read
 version is stored without its marker, so this is about the plain "... version" ones left in titles. The
@@ -944,13 +946,28 @@ own or the next year is one too (`_is_yearly_sampler()`: "Berlin Tag & Nacht: Pa
 a film's soundtrack still beats its lead single, "Can't Stop the Feeling!"). Measured on 48 songs: 46 right
 in 84 requests, before 35 in 141.
 
-**A guest's album only when nothing else is left** (2026-12-25, `_is_guests_release()`): a release credited
+**A guest's album only when nothing else is left** (2026-12-25, `_credit_rank()`): a release credited
 to none but the recording's later artists loses to any of its first artist's or of the artist asked about, a
 single included, in each search and between them ("My Love" by Route 94 got Jess Glynne's album, "Dance
 Again" Pitbull's). By the order of the credit, not its "feat.": MusicBrainz has "Jennifer Lopez & Pitbull".
 So a truly joint song on only the second artist's album gets its single (David Guetta, Anne-Marie & Coi
 Leray's "Baby Don't Hurt Me", not Anne-Marie's "UNHEALTHY"). Of 70 stored songs with several artists 3
 changed their album; the others are that one, "Symphony" (Clean Bandit's own album) and "Panamera Flow".
+
+A recording that only credits the asked artist after another one goes last before that, its own album too: The Kid
+LAROI's "STAY" got "Death Love" from "Mouki & Loooech feat. The Kid LAROI", a "Stay" of theirs (2026-12-27).
+
+**A song of several main artists takes their joint recording's release** (2026-12-27): "Santa Claus Is Coming to
+Town" by Frank Sinatra & Seal (2017) got Sinatra's album of 1957. The manager hands the other main artists to a module
+whose `get_album_name()` takes `with_artists`; MusicBrainz's query then holds `(artist:A OR (artist:A AND artist:B))`,
+which ranks the joint recordings first in the same request (a query `artist:"A x B"` finds nothing there). They are
+chosen from alone, dated by themselves; without one the main artist's count as before, after the two further searches.
+
+**A "Various Artists" soundtrack of the song's own year** counts as one that collected it when it is out more than
+`MUSICBRAINZ_LEAD_SINGLE_MAX_DAYS` after the artist's own release (full dates, `_is_reissue()`): "He's All That"
+(August 2021) for ATB's "Your Love (9PM)" (January), while "Trolls" stays "Can't Stop the Feeling!"'s, 161 days after
+its lead single. The album search has no singles, so `_search_album()` holds such a soundtrack against the next hits.
+Of 88 songs of one playlist batch answered from recorded hits, only STAY and "Your Love (9PM)" changed.
 
 **A track's place is the one most of the album's releases have** (`_usual_edition()`): the first release listed
 may be a video's in the same release group ("Livin' on a Prayer" got 6 from "Slippery When Wet: The Videos", not 3)
