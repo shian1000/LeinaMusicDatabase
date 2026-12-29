@@ -83,8 +83,8 @@ def _fits(song, match) -> bool:
 
 
 def _is_originals_album(song, match) -> bool:
-    """Is the album found for this live version, remix or edit not a release
-    of that version, so likely the original's? Said in a line; the caller
+    """Is the album found for this live version, remix, edit or acoustic one
+    not a release of that version, so likely the original's? Said in a line; the caller
     neither saves nor asks about it (owner, 2026-12-23: all 22 such questions
     were dismissed)."""
     kind = version_needing_own_release(song)

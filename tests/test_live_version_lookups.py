@@ -23,7 +23,7 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "src"))
 
 import menu.main_menu  # noqa: F401,E402  (import order, see AGENTS.md)
-from config.constants import VERSION_ACOUSTIC, VERSION_EDIT, VERSION_LIVE, VERSION_REMIX  # noqa: E402
+from config.constants import VERSION_ACOUSTIC, VERSION_EDIT, VERSION_EXTENDED, VERSION_LIVE, VERSION_REMIX  # noqa: E402
 from utils.common.version_names import lookup_fits_version, reads_as_version  # noqa: E402
 from utils.discoveries.discoveries_manager import AlbumMatch  # noqa: E402
 from utils.discoveries.discovery_result import YearDiscoveryResult  # noqa: E402
@@ -62,8 +62,21 @@ def test_a_live_version_takes_only_a_live_release(titles, release_kind, fits):
 
 def test_other_songs_take_any_release():
     assert lookup_fits_version(_song(STUDIO_SINGLE), [STUDIO_SINGLE])
-    assert lookup_fits_version(_song(STUDIO_SINGLE, VERSION_ACOUSTIC), [STUDIO_SINGLE])  # not in the set
+    assert lookup_fits_version(_song(STUDIO_SINGLE, VERSION_EXTENDED), [STUDIO_SINGLE])  # not in the set
     assert not lookup_fits_version(_song(STUDIO_SINGLE, VERSION_REMIX), [STUDIO_SINGLE])  # remixes need their own
+
+
+@pytest.mark.parametrize("titles, release_kind, fits", [
+    (["Out of Our Heads", STUDIO_SINGLE], None, False),
+    (["Out of Our Heads", "The Last Time (Acoustic)"], None, True),
+    (["MTV Unplugged", None], None, True),
+    (["The Acoustic Album", None], None, True),
+    (["Akustycznie", None], None, True),
+    (["Live at Leeds", None], VERSION_LIVE, False),
+])
+def test_an_acoustic_version_takes_only_an_acoustic_release(titles, release_kind, fits):
+    # owner, 2026-12-29
+    assert lookup_fits_version(_song(STUDIO_SINGLE, VERSION_ACOUSTIC), titles, release_kind) is fits
 
 
 def test_reads_as_version_needs_the_kind_asked():
@@ -129,6 +142,16 @@ def test_a_live_version_given_the_studio_singles_year_goes_to_review_unticked(mo
                       "maybe the original's)", False)]
     assert calls[0]["held"] is False  # a live release's later year isn't dropped as a reissue's
     assert "of a release that isn't live" in capsys.readouterr().out
+
+
+def test_an_acoustic_versions_year_is_held_or_saved_by_its_release(monkeypatch):
+    edits, shown, calls = _years(monkeypatch, [_song(STUDIO_SINGLE, VERSION_ACOUSTIC)], YearDiscoveryResult(1965, matched_title=STUDIO_SINGLE))
+    assert edits == [] and calls[0]["held"] is False
+    assert len(shown) == 1 and "isn't acoustic" in shown[0][0] and shown[0][1] is False
+
+    edits, shown, _ = _years(monkeypatch, [_song("Angie", VERSION_ACOUSTIC)],
+                             YearDiscoveryResult(1994, matched_title="MTV Unplugged"))
+    assert edits == [("Angie", "year", "1994")] and shown == []
 
 
 def test_the_owner_can_tick_a_held_live_year(monkeypatch):
@@ -220,7 +243,7 @@ def _albums(monkeypatch, songs, match, ticks=(), swapped=False, asked=None):
 
 
 @pytest.mark.parametrize("unattended", [False, True])
-@pytest.mark.parametrize("kind", [VERSION_LIVE, VERSION_REMIX, VERSION_EDIT])
+@pytest.mark.parametrize("kind", [VERSION_LIVE, VERSION_REMIX, VERSION_EDIT, VERSION_ACOUSTIC])
 @pytest.mark.parametrize("how", ["sure", "unsure", "swapped", "also a cover"])
 def test_a_versions_album_that_doesnt_fit_is_passed_over_and_done(monkeypatch, capsys, how, kind, unattended):
     # "Everything but the Girl - Missing" (Todd Terry Club Mix) -> "Amplified Heart"

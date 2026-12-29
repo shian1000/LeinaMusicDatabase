@@ -649,6 +649,7 @@ def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple 
     version isn't looked up). 2026-12-16: all three were offered only adding
     them again. None for none or several."""
     from utils.common.artist_credits import propose_artist_split
+    from utils.common.cover_names import read_cover
     from utils.common.text_utils import title_spelling_variant
     from utils.database.song_artists import song_all_artists
     from utils.database.song_kinds import is_cover, is_full_album
@@ -658,12 +659,13 @@ def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple 
     title = entry.title or case.latest.title
     if not asked or not title or is_generic_channel_artist(asked) or read_version(title):
         return None
+    cover = entry.is_cover or read_cover(None, title) is not None
     split = propose_artist_split(asked)
     parts = {normalize(n) for n in (*split.main, *split.feat)} - {normalize(asked)} if split else set()
 
     def how(song) -> str | None:
         """Why the song's artist may be the one the request names."""
-        if is_full_album(song) or getattr(song, "version_kind", None) or is_cover(song) != bool(entry.is_cover):
+        if is_full_album(song) or getattr(song, "version_kind", None) or is_cover(song) != cover:
             return None
         for artist in song_all_artists(song):
             for name in filter(None, (artist.name, getattr(artist, "name_latin", None), *artist_synonyms(artist))):
@@ -1399,7 +1401,8 @@ def _soundtrack_title_song(case, names: ArtistNames, titles: "TitleIndex", wante
     the one song of the database titled as the request (its track number
     and brackets cut), by anyone."""
     report = case.latest
-    if not report.artist or not report.title or not COMPILATION_ARTIST_RE.search(normalize(report.artist)):
+    artist = normalize(report.artist or "")
+    if not report.title or not COMPILATION_ARTIST_RE.search(artist) or artist in names.by_name():
         return None
     title = remove_brackets(_LEADING_NUMBER_RE.sub("", strip_track_number_prefix(report.title))).strip()
     if len(normalize(title).replace(" ", "")) < 4:
@@ -1419,7 +1422,9 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
     normalize()d name, Latin form and synonyms), is exactly (normalized) the
     title of one of `known`'s songs: CeZik's "Ona tańczy dla mnie (jazz cover)
     by CeZik" is its #382 "Ona tańczy dla mnie", a cover of Weekend
-    (2026-12-09: the review offered to add it again). Else the same with the
+    (2026-12-09: the review offered to add it again). A title saying it is a
+    cover is only a song that is one: Shakira's own isn't a "[Medieval Style
+    Cover]" of it asked under her name (2026-12-29). Else the same with the
     part numbered otherwise (_part_key()): "Oxygene, Pt. 4" is "Oxygène
     (Part 4)" before "Oxygène, Part IV" (2026-12-25). Never a version the
     request doesn't name (_fits_version()): "Sing Me to Sleep" isn't its
@@ -1428,11 +1433,13 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
     from config.constants import VERSION_EXTENDED
     from utils.common.cover_names import read_cover
     from utils.database.latin_names import song_titles
+    from utils.database.song_kinds import is_cover
 
-    title = case.metadata().title or case.latest.title or ""
+    entry = case.metadata()
+    title, cover = entry.title or case.latest.title or "", entry.is_cover
     wanted = _wanted_version(case, [known.name, title])
-    if (reading := read_cover(known.name, title)) is not None and reading.title:
-        title = reading.title
+    if (reading := read_cover(known.name, title)) is not None:
+        title, cover = reading.title or title, True
     key = normalize(title)
     for name in sorted(names, key=len, reverse=True):
         if key.endswith(f" by {name}") and len(key) > len(name) + 4:
@@ -1442,8 +1449,8 @@ def _credited_title_song(case: SongRequestCase, known, names: set) -> tuple | No
         return None
     why = f'with a cover credit or "by {known.name}" added'
     for by in (normalize, _part_key, lambda text: _part_key(text, numerals=True)):
-        songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or []
-                                  if (_fits_version(s, wanted) or wanted is None and s.version_kind == VERSION_EXTENDED)
+        songs = _kind_fits(case, [s for s in getattr(known, "songs", None) or [] if (not cover or is_cover(s))
+                                  and (_fits_version(s, wanted) or wanted is None and s.version_kind == VERSION_EXTENDED)
                                   and by(key) in {by(t) for t in song_titles(s)}])
         if songs:
             break

@@ -1086,7 +1086,9 @@ def test_search_video_ytdlp_prefers_topic_channel_over_reupload_with_more_contex
     # link was the symbal.by upload, confirmed via follow-up discussion to
     # accept the Topic-channel release as the better answer instead (more
     # views, full official metadata) rather than tuning scoring to force the
-    # old pick.
+    # old pick. Since 2026-12-29 the title's Belarusian "запіс з ... канцэрта"
+    # is read as a live version, so asked with it only an upload of a concert
+    # fits (the user's own old link); the Topic release is the plain song's.
     candidates = [
         {"id": "jn_vnj4_vQg", "title": "Вольны хор — Пагоня (запіс з анлайн-канцэрта «Муры»)", "channel": "symbal.by", "view_count": 6195},
         {"id": "x_52myRgoGM", "title": "Вольны хор: Нацыянальны гімн Беларусі «Пагоня» (калядны анлайн-канцэрт)", "channel": "Годна", "view_count": 129043},
@@ -1099,9 +1101,8 @@ def test_search_video_ytdlp_prefers_topic_channel_over_reupload_with_more_contex
     ]
     _mock_ytdlp_search(monkeypatch, candidates)
 
-    video_id = m.search_video_ytdlp("Вольны хор", "Пагоня (запіс з анлайн - канцэрта Муры)")
-
-    assert video_id == "5kgvHgqr2aE"
+    assert m.search_video_ytdlp("Вольны хор", "Пагоня") == "5kgvHgqr2aE"
+    assert m.search_video_ytdlp("Вольны хор", "Пагоня (запіс з анлайн - канцэрта Муры)") == "jn_vnj4_vQg"
 
 
 # Real cases the alternate-script retry (transliteration.py) is meant for:
@@ -1730,7 +1731,7 @@ FRESH_SEARCH_REGRESSION_CASES = [
             {"id": "tpLfAhQUZy8", "title": "Вольны хор — Разбуры турмы муры (запіс з анлайн-канцэрта «Муры»)", "channel": "symbal.by", "view_count": 7311},
             {"id": "8o1-Zt5eN1Y", "title": "Вольны хор — Гэта мы (запіс з анлайн-канцэрта «Муры»)", "channel": "symbal.by", "view_count": 3437},
         ],
-        ("5kgvHgqr2aE",), {},
+        ("jn_vnj4_vQg",), {},  # the concert's: the title names a live version (2026-12-29)
     ),
     (
         # Deliberately NOT the DB-reference id — see this table's docstring.

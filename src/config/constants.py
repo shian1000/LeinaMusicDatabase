@@ -783,7 +783,8 @@ VERSION_KINDS = tuple(VERSION_KIND_LABELS)
 # group) -, else a year is reviewed by the owner, never saved unattended (owner, 2026-11-24), and
 # an album is passed over unasked (owner, 2026-12-23; version_names.lookup_fits_version()). Remixes and edits too: "Another Love (Zwette Edit)" got
 # Tom Odell's studio album, "Jesteś lekiem na całe zło (Old Spice Edit)" the 1983 original's year.
-VERSIONS_NEEDING_OWN_RELEASE = frozenset({VERSION_LIVE, VERSION_REMIX, VERSION_EDIT})
+# Acoustic ones since 2026-12-29 (owner).
+VERSIONS_NEEDING_OWN_RELEASE = frozenset({VERSION_LIVE, VERSION_REMIX, VERSION_EDIT, VERSION_ACOUSTIC})
 # A recording at least this long (a library file, a YouTube video) may be a
 # whole album: a candidate in the review, and a full album's YouTube search
 # takes only videos this long. A file or video this long may match a song too

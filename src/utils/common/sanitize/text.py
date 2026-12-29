@@ -301,9 +301,11 @@ YOUTUBE_TITLE_JUNK_MARKER_WORDS = [
 # "(WHERE ARE YOU FROM?)" are titles or the work a song is from. A "Mix" too
 # ("Kiss & Cry (2007 MIX)" lost its bracket as a year's, while read_version()
 # reads a remix, 2026-12-18) - not "Original Mix", which is junk - and a TV
-# performance: "(Top Of The Pops, 1977)" is another recording, no year (2026-12-25)
+# performance: "(Top Of The Pops, 1977)" is another recording, no year (2026-12-25), as is
+# a concert: "(анлайн-канцэрт «Муры», 27.05.2021)"
 VERSION_MARKER_RE = re.compile(
-    r"\b(?:Live|Cover|Remix|Acoustic|Extended|Club Edit|Unplugged|Demo|Instrumental|Top of the Pops|(?<!original )Mix)\b",
+    r"\b(?:Live|Cover|Remix|Acoustic|Extended|Club Edit|Unplugged|Demo|Instrumental|Top of the Pops|(?<!original )Mix"
+    r"|Koncert\w*|Концерт\w*|Канцэрт\w*)\b",
     re.IGNORECASE)
 _YOUTUBE_TITLE_JUNK_MARKER_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(w) for w in YOUTUBE_TITLE_JUNK_MARKER_WORDS) + r")\b",

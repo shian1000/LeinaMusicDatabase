@@ -530,7 +530,11 @@ def _artist_at_end(title: str, matcher, artist: str | None = None) -> tuple | No
     Porcupine Tree" -> ("Porcupine Tree", "Arriving somewhere but not here").
     The longest such run of words, leaving a word for the title; None for a
     short lone name ("Air"), nothing but a bracket left or a title that is
-    part of the request's `artist`."""
+    part of the request's `artist`. A name but for its "The" counts only after
+    "by": "The Blarney Pilgrim" isn't The Pilgrim's. "<word> by <word>" may be
+    a title ("Nordisch by Nature"): only when the artist has that song."""
+    from utils.database.latin_names import song_titles
+
     words = list(TITLE_WORD.finditer(title))
     for i in range(max(1, len(words) - SONG_REQUEST_TITLE_ARTIST_MAX_WORDS), len(words)):
         span = title[words[i].start():]
@@ -539,6 +543,12 @@ def _artist_at_end(title: str, matcher, artist: str | None = None) -> tuple | No
             continue
         rest = title[:words[i].start()].strip().rstrip(",").strip()
         if not BRACKETED.sub("", rest).strip():
+            return None
+        by_artist = words[i - 1].group().lower() == "by"
+        if not by_artist and known_exactly(span, matcher, key=_key_with_the) is None:
+            continue
+        if by_artist and i == 2 and i == len(words) - 1 and normalize(words[0].group()) not in {
+                normalize(t) for s in getattr(db_artist, "songs", None) or [] for t in song_titles(s)}:
             return None
         if words[i - 1].group().lower() in _TITLE_ARTIST_JOINERS - {","}:
             return None  # "Eslabon Armado y Peso Pluma": one of several artists, no title
@@ -575,8 +585,7 @@ def _swapped_artist_title(artist: str | None, title: str, matcher) -> tuple | No
     if len(name_key(name)) < SONG_REQUEST_LONE_TITLE_ARTIST_MIN_CHARS:
         return None
     db_artist = known_exactly(name, matcher)
-    if db_artist is not None and known_exactly(
-            name, matcher, key=lambda n: (normalize(n).startswith("the "), name_key(n))) is None:
+    if db_artist is not None and known_exactly(name, matcher, key=_key_with_the) is None:
         return None
     joined = [db_artist.name] if db_artist is not None else _joined_known_artists(name, matcher)
     brackets = BRACKETED.findall(title)
@@ -624,6 +633,11 @@ def _artist_words(words: list, i: int, title: str, channel: str | None, matcher)
                 and f" {normalize(span)} " in channel_words):
             return i + len(TITLE_WORD.findall(span)), span, None
     return None
+
+
+def _key_with_the(name: str) -> tuple:
+    """name_key(), which drops a leading "The", telling the two apart (known_exactly()'s `key`)."""
+    return normalize(name).startswith("the "), name_key(name)
 
 
 def known_exactly(name: str, matcher, key=name_key):
@@ -905,8 +919,9 @@ def video_readings(session, case: SongRequestCase, matcher):
 
 # A soundtrack's, a game's or a radio station's name standing as a request's
 # artist ("Fifa 11 Soundtrack", "Mafia Soundtrack", "IF99", "Grand Theft Auto:
-# LCS (Music from Head Radio)"): never a performer, the title may be any artist's
-COMPILATION_ARTIST_RE = re.compile(r"(?:^| )(?:soundtrack|soundtracks|ost|o s t|radio|music from|gta|"
+# LCS (Music from Head Radio)"): never a performer, the title may be any artist's.
+# "O.S.T.", not the rapper O.S.T.R. ("o s t r")
+COMPILATION_ARTIST_RE = re.compile(r"(?:^| )(?:soundtrack|soundtracks|ost|o s t(?! r(?: |$))|radio|music from|gta|"
                                     r"grand theft auto|fifa|mafia|game|games)(?: |$)")
 
 

@@ -1443,7 +1443,8 @@ simplified:
   video the search backend itself excludes.
 - `Вольны хор - Пагоня` → confirmed the official-release signal correctly prefers a genuine
   Topic-channel release (full `track`/`artists`/`album` metadata, more views) over a legitimate but
-  non-canonical reupload once both clear the relevance bar.
+  non-canonical reupload once both clear the relevance bar. Asked with its "(запіс з
+  анлайн-канцэрта «Муры»)" (a live marker since 2026-12-29) it finds the concert's upload instead.
 - `Akute - Cicha, jak maja śmierć` / `Akute - Ihołki` → the real official upload (Cyrillic title,
   `akutemusic` channel, `track` metadata set) scored too low on relevance against the Lacinka DB
   title to be considered at all, leaving only live bootleg reuploads (Latin-titled, so they matched

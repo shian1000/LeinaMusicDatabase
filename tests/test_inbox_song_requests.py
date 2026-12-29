@@ -3971,3 +3971,56 @@ def test_an_artist_only_the_videos_description_credits_is_no_doubt(env):
     [case] = _reviewed_cases(env, [{"title": "Resist and Disorder", "artist": "Release", "youtube_video_id": "v1"}])
     assert case.pending and case.possible[0].id == song.id
     assert case.possible_doubt is None and _first_choice_is(case, song)
+
+
+# ==================== Leina Radio's requests, 2026-12-29 ====================
+
+@pytest.mark.parametrize("artist, title", [
+    ("Shakira", "Whenever, Wherever [Bardcore / Medieval Style Cover]"),
+    ("Stantough", "Shakira - Whenever, Wherever [Bardcore / Medieval Style Cover]"),
+    ("Shakira", "Whenever, Wherever (Cover)"),
+    ("Shakira", "Whenever, Wherever (Cover) by Shakira"),
+])
+def test_a_cover_of_a_song_isnt_offered_the_original(env, artist, title):
+    # Stantough's medieval cover had Shakira's own song pre-selected
+    _add(env["session"], "Shakira", "Whenever, Wherever")
+    env["videos"]["v1"] = {"title": f"{artist} - {title}", "channel": "Stantough"}
+
+    [case] = _reviewed_cases(env, [{"title": title, "artist": artist, "youtube_video_id": "v1"}])
+
+    assert case.pending and case.possible is None
+    assert case.metadata().covered_artist is None
+
+
+def test_a_rapper_named_like_a_soundtrack_is_read_as_himself(env):
+    # "O.S.T.R." is "o s t r" normalized: his "Miami" was offered Will Smith's
+    session = env["session"]
+    _add(session, "O.S.T.R.", "Ja, Ty, My, Wy, Oni")
+    miami = _add(session, "Will Smith", "Miami")
+    # An artist of the database is no soundtrack, whatever the name says
+    _add(session, "Radio Killer", "Voila")
+
+    cases = _real_cases(env, [{"title": "Miami", "artist": name}
+                              for name in ("O.S.T.R.", "Radio Killer", "Fifa O.S.T.", "Mafia OST")])
+
+    assert {c.latest.artist: c.possible and c.possible[0].id for c in cases} == {
+        "O.S.T.R.": None, "Radio Killer": None, "Fifa O.S.T.": miami.id, "Mafia OST": miami.id}
+
+
+@pytest.mark.parametrize("title, reading", [
+    ("Nordisch by Nature", None),
+    ("The Blarney Pilgrim", None),
+    ("Jig: Blarney Pilgrim", None),
+    # Its "The" written, or credited with "by"
+    ("Jig The Pilgrim", ("The Pilgrim", "Jig")),
+    ("Merry Jig by Pilgrim", ("The Pilgrim", "Merry Jig by")),
+    ("Green Fields by Nature", ("Nature", "Green Fields by")),
+    ("Paulina by No Doubt", ("No Doubt", "Paulina by")),
+    # "<word> by <word>" that is the artist's song
+    ("Bella by Nature", ("Nature", "Bella by")),
+])
+def test_a_title_ending_like_an_artist_isnt_always_by_them(env, title, reading):
+    session = env["session"]
+    for artist, song in (("Nature", "Bella"), ("The Pilgrim", "Road"), ("No Doubt", "Hella Good")):
+        _add(session, artist, song)
+    assert rd._artist_at_end(title, RealLocalSongMatcher(session), "Some Uploader") == reading

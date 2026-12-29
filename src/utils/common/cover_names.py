@@ -47,17 +47,22 @@ class CoverReading:
     credit_read: bool = False
 
 
+def _drop_last_style_words(words: list[str]) -> None:
+    """In place, with the separators between them. "style" itself only after
+    such a word: "Medieval Style", not "Gangnam Style"."""
+    keys = [word.strip(_EDGES).lower() for word in words]
+    while keys and (not keys[-1] or keys[-1] in _STYLE_WORDS
+                    or keys[-1] == "style" and keys[-2:-1] and keys[-2] in _STYLE_WORDS):
+        keys.pop()
+    del words[len(keys):]
+
+
 def _without_style(text: str) -> str:
     words = text.split()
-    while words and words[-1].strip(_EDGES).lower() in _STYLE_WORDS:
-        words.pop()
+    _drop_last_style_words(words)
     while words and words[0].strip(_EDGES).lower() in _STYLE_WORDS:
         words.pop(0)
     return " ".join(words).strip(_EDGES)
-
-
-def _is_style_only(text: str) -> bool:
-    return all(word.strip(_EDGES).lower() in _STYLE_WORDS for word in text.split() if word.strip(_EDGES))
 
 
 def _same_person(name: str | None, artist: str | None) -> bool:
@@ -85,7 +90,7 @@ def _name_of_bracket(inside: str, known_artist=None) -> tuple[str | None, bool]:
     if (first := _COVER_FIRST_RE.match(inside)) and not _NAME_THEN_COVER_RE.match(inside)[1].strip(_EDGES):
         return (_without_possessive(_without_style(first[1]), known_artist) or None), True
     match = _NAME_THEN_COVER_RE.match(inside)
-    if not _is_style_only(match[2]):
+    if _without_style(match[2]):
         return None, False
     # "Bonnie Tyler - Holding out for a hero cover song": the name comes first
     name = _without_possessive(_without_style(_NAME_SEPARATOR_RE.split(match[1])[0]), known_artist)
@@ -136,8 +141,7 @@ def read_cover(artist: str | None, title: str | None,
         return None if _COVER_IN_WORDS_RE.search(_BRACKET_RE.sub(" ", title)) else CoverReading(title)
     before = trailing[1].rstrip(_EDGES)
     words = before.split()
-    while words and words[-1].lower() in _STYLE_WORDS:
-        words.pop()
+    _drop_last_style_words(words)
     bare = " ".join(words)
     # "Chop Suey (System of a Down) Jazz Cover"
     named = list(_BRACKET_RE.finditer(bare))

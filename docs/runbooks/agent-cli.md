@@ -242,7 +242,7 @@ show`'s fields) or the artist.
 **Clearing an album:** `song set <id> album --clear`, or `-` typed for the album in the song editor
 (Manual management → Edit song → album): the album text, its row link and the track / disc number
 go (`albums.clear_song_albums()`; the album row stays, like any album nobody is on). Fill missing
-data → Albums may look the song up again later; a remix or live version takes only a fitting
+data → Albums may look the song up again later; a remix, edit, live or acoustic version takes only a fitting
 release ([discovery-modules note](../agent-notes/discovery-modules.md)).
 
 **Clearing a year:** `song set <id> year --clear`, or `-` typed for the year in the song editor - for

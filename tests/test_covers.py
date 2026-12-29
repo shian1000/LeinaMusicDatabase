@@ -24,6 +24,10 @@ from utils.database.song_artists import reassign_additional_artist_links
     ("HSCC", "Just the Two of Us (Cover)", ("Just the Two of Us", None, None)),
     ("Alina Gingertail", "Dirge (Gingertail Cover)", ("Dirge", None, None)),
     ("Oktobar 1864", "Nadji me (Band Cover)", ("Nadji me", None, None)),  # "Band" names no one
+    # 2026-12-29: the original artist "Medieval Style"
+    ("Stantough", "Whenever, Wherever [Bardcore / Medieval Style Cover]", ("Whenever, Wherever", None, None)),
+    ("Stantough", "Whenever, Wherever (Shakira Medieval Style Cover)", ("Whenever, Wherever", "Shakira", None)),
+    ("Stantough", "Oppa (Gangnam Style Cover)", ("Oppa", "Gangnam Style", None)),  # "style" alone may be a name's
 ])
 def test_read_cover(artist, title, expected):
     reading = read_cover(artist, title)
@@ -54,6 +58,11 @@ def test_a_possessive_isnt_part_of_the_covered_name(title, covered):
     assert (reading.title, reading.covered) == (title.split(" (")[0], covered)
     if covered != "Sanny's":  # without the lookup too
         assert read_cover("Depeche Mode", title).covered == covered
+
+
+def test_a_song_named_style_keeps_its_name():
+    assert read_cover("A", "Gangnam Style Cover", lambda n: None).title == "Gangnam Style"
+    assert read_cover("A", "Hurt Medieval Style Cover", lambda n: None).title == "Hurt"
 
 
 def test_a_credit_without_brackets_needs_a_known_artist():

@@ -148,7 +148,8 @@ arrangement ("Harp Arrangement", "T. Stirnos aranžuotė": an album tracklist's 
 the plain song, 2026-12-03);
 `song_titles()` and `find_existing_song()` compare the marked title too; duplicates are keyed by it.
 Albums and Years look a song up by artist and title, so a version gets its original's release:
-for a kind in `constants.VERSIONS_NEEDING_OWN_RELEASE` (live, remix, edit; owner 2026-11-24) a
+for a kind in `constants.VERSIONS_NEEDING_OWN_RELEASE` (live, remix, edit; owner 2026-11-24;
+acoustic, 2026-12-29) a
 found album / year is saved unasked only when `version_names.lookup_fits_version()` holds (the
 release's or matched recording's title reads as live, or the source's `release_kind` says so -
 MusicBrainz's "Live" / "Remix" release group); else the album is passed over unasked (owner 2026-12-23), the year goes to

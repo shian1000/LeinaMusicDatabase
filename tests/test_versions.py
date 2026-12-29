@@ -178,6 +178,28 @@ def test_matching_keeps_versions_and_originals_apart(session):
     assert find_existing_song("Zanim (Live)", songs) is legacy
 
 
+@pytest.mark.parametrize("marker", [
+    "запіс з анлайн-канцэрта «Муры»", "анлайн-канцэрт «Муры», 27.05.2021",  # Belarusian
+    "запись с концерта", "запис з концерту, 2021", "zapis koncertu", "nagranie z koncertu 2021"])
+def test_a_concert_recording_isnt_the_plain_song(session, marker):
+    # 2026-12-29: Вольны хор's plain "Пагоня" was taken for the concert recording
+    from utils.common.sanitize import SOURCE_REQUEST, sanitize_metadata
+    from utils.common.song_entry import SongEntry
+    title = f"Пагоня ({marker})"
+    plain = _song(session, "Вольны хор", "Пагоня")
+    entry = sanitize_metadata(SongEntry({"artist_name": "Вольны хор", "title": title}), SOURCE_REQUEST)
+    assert read_version(entry.title).kind == "live"
+    assert find_existing_song(entry.title, [plain]) is find_song_loosely(entry.title, [plain]) is None
+
+    concert = _song(session, "Вольны хор", entry.title)
+    versions.mark_new_song_version(session, concert)
+    assert (concert.title, concert.version_kind, concert.version_label) == ("Пагоня", "live", marker)
+    assert find_existing_song("Пагоня", [concert]) is None
+    assert find_song_loosely("Пагоня", [concert]) is None
+    assert find_song_loosely("Пагоня", [concert, plain]) is plain
+    assert find_song_loosely(entry.title, [plain, concert]) is concert
+
+
 def test_the_same_marker_is_tried_first(session):
     remix = _song(session, "A", "Song", version_kind="remix", version_label="X Remix")
     other = _song(session, "A", "Song", version_kind="remix", version_label="Y Remix")

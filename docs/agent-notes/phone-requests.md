@@ -171,7 +171,8 @@ keeps from being pre-selected. Only offered, never settled; it holds the automat
 A request naming a version isn't offered the plain song, unless its file's name or tag names that kind
 ("Stressed Out (Tomsize Remix)" was offered the original, as long; 2026-12-25). The other way round,
 `_credited_title_song()` offers a plain title no remix or edit ("Sing Me to Sleep") - only a live or an
-extended recording, doubted.
+extended recording, doubted. A request whose title says it is a cover is only a song that is one, marked or
+titled so (Stantough's "[Medieval Style Cover]" had Shakira's own song pre-selected, 2026-12-29).
 Since 2026-12-23 also a file whose song is titled as the request's unknown *artist* ("World Of Sloth" /
 "SMT if... (PSX OST)"), and a number counts apart from its letters ("72go" = "72 - go"). `recording_as_long()`
 then swaps an offered plain song for the one of the same artist and title whose file is as long as the
@@ -183,6 +184,8 @@ marker) is offered as the plain song, never pre-selected.
 A title ending "ft. <known artist>" isn't read as "<title> <artist>" (`_artist_at_end()`): "Luis Fonsi" /
 "Despacito ft. Daddy Yankee" had "Daddy Yankee" / "Despacito ft." pre-selected (2026-12-22). Nor one whose rest
 is part of the request's artist: "Crash Twinsanity Soundtrack" / "Twinsanity Island" isn't ISLAND's (2026-12-25).
+Nor a name but for its "The" unless after "by" ("The Blarney Pilgrim" / The Pilgrim), nor "<word> by <word>"
+unless the artist has that song ("Nordisch by Nature" / Nature, 2026-12-29).
 `guessed_against_video()` covers that reading too ("Tom Grennan" / "Don't Break the Heart" was offered as Heart's), but
 not a credit in a bracket or after "by" ("... Mashup by Creador"), right in settled requests whose video starts with
 the asked artist. A title split at its dash whose second part names a film's music, or whose artist field is in quotes,

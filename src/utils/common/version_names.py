@@ -35,9 +35,10 @@ _REMIX_BY_RE = re.compile(r"\s+((?:remix|rmx) by \S[^()\[\]【】（）［］]*)
 
 # The words in their normalize()d form (diacritics folded, Cyrillic kept): "akustinė
 # versija" is "akustine versija". Besides Polish and English, the languages of the catalog:
-# Lithuanian, Ukrainian / Russian, Serbian / Croatian, Czech / Slovak, Hungarian, German,
+# Lithuanian, Ukrainian / Russian / Belarusian, Serbian / Croatian, Czech / Slovak, Hungarian, German,
 # Spanish / Portuguese / Italian. Measured on the catalog before adding (2026-12-03): each
 # caught only real markers ("(gyvai)", "(наживо на розмінованому полі)", "(Srpska verzija)").
+# The Belarusian "канцэрт" (2026-12-29) wasn't measured.
 # Not "živě" ("zive"): Slovak "živé" is any "alive".
 # A plain "version": which one is a guess (song_kinds.sure_version())
 PLAIN_VERSION_WORDS = (r"version|ver|versio|versione|versao|wersj\w*|versij\w*|verzij\w*|verze|verzia|verzio"
@@ -54,7 +55,7 @@ _KIND_WORDS = (
     # A contest's or a radio's performance: "Eurovision Song Contest 2011", "BBC Session"
     # ("Eurovision Version" is its studio edit: a version, not live)
     (VERSION_LIVE, r"live|na zywo|koncert\w*|concert|eurovision song contest|eurovision \d{4}|sessions?"
-                   r"|gyvai|uzivo|nazivo|en vivo|ao vivo|dal vivo|наживо|вживую|живьем|концерт\w*|уживо"),
+                   r"|gyvai|uzivo|nazivo|en vivo|ao vivo|dal vivo|наживо|вживую|живьем|концерт\w*|канцэрт\w*|уживо"),
     (VERSION_ACOUSTIC, r"acoustic|akustycz\w*|akusti\w*|acustic\w*|acoustique|акусти\w*|unplugged"),
     # before instrumental: "Karaoke Instrumental" is sung along to
     (VERSION_KARAOKE, r"karaoke"),
@@ -207,6 +208,8 @@ def title_with_version(song) -> str:
 _RELEASE_TITLE_RES = {
     VERSION_LIVE: re.compile(r"^(?:live|na zywo|koncert\w*|concert) (?:at|in|from|on|aus|au|w|we|z|ze|na|u|v)(?: |$)"
                              r"|(?:^| )(?:live|na zywo)$"),
+    # "MTV Unplugged", "The Acoustic Album": the word anywhere
+    VERSION_ACOUSTIC: dict(_KIND_RES)[VERSION_ACOUSTIC],
 }
 
 
