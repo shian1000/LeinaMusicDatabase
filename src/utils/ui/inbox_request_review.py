@@ -111,7 +111,7 @@ from utils.database.inbox_requests import (
 )
 from config.constants import NO_VIDEO_SENTINEL
 from utils.youtube.manage_youtube_playlists import extract_video_id
-from utils.common.output import escape, show, warn
+from utils.common.output import escape, say, show, warn
 
 _PASTE = "Paste another link"
 _SEVERAL = "Several of these links are correct"
@@ -854,9 +854,11 @@ def _add_requested_songs(session, approved: list, after_import=None) -> None:
     show(f"\nAdding {len(approved)} song(s) Leina Radio asked for...")
     # A video that doesn't play is neither the new song's link nor the found one's
     check = VideoCheck()
-    for i, (case, artist, title, _) in enumerate(approved, 1):
-        if case.youtube_video_ids:  # yt-dlp, seconds each
-            show(f"[{i}/{len(approved)}] Checking the video of {escape(f'{artist} - {title}')}")
+    videos = [v for case, *_ in approved for v in case.youtube_video_ids]
+    if videos:  # yt-dlp, seconds each
+        say("Checking that their videos play...")
+        check.ask_all(videos, lambda done, total: done % 10 == 0 and say(f"   {done}/{total}"))
+    for case, *_ in approved:
         unplayable_videos(session, case, video_check=check)
     entries = [case.metadata(artist, title, full_album=True) if full_album else case.metadata(artist, title)
                for case, artist, title, full_album in approved]

@@ -721,3 +721,17 @@ def test_two_songs_with_one_artist_and_title_both_reach_the_playlist(monkeypatch
 
     m.create_yt_playlist([first, second], "Hey")
     assert added == ["studio", "unplugged"]
+
+
+def test_video_playability_asks_in_full_only_when_the_quick_check_lists_no_formats(monkeypatch):
+    asked = []
+
+    def run(args, **kwargs):
+        quick = "--ignore-no-formats-error" in args
+        asked.append("quick" if quick else "full")
+        warning = "WARNING: No video formats found!" if quick and args[-1].endswith("needsJs0000") else ""
+        return FakeCompletedProcess(returncode=0, stderr=warning)
+
+    monkeypatch.setattr(m, "run_ytdlp", run)
+    assert m.video_playability("plays000000") is True and asked == ["quick"]
+    assert m.video_playability("needsJs0000") is True and asked == ["quick", "quick", "full"]

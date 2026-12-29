@@ -3373,6 +3373,18 @@ def test_the_review_never_saves_a_video_that_doesnt_play(env, monkeypatch):
     assert sr.unplayable_videos(session, fresh, video_check=sr.VideoCheck()) == []
 
 
+def test_videos_are_checked_together_until_youtube_stops_answering():
+    asked, told = [], []
+    check = sr.VideoCheck(lambda video_id: asked.append(video_id) or video_id != "gone")
+    check.ask_all(["a", "gone", "a", "b", None, "c", "d"], lambda done, total: told.append((done, total)))
+    assert check.known == {"a": True, "gone": False, "b": True, "c": True, "d": True}
+    assert sorted(asked) == ["a", "b", "c", "d", "gone"] and told[-1] == (5, 5)
+
+    blocked = sr.VideoCheck(lambda video_id: None)
+    blocked.ask_all([f"v{i}" for i in range(20)])
+    assert len(blocked.known) < 8  # the rest is left to be asked one by one
+
+
 # ==================== the "Pidvallia" playlist, 2026-12-19 ====================
 
 def _cover(session, song, original_artist):

@@ -1520,20 +1520,28 @@ _VIDEO_GONE_ERRORS = (
 )
 
 
+# video_playability()'s first try. Its warnings are read, so no --no-warnings
+_QUICK_CHECK_ARGS = ("--simulate", "--ignore-no-formats-error", "--extractor-args",
+                     "youtube:skip=hls,dash,translated_subs;player_skip=js")
+
+
 def video_playability(video_id: str | None, timeout: int = 20) -> bool | None:
     """Whether a YouTube video plays, asked with yt-dlp (`--simulate`, no
     download, no API quota): True = plays, False = gone (removed, private,
     unavailable, channel terminated) or Music Premium only, None = couldn't tell (YouTube blocked
-    the check, rate limiting, region/age limits, yt-dlp missing or too slow)."""
+    the check, rate limiting, region/age limits, yt-dlp missing or too slow).
+
+    Asked without solving YouTube's JS challenges first (2-4 s and little
+    memory instead of 6-12 s and ~380 MB of deno): a video that lists formats
+    then plays. One that lists none is asked again in full, whose answer counts."""
     if not video_id:
         return False
+    url = f"https://www.youtube.com/watch?v={video_id}"
     try:
-        result = run_ytdlp(
-            ["--simulate", "--no-warnings", f"https://www.youtube.com/watch?v={video_id}"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        result = run_ytdlp([*_QUICK_CHECK_ARGS, url], capture_output=True, text=True, timeout=timeout)
+        if result.returncode == 0 and "no video formats found" not in (result.stderr or "").lower():
+            return True
+        result = run_ytdlp(["--simulate", "--no-warnings", url], capture_output=True, text=True, timeout=timeout)
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
         flog(f"[yt-dlp] couldn't check video {video_id}: {e}")
         return None

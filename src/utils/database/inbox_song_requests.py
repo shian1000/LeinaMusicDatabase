@@ -46,10 +46,12 @@ may be (song_request_songs.py), MusicBrainz's suggestion for the review
 """
 
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import islice
 
 from sqlalchemy import inspect as sa_inspect
 
-from config.constants import ADDITIONAL_VIDEO_IMPORT
+from config.constants import ADDITIONAL_VIDEO_IMPORT, VIDEO_CHECK_MAX_UNKNOWN, VIDEO_CHECK_WORKERS
 from utils.common.debug import flog, mlog
 from utils.common.normalizer import fold_diacritics, normalize
 from utils.database.additional_videos import apply_video_links, plan_video_links
@@ -286,6 +288,25 @@ class VideoCheck:
         if video_id not in self.known:
             self.known[video_id] = (self.ask or video_plays)(video_id)
         return self.known[video_id]
+
+    def ask_all(self, video_ids, progress=None) -> None:
+        """Asks about these videos a few at a time, before they're needed one by one. Once
+        VIDEO_CHECK_MAX_UNKNOWN get no answer (YouTube may be blocking) no more are started: those
+        are left to __call__(). `progress(done, all)` after each answer."""
+        ids = [v for v in dict.fromkeys(video_ids) if v and v not in self.known]
+        ask = self.ask or video_plays
+        waiting = iter(ids)
+        with ThreadPoolExecutor(VIDEO_CHECK_WORKERS) as pool:
+            running = {pool.submit(ask, v): v for v in islice(waiting, VIDEO_CHECK_WORKERS)}
+            done = unknown = 0
+            while running:
+                finished = next(as_completed(running))
+                self.known[running.pop(finished)] = answer = finished.result()
+                done, unknown = done + 1, unknown + (answer is None)
+                if progress is not None:
+                    progress(done, len(ids))
+                if unknown < VIDEO_CHECK_MAX_UNKNOWN and (following := next(waiting, None)):
+                    running[pool.submit(ask, following)] = following
 
 
 def video_plays(video_id: str) -> bool | None:

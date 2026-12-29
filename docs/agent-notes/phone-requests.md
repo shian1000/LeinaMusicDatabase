@@ -137,7 +137,8 @@ request still settled - PocketMonstersMusic's "UNPLAYABLE" uploads became six so
 tests answer "unknown", conftest's `no_request_video_playability`; the review's "It is #id already"
 and every import of a request - review or pass - check it too, `unplayable_videos()`: `metadata()` then
 carries no such link - bFeBa0ly4EA, "Video unavailable", became a song's link through the review,
-2026-12-18), and "Resolve new
+2026-12-18). Before an import the videos are asked `VIDEO_CHECK_WORKERS` at once (`VideoCheck.ask_all()`;
+after `VIDEO_CHECK_MAX_UNKNOWN` without an answer the rest go one by one). And "Resolve new
 requests" ends with the requests `decisions.json` has as added whose song is gone since
 (`deleted_song_requests()`, only reject / skip, never the automatic pass; runbook → "Deleting a
 requested song"). Videos found bad (gone, unplayable, or wrong for a song) are remembered in

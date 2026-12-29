@@ -609,6 +609,7 @@ def _add_requested_songs(session, cases: list, lookups: RequestLookups, senders:
     if not taken:
         return
     check = VideoCheck()
+    check.ask_all(v for case, *_ in taken for v in case.youtube_video_ids)
     for case, *_ in taken:
         unplayable_videos(session, case, video_check=check)  # never the new song's link
     # The import works in the menu's sessions: this one must hold no

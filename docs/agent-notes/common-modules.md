@@ -233,7 +233,8 @@ links (`_logger` in `manage_youtube_playlists.py`); a failed yt-dlp check goes t
 (DB → YouTube), and `import_from_playlist.py` (YouTube → DB, "Import data from YouTube
 playlist"). `docs/agent-notes/youtube-search-matching.md`. Whether a video plays:
 `video_playability()` (yt-dlp: True / False - also "only available to Music Premium members" / None = YouTube blocked the check — rate limiting,
-"not a bot" wall — never treat None as dead) and `videos_exist_via_api()` (Data API, batched,
+"not a bot" wall — never treat None as dead; first a quick run without the JS challenges, 2-4 s, and only
+a video it lists no formats for is asked in full, 6-12 s and ~380 MB of deno) and `videos_exist_via_api()` (Data API, batched,
 no bot wall; a region block in `YOUTUBE_REGION` counts as gone; only its False is final). `ytdlp_update.py` — once a day after the backup `main.py`
 offers a newer yt-dlp from PyPI (`utils/ui/ytdlp_update_prompt.py`) and re-pins
 requirements.txt. yt-dlp is installed as `yt-dlp[default]` (with `yt-dlp-ejs`) plus the pinned

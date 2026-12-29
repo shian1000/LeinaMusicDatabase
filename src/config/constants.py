@@ -539,6 +539,11 @@ YTDLP_INSTALL_TIMEOUT = 300
 # challenge, ~3.5 s each): 8 hits took 28.6 s on 2026-12-08, and the old 30 s
 # cut "Amy Macdonald - This Is the Life" off as if it had found nothing
 YTDLP_SEARCH_TIMEOUT = 90
+
+# Requested songs' videos checked at once before an import (VideoCheck.ask_all()), and
+# after how many unanswered ones (YouTube blocking) the rest are asked one by one
+VIDEO_CHECK_WORKERS = 3
+VIDEO_CHECK_MAX_UNKNOWN = 3
 # Country (ISO 3166-1 alpha-2) the database's YouTube links have to play in -
 # a video region-blocked here counts as not playing (videos_exist_via_api())
 YOUTUBE_REGION = "PL"
