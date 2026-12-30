@@ -73,6 +73,8 @@ def song_in_database(session, case: SongRequestCase, matcher, files: "LibraryFil
     """The song the request surely is: by its video, else by its names. One
     its names reach only loosely (_unsure_match()) isn't it by itself: it
     becomes the case's possible song, not pre-selected, for the owner."""
+    from utils.database.latin_names import song_titles
+
     for video_id in case.youtube_video_ids:
         song = song_for_video(session, video_id)
         if song is not None:
@@ -80,7 +82,13 @@ def song_in_database(session, case: SongRequestCase, matcher, files: "LibraryFil
     song, reading = _song_by_names(case, matcher) or (None, None)
     if song is None or _names_another_version(case, song):
         return None
-    if (doubt := _unsure_match(session, case, reading, song, files)) is None:
+    doubt = _unsure_match(session, case, reading, song, files)
+    # Found by its title and the work alone, a bracket the song hasn't may be another
+    # recording: "Persona 5 OST" / "Beneath the Mask (rain)" isn't Lyn's (2026-12-29)
+    if doubt is None and (said := _saying_brackets(reading.title, set(_plain_words(" ".join(song_titles(song)))))) \
+            and matcher.match_work(reading) is song:
+        doubt = f'the request says "({said[0].strip()})"'
+    if doubt is None:
         return song
     case.possible = song, f'{song_artist_name(song)}\'s "{song.title}" - found by the request\'s names'
     case.possible_doubt = doubt or None
@@ -125,20 +133,27 @@ def _unasked_bracket(case: SongRequestCase, reading, song: Song) -> str | None:
     guest, a year or the release ("(Radio Edit)")."""
     from utils.database.latin_names import song_titles
     from utils.discoveries.import_engine import _title_core
-    from utils.youtube.import_from_playlist import _junk_annotation_only
 
     asked = set(_plain_words(" ".join(filter(None, (case.latest.artist, case.latest.title, reading.artist, reading.title)))))
     found = None
     for title in song_titles(song):
         if _title_core(title) != _title_core(reading.title):
             continue
-        saying = [b for b in _BRACKET_TEXT_RE.findall(title)
-                  if not names_same_recording(b) and not _YEAR_ONLY_RE.match(b) and strip_feat_credits(f"x ({b})") != "x"
-                  and not _junk_annotation_only(f"({b})") and not set(_plain_words(b)) <= asked]
+        saying = _saying_brackets(title, asked)
         if not saying:
             return None
         found = found or saying[0].strip()
     return found
+
+
+def _saying_brackets(title: str | None, known: set) -> list[str]:
+    """`title`'s bracket texts with a word not in `known`, less upload junk,
+    guests, years and releases ("(Radio Edit)")."""
+    from utils.youtube.import_from_playlist import _junk_annotation_only
+
+    return [b for b in _BRACKET_TEXT_RE.findall(title or "")
+            if not names_same_recording(b) and not _YEAR_ONLY_RE.match(b) and strip_feat_credits(f"x ({b})") != "x"
+            and not _junk_annotation_only(f"({b})") and not set(_plain_words(b)) <= known]
 
 
 def _uncredited_artist(reading, song: Song) -> str | None:

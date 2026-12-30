@@ -435,6 +435,10 @@ def test_an_anime_theme_named_by_its_place_in_the_show_is_junk():
     # A title that is only the phrase stays
     assert strip_trailing_junk_suffix("Ending Theme") == "Ending Theme"
     assert strip_trailing_junk_suffix("HD") == "HD"
+    # "Never" was stored for Conan Gray's song (2026-12-29)
+    assert strip_trailing_junk_suffix("Never Ending Song") == "Never Ending Song"
+    assert strip_trailing_junk_suffix("Never-Ending Song (Official Video)") == "Never-Ending Song (Official Video)"
+    assert strip_trailing_junk_suffix("Never Ending Song Official Video") == "Never Ending Song"
 
 
 def test_a_lyrics_upload_named_outside_a_bracket_is_junk():

@@ -120,6 +120,8 @@ _TITLE_ARTIST_COLON = re.compile(r":\s+")
 TITLE_WORD = re.compile(r"[^\s,]+|,")
 BRACKETED = re.compile(r"\([^)]*\)?|\[[^\]]*\]?")
 _TITLE_ARTIST_JOINERS = {*ARTIST_JOINING_WORDS, "&", "x", ",", "+", "/", "vs", "vs."}
+# No title ends in these: the words after them are its end, not an artist
+_NEVER_LAST_WORDS = {"a", "an", "the", "of", "my", "your", "our"}
 # A guest credit begun and not closed by a bracket: "Despacito ft."
 _OPEN_FEAT_RE = re.compile(rf"(?:^|\s){FEAT_WORD}(?:\s|$)", re.IGNORECASE)
 # How Spotify joins a track's artists
@@ -495,7 +497,8 @@ def guessed_against_video(case: SongRequestCase, matcher) -> bool:
     offered as "The Midnight" / "Train to Georgia" first, "Basia
     Trzetrzelewska" / "Piosenka zakochanie - Opole 76" as the artist
     "Piosenka zakochanie" (2026-12-23), "Tom Grennan" / "Don't Break the
-    Heart" as Heart's (2026-12-27). A guess: words at the start or the end of a
+    Heart" as Heart's (2026-12-27), "Serj Tankian" / "Goodbye - Gate 21" as
+    the artist "Goodbye" (2026-12-29). A guess: words at the start or the end of a
     title with no separator (not "... by X" or "... [X]", which credit X), or the part before a dash that no known artist
     is named. Not for a game's or a soundtrack's name as the artist. The
     video is asked about only when the reading is one."""
@@ -512,7 +515,8 @@ def guessed_against_video(case: SongRequestCase, matcher) -> bool:
     if not guess:
         return False
     named = TITLE_ARTIST_SEPARATOR.split((video_info(case) or {}).get("title") or "", maxsplit=1)
-    return len(named) == 2 and name_key(named[0]) == name_key(artist)
+    before_quote = re.split(rf"\s[{_QUOTES}]", named[0])[0]  # '<asked artist> "<title>" - ...'
+    return len(named) == 2 and name_key(artist) in (name_key(named[0]), name_key(before_quote))
 
 
 def credits_only(title: str | None) -> bool:
@@ -550,8 +554,10 @@ def _artist_at_end(title: str, matcher, artist: str | None = None) -> tuple | No
         if by_artist and i == 2 and i == len(words) - 1 and normalize(words[0].group()) not in {
                 normalize(t) for s in getattr(db_artist, "songs", None) or [] for t in song_titles(s)}:
             return None
-        if words[i - 1].group().lower() in _TITLE_ARTIST_JOINERS - {","}:
-            return None  # "Eslabon Armado y Peso Pluma": one of several artists, no title
+        if words[i - 1].group().lower() in (_TITLE_ARTIST_JOINERS - {","}) | _NEVER_LAST_WORDS:
+            # "Eslabon Armado y Peso Pluma": one of several artists, no title;
+            # "Kickstart my heart" isn't Heart's "Kickstart my" (2026-12-29)
+            return None
         if f" {normalize(rest)} " in f" {normalize(artist or '')} ":
             return None  # "Crash Twinsanity Soundtrack" / "Twinsanity Island": the work's name, not ISLAND's song
         if _OPEN_FEAT_RE.search(BRACKETED.sub(" ", rest)):

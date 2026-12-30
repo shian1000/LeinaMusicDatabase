@@ -194,9 +194,10 @@ def strip_band_word(artist: str) -> str:
 
 # ==================== Junk phrases at the end ====================
 
-# (?<!\w), not \b: a phrase may start with a sign ("+ lyrics")
+# (?<!\w), not \b: a phrase may start with a sign ("+ lyrics"). "Never Ending
+# Song" (Conan Gray) is a whole title, not "Never" with an "ending song"
 _TITLE_JUNK_SUFFIX_RE = re.compile(
-    r"\s*(?<!\w)(?:" + "|".join(re.escape(p) for p in TITLE_JUNK_SUFFIXES) + r")\s*$",
+    r"\s*(?<!\w)(?!(?<=never[\s-])ending\b)(?:" + "|".join(re.escape(p) for p in TITLE_JUNK_SUFFIXES) + r")\s*$",
     re.IGNORECASE,
 )
 

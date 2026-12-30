@@ -3598,6 +3598,8 @@ def test_a_generic_channels_censored_title_is_the_credited_artists_song(env):
     ("Marino-Marini", "Nie Płacz Kiedy Odjadę - 1961 - H264 - Bibloteka - BICEPS",
      "Marino-Marini - Nie Płacz Kiedy Odjadę - 1961 - H264 - Bibloteka - BICEPS"),
     ("Tom Grennan", "Don't Break the Heart", "Tom Grennan - Don't Break the Heart (Official Video)"),  # 2026-12-27
+    ("Serj Tankian", "Goodbye - Gate 21 (Rock Remix)",  # 2026-12-29
+     'Serj Tankian "Goodbye - Gate 21 (Rock Remix)" - Official Video Featuring The FCC And Tom Morello'),
 ])
 def test_no_artist_is_guessed_when_the_video_starts_with_the_asked_one(env, artist, title, video_title):
     env["matcher"].artists += [Artist(id=501, name="The Midnight"), Artist(id=502, name="Urszula"),
@@ -4030,9 +4032,29 @@ def test_a_rapper_named_like_a_soundtrack_is_read_as_himself(env):
     ("Paulina by No Doubt", ("No Doubt", "Paulina by")),
     # "<word> by <word>" that is the artist's song
     ("Bella by Nature", ("Nature", "Bella by")),
+    # A word no title ends in before the name
+    ("Kickstart my heart", None),
 ])
 def test_a_title_ending_like_an_artist_isnt_always_by_them(env, title, reading):
     session = env["session"]
-    for artist, song in (("Nature", "Bella"), ("The Pilgrim", "Road"), ("No Doubt", "Hella Good")):
+    for artist, song in (("Nature", "Bella"), ("The Pilgrim", "Road"), ("No Doubt", "Hella Good"),
+                         ("Heart", "Alone")):
         _add(session, artist, song)
     assert rd._artist_at_end(title, RealLocalSongMatcher(session), "Some Uploader") == reading
+
+
+@pytest.mark.parametrize("title, settled", [
+    ("Beneath the Mask (rain)", False),
+    ("Beneath the Mask (Official Audio)", True),
+    ("Beneath the Mask", True),
+])
+def test_a_works_song_with_a_bracket_more_is_only_offered(env, title, settled):
+    session = env["session"]
+    song = _add(session, "Lyn", "Beneath the Mask")
+    song.album = "Persona 5 OST"
+    session.commit()
+
+    [case] = _real_cases(env, [{"title": title, "artist": "Persona 5 OST"}])
+
+    assert (case.existing or case.possible[0]).id == song.id
+    assert case.pending is not settled and bool(case.possible_doubt) is not settled
