@@ -241,21 +241,22 @@ def _report(label: str, by: str, rule: str | None, facts: dict | None, item) -> 
 
 
 def ask_yes_no(message: str, rule: str | None = None, about: str | None = None,
-               facts: dict | None = None, later=None, subject=None) -> bool | None:
+               facts: dict | None = None, later=None, subject=None, hold: str | None = None) -> bool | None:
     """Ask a yes/no question; Enter alone answers yes. None when cancelled
     (Ctrl+C), which callers treat like no. Unattended: yes when the built-in
     `rule` is on or one of the owner's rules holds for `facts`, reported as
     `about` (what it changes; else the question). `later`: the Questions
     (done_checks) kept for the owner unless the answer is yes. `subject`:
     what it is about (a Song, Album, Artist or an object holding them), for
-    the automation log."""
-    answer = _yes_no(message, rule, about, facts, subject)
+    the automation log. `hold`: as in tick_items(), the fact with which only
+    a rule of the owner's naming it says yes."""
+    answer = _yes_no(message, rule, about, facts, subject, hold)
     if answer is not True:
         leave_for_later(_with_facts(question, facts, rule) for question in (later or ()))
     return answer
 
 
-def _yes_no(message, rule, about, facts, subject) -> bool | None:
+def _yes_no(message, rule, about, facts, subject, hold=None) -> bool | None:
     taken = _unattended.get()
     if taken is not None:
         script, kind, given = _given("yes_no", message, rule, about)
@@ -266,7 +267,7 @@ def _yes_no(message, rule, about, facts, subject) -> bool | None:
         if given is not NOT_GIVEN:
             script.record("yes_no", kind, message, bool(given), "answers", rule=rule, menu_default=True, **extra)
             return bool(given)
-        by = _taken_by(rule, facts, True)
+        by = _taken_by(rule, facts, True, hold)
         if by is not None:
             taken.append(_report(about or message, by, rule, facts, subject))
         if script is not None:

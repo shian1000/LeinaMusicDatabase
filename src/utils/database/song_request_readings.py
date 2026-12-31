@@ -404,6 +404,14 @@ def channel_base_name(artist: str | None) -> str | None:
     return None
 
 
+def on_own_channel(info: dict | None, artist: str | None) -> bool:
+    """Whether a video (video_info()) is on `artist`'s "- Topic" or VEVO
+    channel: the request's artist is a performer then, no uploader."""
+    channel = (info or {}).get("channel") or (info or {}).get("uploader") or ""
+    base = channel_base_name(channel) or re.sub(r"\s-\s*topic\s*$", "", channel, flags=re.IGNORECASE)
+    return base != channel and bool(name_key(artist or "")) and name_key(base) == name_key(artist)
+
+
 def _known_by_channel_name(artist: str | None, matcher):
     """The database artist named exactly as the channel `artist` without its
     affix (channel_base_name()), when `artist` itself isn't a known artist."""
@@ -514,6 +522,8 @@ def guessed_against_video(case: SongRequestCase, matcher) -> bool:
         guess = case.suggested == parts and matcher.artist(parts[0]) is None
     if not guess:
         return False
+    if on_own_channel(video_info(case), artist):  # "Lightning Bolt - Topic": "Dream Genie" isn't Genie's "Dream"
+        return True
     named = TITLE_ARTIST_SEPARATOR.split((video_info(case) or {}).get("title") or "", maxsplit=1)
     before_quote = re.split(rf"\s[{_QUOTES}]", named[0])[0]  # '<asked artist> "<title>" - ...'
     return len(named) == 2 and name_key(artist) in (name_key(named[0]), name_key(before_quote))
@@ -1165,7 +1175,8 @@ def channel_spelling_reading(artist: str | None, channel: str | None, matcher) -
     name = strip_topic_channel(channel).strip()
     name = channel_base_name(name) or name
     asked, named = _letters_key(artist), _letters_key(name)
-    if not asked or not named or asked == named or asked == _letters_key(channel):
+    # "CAPAREZZA" on "telecaparezza": the channel's word more, not his name spelt otherwise
+    if not asked or not named or asked in named or asked == _letters_key(channel):
         return None
     if min(len(asked), len(named)) < SONG_REQUEST_CHANNEL_SPELLING_MIN_LETTERS:
         return None

@@ -126,6 +126,9 @@ def _key_property(key: str) -> property:
                     doc=f'entry["{key}"]')
 
 
+NEW_ARTIST = "new"
+
+
 class SongEntry(dict):
     """A song as it was read (see the module docstring). Besides the
     metadata keys:
@@ -146,8 +149,11 @@ class SongEntry(dict):
                  without it)
     title_checked - the title is spelt as MusicBrainz has it (a track of its
                  tracklist): the import doesn't look its spelling up
+    typed      - the names were typed for a song to add (mdcli `song add`): a
+                 song of that very title with another video is asked about
     artist_id  - the artist's row when it is known (an album's track): the
-                 import takes it and never asks which artist of the name
+                 import takes it and never asks which artist of the name;
+                 NEW_ARTIST: one of its own, whoever has that name already
     """
 
     def __init__(self, metadata: Optional[dict] = None, *, source: Optional[str] = None,
@@ -164,6 +170,7 @@ class SongEntry(dict):
         self.removed = list(removed or [])
         self.song_id = None
         self.title_checked = False
+        self.typed = False
         self.artist_id = None
 
     @property
@@ -181,6 +188,7 @@ class SongEntry(dict):
         copy = SongEntry(self, source=self.source, raw_text=self.raw_text, originals=self.originals,
                          parsed_by=self.parsed_by, channel=self.channel, file=self.file, removed=self.removed)
         copy.title_checked = self.title_checked and "title" not in changes
+        copy.typed = self.typed
         copy.artist_id = None if "artist" in changes else self.artist_id
         for attribute, value in changes.items():
             if attribute not in METADATA_KEYS:

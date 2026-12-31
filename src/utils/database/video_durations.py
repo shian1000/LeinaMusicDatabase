@@ -7,8 +7,9 @@ A live or upcoming stream says 0 - its length is still to come - and a video
 YouTube doesn't list (gone, private) has none, so neither is stored and both
 are asked about again next time.
 """
+from utils.database.additional_videos import additional_video_ids
 from utils.database.datatables import YoutubeVideoDuration
-from config.constants import NO_VIDEO_SENTINEL
+from config.constants import NO_VIDEO_SENTINEL, SONG_REQUEST_FAR_LENGTH_RATIO
 from utils.youtube.manage_youtube_playlists import video_durations_via_api
 
 _IN_CHUNK = 500  # SQLite's bound-parameter limit
@@ -33,6 +34,20 @@ def store_video_durations(session, durations: dict, commit: bool = True) -> None
             session.merge(YoutubeVideoDuration(video_id=video_id, duration_s=seconds))
     if commit:
         session.commit()
+
+
+def nearest_length(session, song, duration_s: int | None, file_lengths=()) -> int | None:
+    """The known length of `song` (its videos', `file_lengths` of its library
+    files) nearest to `duration_s`; None when either isn't known."""
+    videos = stored_video_durations(session, [song.youtube_video_id, *additional_video_ids(session, song.id)])
+    known = [length for length in (*videos.values(), *file_lengths) if length]
+    return min(known, key=lambda length: abs(length - duration_s)) if duration_s and known else None
+
+
+def lengths_far_apart(a: int | None, b: int | None) -> bool:
+    """Whether two known lengths are too far apart for a clip or an edit of
+    one recording: by SONG_REQUEST_FAR_LENGTH_RATIO of the longer or more."""
+    return bool(a and b) and abs(a - b) >= SONG_REQUEST_FAR_LENGTH_RATIO * max(a, b)
 
 
 def video_durations(session, video_ids, commit: bool = True) -> dict | None:

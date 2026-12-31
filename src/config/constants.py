@@ -328,7 +328,9 @@ AUTOMATION_QUESTIONS = {
     "import_existing_song": ("Import: use the similar song the database has instead of adding one", {
         "title_similarity": ("the titles alike" + _SIMILARITY, FACT_NUMBER),
         "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO),
-        "same_artist": ("the same artist", FACT_YES_NO)}),
+        "same_artist": ("the same artist", FACT_YES_NO),
+        "maybe_another_recording": ("of the very title, but its length or video says another recording",
+                                    FACT_YES_NO)}),
     "import_existing_artist": ("Import: use the similar artist the database has instead of a new one", {
         "name_similarity": ("the names alike" + _SIMILARITY, FACT_NUMBER),
         "same_when_normalized": ("only case, accents or punctuation differ", FACT_YES_NO)}),
@@ -1330,6 +1332,8 @@ MUSICBRAINZ_VARIOUS_ARTISTS_ID = "89ad4ac3-39f7-470e-963a-56509c546377"
 # kompjutera", 1995, typed a plain Album. A lead single a year or two before
 # its album stays within it.
 MUSICBRAINZ_REISSUE_AFTER_YEARS = 2
+# A hit no more seconds longer or shorter than our recording is most likely it
+MUSICBRAINZ_SAME_LENGTH_MAX_DIFF_S = 10
 # A "Various Artists" soundtrack out more days than this after the artist's own
 # release of the song only collected it; a film's lead single is out sooner before
 # it ("Can't Stop the Feeling!" 161 days, "Your Love (9PM)" 224).
@@ -1675,6 +1679,7 @@ SUBTITLE_LANGUAGE_WORDS = frozenset({
 UPLOAD_TAIL_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | frozenset({
     "official", "officiel", "oficial", "oficjalny", "oficjalne", "video", "videoclip", "videoklip", "clip", "klip",
     "teledysk", "lyric", "lyrics", "audio", "hd", "hq", "4k", "visualizer", "visualiser", "soundtrack", "ost",
+    "promo",
 })
 SUBTITLE_UPLOAD_WORDS = SUBTITLE_UPLOAD_MARKER_WORDS | SUBTITLE_LANGUAGE_WORDS | frozenset({
     "kanji", "cc", "full", "lyrics", "lyric", "video", "official", "with", "and", "in", "plus", "z",

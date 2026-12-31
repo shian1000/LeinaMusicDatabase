@@ -47,6 +47,7 @@ class DiscoveryResult:
     VERSION_LIVE for a live album: MusicBrainz's "Live" release group) - a
     live version takes only a live release's album and year unasked
     (version_names.lookup_fits_version()).
+    length_s: the matched recording's length in seconds.
     """
     album: str
     matched_title: Optional[str] = None
@@ -59,6 +60,7 @@ class DiscoveryResult:
     album_type: Optional[str] = None
     album_ids: dict = field(default_factory=dict)
     release_kind: Optional[str] = None
+    length_s: Optional[int] = None
 
 
 @dataclass

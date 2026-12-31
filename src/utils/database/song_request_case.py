@@ -82,6 +82,8 @@ class SongRequestCase(NamedRequestCase):
     # Its videos not saved on `existing` because they don't play (_playable_links())
     videos_unplayable: list = field(default_factory=list)
     left_out: str | None = None  # why the import left the approved song out
+    # Whose it is, answered with the names: an artists.id or song_entry.NEW_ARTIST
+    artist_id: int | str | None = None
 
     @property
     def suggestions(self) -> list[tuple]:
@@ -116,6 +118,7 @@ class SongRequestCase(NamedRequestCase):
         (songs.kind, set by create_song_entry(); "... Mix" stays its title)."""
         latest = self.latest
         entry = self._metadata(latest, artist, title)
+        entry.artist_id = self.artist_id
         if full_album:
             entry["full_album"] = True
         return entry

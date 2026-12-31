@@ -21,6 +21,7 @@ from utils.common.selenium_sessions import close_global_driver
 from utils.discoveries.discoveries_manager import (
     discover_release_year_result,
     load_discovery_modules,
+    recording_hints,
     release_year_from_stored_link,
 )
 from utils.discoveries.discovery_modules.music_brainz_fetcher import first_appearance_year
@@ -147,6 +148,8 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
         songs_objects = songs_objects[:max_songs]
 
     lookups, dated_versions = _year_lookups(songs_objects)
+    # Their lengths only: the videos' descriptions tell no year
+    hints = recording_hints(songs_objects, details={})
     print("Preparing fetch modules . . . ")
 
     # (label, year_or_None, [songs]) collected here, paired by index with
@@ -180,7 +183,8 @@ def _fill_empty_years(songs, entries) -> tuple[list, int]:
             print(f"Checking release year for {'single ' if single else ''}{YELLOW}{label}{RESET}")
             stored = release_year_from_stored_link(songs)
             result = stored or discover_release_year_result(artist_name, name, single, modules,
-                                                            artist_match_synonyms(songs[0].artist), **extra)
+                                                            artist_match_synonyms(songs[0].artist), hints=hints,
+                                                            **extra)
             if result is not None and result.unchecked:
                 last = any(lookup is other for other in again)
                 print(f"MusicBrainz didn't answer about {YELLOW}{label}{RESET} - looked up again "

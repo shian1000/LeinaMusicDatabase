@@ -405,6 +405,9 @@ should do the same rather than comparing `song.title` strings directly.
 name, and that search is substring-based. A typo inside the name ("Liiquid
 Tension Experiment" vs "Liquid Tension Experiment") therefore yields no
 candidates at all, and the fuzzy step never runs - however close the spelling.
+The import then compares every artist's name (`_one_letter_apart()`, 7 letters or
+more, not by a digit) and asks: "Obongjayar" was made next to "Obogjayar"
+(2026-12-30); 6 of 1,240 requested names would have been asked about, 4 of them misspelt.
 The import survives this by falling back to MusicBrainz; local-only lookups
 don't. The same goes for a leading "The" ("The caesars" never finds "Caesars",
 which silently broke the swapped-tags check below and let a folder playlist add

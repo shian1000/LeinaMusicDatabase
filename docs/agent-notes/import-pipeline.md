@@ -264,6 +264,11 @@ MusicBrainz's artist is taken only when its title resembles ours too
 `spellcheck_cache.json` still holds older entries with such an artist: read
 corrections through `check_spelling()`, never `corrected_artist` from the file.
 
+Of several hits the one titled exactly as typed (case aside) wins over the first ("Amarena" was made
+"Amareną", a live recording's typo; 2026-12-30). Cached answers carry `exact_title_first`; an older one that
+changes the title counts as a miss once (`_changed_unasked()`: 2,551 of 41,497 entries, each asked again only
+when it's next looked up), so nothing has to be deleted from the file.
+
 Callers still branch on `spell_check_result.get("found")` for **semantics** — an
 unchanged echo is not a real correction. `find_similar_artist()` returns `[]` on
 the not-found path; `find_similar_song()` returns `None` (same guard,
@@ -291,7 +296,9 @@ with these songs?" prompt in
 `enter_database/manage_database/fetch_database_data/__init__.py`.
 
 **Artist conflicts (asked first):** an entry that knows its artist's row
-(`SongEntry.artist_id`, an album's tracks) gets it without a question; else `resolve_artist()` takes a
+(`SongEntry.artist_id`: an album's tracks, an answer naming the artist; `NEW_ARTIST` = another artist of
+that name) gets it without a question. Case alone is no question: of 1,240 requested names 39 differ from the
+stored one in case only and 38 are the same artist (the other: "SCANDAL"), so `requests list` shows the artists instead. Else `resolve_artist()` takes a
 `pending_conflicts` list. When its local-candidate search and its
 `find_similar_artist()` fallback both miss but the corrected spelling turns up
 one or more DB matches, it appends
@@ -318,6 +325,11 @@ replay above):** `resolve_song()` takes its own `pending_conflicts` list; on a
 "existing_song"}` and returns `(None, is_pending=True)` instead of asking `Do
 you wish to use the song already in the database?` right there. Resolved the
 same way — one final pass over the queue, `review_songs()`.
+
+A song found by its names is asked about too when it may be another recording (`another_recording()`,
+fact `maybe_another_recording`): its nearest known length is far from the entry's (`lengths_far_apart()`), or the names
+were typed for a song to add (`SongEntry.typed`) and it has another video. Nobody to ask: kept apart, a rule taking similar
+songs included (`hold=`), unless the rule names the fact.
 
 The point throughout is purely UX: a batch with several ambiguous artists or
 near-duplicate songs used to stop the import for input over and over; now it

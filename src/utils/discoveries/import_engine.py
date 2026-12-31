@@ -5,7 +5,7 @@ from heapq import heappop, heappush
 from utils.common.title_patterns import YEAR
 
 from utils.database.datatables import Song, Artist
-from utils.common.song_entry import as_entry
+from utils.common.song_entry import NEW_ARTIST, as_entry
 from utils.database.database_sessions import open_and_set_global_database_sessions
 
 from utils.common.debug import slog, mlog
@@ -428,14 +428,29 @@ def artists_to_ask_about(name: str, session=None) -> list[Artist]:
     synonym) is it with words of another alphabet more (_junk_extension()),
     is only similar (_similar_name(): "Small Talk" for "Talk Talk") or is
     the same letters as a word ("Mia" for "M.I.A.", _initials_or_word()) -
-    for the import to ask about, never to take silently."""
+    for the import to ask about, never to take silently. None of those: the
+    ones a letter apart, which a search for the whole name can't find
+    (_one_letter_apart())."""
     if not name or not normalize(name):
         return []
     music_session = session or open_and_set_global_database_sessions()[0]
-    return [artist for artist in get_artists_from_db_session(artist_categories[0], normalize(name),
+    found = [artist for artist in get_artists_from_db_session(artist_categories[0], normalize(name),
                                                              session=music_session)[:50]
             if any(_junk_extension(name, known) or _similar_name(name, known) or _initials_or_word(name, known)
                    for known in (artist.name, *artist_synonyms(artist)) if known)]
+    return found or [music_session.get(Artist, known.id) for known in ArtistPool.of(music_session).names()
+                     if _one_letter_apart(name, known.name)]
+
+
+def _one_letter_apart(a: str, b: str) -> bool:
+    """Whether two names of _MISSING_LETTER_NAME_MIN_CHARS letters or more
+    differ by one letter, accents aside ("Obongjayar" was made next to
+    "Obogjayar", 2026-12-30) - not by a digit: "Tekken 2 OST" is no typo."""
+    from rapidfuzz.distance import OSA
+
+    a, b = (fold_diacritics(re.sub(r"[\W_]+", "", normalize(n))) for n in (a, b))
+    return (min(len(a), len(b)) >= _MISSING_LETTER_NAME_MIN_CHARS and abs(len(a) - len(b)) <= 1
+            and re.sub(r"\D", "", a) == re.sub(r"\D", "", b) and OSA.distance(a, b, score_cutoff=1) == 1)
 
 
 def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts: list = None) -> tuple:
@@ -465,6 +480,12 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     if pending_conflicts is None:
         pending_conflicts = []
 
+    if metadata.artist_id == NEW_ARTIST:
+        # One for all the batch's entries that say so
+        key = ((metadata.artist or "").strip().casefold(), NEW_ARTIST)
+        if key not in artist_cache:
+            artist_cache[key] = _add_artist(metadata)
+        return artist_cache[key], False
     if metadata.artist_id is not None:
         known = open_and_set_global_database_sessions()[0].get(Artist, metadata.artist_id)
         if known is not None:
@@ -507,7 +528,7 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
     # (2026-12-23): asked after the batch, never taken silently
     to_ask = ([existing_artist] if existing_artist is not None and _junk_extension(new_artist_name, existing_artist.name)
               else artists_to_ask_about(new_artist_name)
-              if existing_artist is None and had_local_candidates and not joined_synonym else [])
+              if existing_artist is None and not joined_synonym else [])
     if to_ask:
         show(f"Found artist {styled(to_ask[0].name, 'blue')} whose name is only similar to "
              f"{styled(new_artist_name, 'green')} - review deferred until the import finishes")
@@ -556,9 +577,6 @@ def resolve_artist(metadata: dict, artist_cache: dict = None, pending_conflicts:
 
     return new_artist_obj, False
 
-_NEW_ARTIST = "new artist"
-
-
 def _pick_same_name_artist(metadata, candidates: list) -> Artist | None:
     """Which of the artists going by the entry's artist name it is, or a new
     one of that name (same_name_artists()); None when nobody answers - never
@@ -570,13 +588,16 @@ def _pick_same_name_artist(metadata, candidates: list) -> Artist | None:
          + ", ".join(f"{styled(a.name, 'blue')} (#{a.id})" for a in candidates))
     picked = choose(f'Which artist is "{name}"?',
                     [questionary.Choice(title=f"{a.name} (#{a.id})" + (f", {a.origin}" if a.origin else ""), value=a)
-                     for a in candidates] + [questionary.Choice(title=f'A new artist "{name}"', value=_NEW_ARTIST)],
+                     for a in candidates] + [questionary.Choice(title=f'A new artist "{name}"', value=NEW_ARTIST)],
                     back="Skip it")
     if picked is None:
         return None
-    if picked != _NEW_ARTIST:
-        return picked
-    artist = Artist(name=name)
+    return _add_artist(metadata) if picked == NEW_ARTIST else picked
+
+
+def _add_artist(metadata) -> Artist:
+    """A new artist of the entry's artist name, saved."""
+    artist = Artist(name=metadata.artist)
     if metadata.origin:
         artist.origin = metadata.origin
     add_db_entry(artist)
@@ -1525,6 +1546,9 @@ def resolve_song(metadata: dict, artist_obj: Artist, pending_conflicts: list, en
     ex_son = find_existing_song(metadata.title, existing_artists_songs, metadata.duration_s, metadata.feat_artists,
                                 metadata.project, metadata.is_cover, bool(metadata.full_album))
     if ex_son is not None:
+        if (why := another_recording(metadata, ex_son)) is not None:
+            _ask_later(pending_conflicts, metadata, artist_obj, ex_son, why)
+            return None, True
         _found_existing_song(metadata, ex_son, entries)
         return None, False
 
@@ -1541,17 +1565,39 @@ def resolve_song(metadata: dict, artist_obj: Artist, pending_conflicts: list, en
 
     if similar_song:
         show(f"Found similar song {styled(similar_song.title, 'blue')} by {styled(similar_song.artist.name, 'cyan')} but you were trying to add {styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')} - review deferred until the import finishes")
-        slog(f"    [DEFERRED] Similar song conflict queued for later resolution", priority=1)
-        pending_conflicts.append({
-            "metadata": metadata,
-            "artist_obj": artist_obj,
-            "existing_song": similar_song,
-        })
+        _ask_later(pending_conflicts, metadata, artist_obj, similar_song)
         return None, True
 
     new_song_obj = _create_new_song(metadata, artist_obj)
     _remember(entries, new_song_obj, metadata)
     return new_song_obj, False
+
+
+def another_recording(metadata, song: Song) -> str | None:
+    """Why an entry of `song`'s very title may be another recording, so it's
+    asked about; None when nothing says so. Its length is far from every
+    known one of the song (lengths_far_apart(): "Wake Up" of 2022, 334 s, gave
+    its video to the 185 s one of 2016, 2026-12-30), or it was typed to be
+    added (SongEntry.typed) with another video than the song's."""
+    from utils.database.files_index import song_file_lengths
+    from utils.database.video_durations import lengths_far_apart, nearest_length
+
+    if is_full_album(song):
+        return None
+    if metadata.duration_s:
+        near = nearest_length(object_session(song), song, metadata.duration_s, song_file_lengths(song.id))
+        if lengths_far_apart(near, metadata.duration_s):
+            return f"it lasts {near} s, this one {metadata.duration_s} s"
+    if metadata.typed and metadata.youtube_video_id and song.youtube_video_id not in (None, metadata.youtube_video_id):
+        return f"it has the video {song.youtube_video_id} already"
+    return None
+
+
+def _ask_later(pending_conflicts: list, metadata, artist_obj: Artist, song: Song, why: str | None = None) -> None:
+    """Queue "is it this song?" for _settle_song_conflicts(); `why`:
+    another_recording()'s."""
+    slog("    [DEFERRED] Similar song conflict queued for later resolution", priority=1)
+    pending_conflicts.append({"metadata": metadata, "artist_obj": artist_obj, "existing_song": song, "why": why})
 
 
 def version_twin(metadata, artist_songs: list) -> tuple[Song | None, bool]:
@@ -1628,7 +1674,8 @@ def find_song_of_main_artist(metadata: dict) -> Song | None:
     if (known := artist_of_joined_synonym(open_and_set_global_database_sessions()[0], name)) is not None:
         # resolve_artist() makes the credit a new artist: a song the synonym's artist has is no new one
         return find_existing_song(metadata.title, get_songs_from_db_session(artist_categories[2], known.id),
-                                  metadata.duration_s, metadata.feat_artists, metadata.project, metadata.is_cover)
+                                  metadata.duration_s, metadata.feat_artists, metadata.project, metadata.is_cover,
+                                  bool(metadata.full_album))
     proposal = propose_artist_split(name) if name else None
     # Only a "feat." credit (proposal.feat): "A & B" may be one band's name
     if not proposal or not proposal.feat or len(proposal.main) != 1:
@@ -1641,7 +1688,8 @@ def find_song_of_main_artist(metadata: dict) -> Song | None:
     feats = list(metadata.feat_artists or [])
     feats += [n for n in proposal.feat if name_key(n) not in {name_key(f) for f in feats}]
     song = find_existing_song(metadata.title, get_songs_from_db_session(artist_categories[2], main.id),
-                              metadata.duration_s, feats, metadata.project, metadata.is_cover)
+                              metadata.duration_s, feats, metadata.project, metadata.is_cover,
+                              bool(metadata.full_album))
     if song is not None:
         metadata.feat_artists = feats
     return song
@@ -1716,18 +1764,22 @@ def _settle_song_conflicts(pending_conflicts: list, session, entries: dict | Non
             _remember(entries, added_now, metadata)
             session.commit()
             continue
-        shown = title_with_version(existing_song)
+        shown, why = title_with_version(existing_song), conflict.get("why")
         show(f"Found similar song {styled(shown, 'blue')} by {styled(existing_song.artist.name, 'cyan')} but you were trying to add {styled(metadata.title, 'green')} by {styled(artist_obj.name, 'cyan')}")
+        if why:
+            print(f"It may be another recording: {why}")
         if ask_yes_no("Do you wish to use the song already in the database?", rule="import_existing_song",
                       about=f"{artist_obj.name} - {metadata.title}: the song already in the database, "
-                            f"#{getattr(existing_song, 'id', '?')} {existing_song.artist.name} - {shown}",
+                            f"#{getattr(existing_song, 'id', '?')} {existing_song.artist.name} - {shown}"
+                            + (f"; {why}" if why else ""),
                       # The song as shown, its version marker too: a remix of the
                       # title is no "same when normalized" song for a rule to take
                       facts={"title_similarity": round(similarity(title_with_version(existing_song),
                                                                   metadata.title), 3),
                              "same_when_normalized": normalize(title_with_version(existing_song))
                                                      == normalize(metadata.title),
-                             "same_artist": existing_song.artist_id == artist_obj.id}):
+                             "same_artist": existing_song.artist_id == artist_obj.id,
+                             "maybe_another_recording": bool(why)}, hold="maybe_another_recording"):
             skipped.append((_entry_label(metadata), "Song already exists"))
             _backfill_youtube_link(metadata, existing_song)
             _credit_found_song(existing_song, metadata)  # the owner said it's this song
@@ -1790,7 +1842,11 @@ class _ImportBatch:
 
         print(f"{metadata.project}: " * bool(metadata.project) + f"{metadata.artist} - {metadata.title}")
 
-        if (main_song := find_song_of_main_artist(metadata)) is not None:
+        main_song = find_song_of_main_artist(metadata)
+        if main_song is not None and (why := another_recording(metadata, main_song)) is not None:
+            _ask_later(self.song_conflicts, metadata, main_song.artist, main_song, why)
+            return f"song deferred (may be another recording than id {main_song.id}, asked later)"
+        if main_song is not None:
             _found_existing_song(metadata, main_song, self.entries)
             self.skipped.append((label, "Song already exists"))
             self.timings[label] = {'total': time.time() - entry_start, 'artist': 0.0, 'song': 0.0}
@@ -1866,13 +1922,7 @@ class _ImportBatch:
                     break
 
             if resolved_artist is None:
-                resolved_artist = Artist()
-                resolved_artist.name = new_artist_name
-                new_artist_origin = conflict_metadata.origin
-                if new_artist_origin:
-                    resolved_artist.origin = new_artist_origin
-                add_db_entry(resolved_artist)
-                self.session.commit()
+                resolved_artist = _add_artist(conflict_metadata)
 
             # Unblocks every entry that shared this artist name (they all hit
             # the artist_cache fast path in resolve_artist from here on).

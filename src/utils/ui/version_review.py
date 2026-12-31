@@ -6,7 +6,7 @@ import questionary
 
 from config.constants import VERSION_KIND_LABELS
 from utils.common.output import error, review_header, say
-from utils.common.version_names import READING_RULES, read_version, title_with_version
+from utils.common.version_names import READING_RULES, read_version, title_with_version, without_version_label
 from utils.database.database_sessions import require_global_database_sessions, submit_global_database_session
 from utils.database.datatables import Song
 from utils.common.decision_log import plain
@@ -181,7 +181,8 @@ def set_version_of_songs(songs: list[Song]) -> None:
     if label is None:
         say("Aborted")
         return
-    title = reading.title if reading else first.title
+    titled = first.title
+    title = reading.title if reading else without_version_label(titled, label)
     original = _ask_original(session, first, title) if len(songs) == 1 else first.original
     if original is False:
         say("Aborted")
@@ -192,7 +193,7 @@ def set_version_of_songs(songs: list[Song]) -> None:
         session.rollback()
         error(str(exc))
         return
-    if reading:
+    if reading and first.title == titled:
         first.title = reading.title
     submit_global_database_session()
     say(f"{len(songs)} song(s): {', '.join(title_with_version(song) for song in songs)}"

@@ -203,6 +203,17 @@ def song_files_by_length(db_path: Path = None) -> dict:
     return found
 
 
+def song_file_lengths(song_id: int, db_path: Path = None) -> list[int]:
+    """The lengths of the indexed files matched to the song; [] when
+    files.db doesn't exist yet."""
+    db_path = Path(db_path or FILES_DB_PATH)
+    if not db_path.exists():
+        return []
+    with files_db_session(db_path) as session:
+        return [length for length, in session.query(LibraryFile.duration_s).filter(LibraryFile.song_id == song_id)
+                if length]
+
+
 def song_file_names(db_path: Path = None) -> dict:
     """{song id: [file name without its extension, ...]} of the indexed files
     matched to a song. Empty when files.db doesn't exist yet."""

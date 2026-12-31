@@ -132,7 +132,7 @@ knows ("Злипні - Глюки" -> "Ґрунт", credited "Zlypni, Данил
 not a step before the modules because it costs a yt-dlp call (seconds) per song, and is cheap only
 where everything else failed. Validated like a fetcher result, retried with each artist synonym as
 the queried name; not counted in `discovery_stats` (not a module). yt-dlp must be on `PATH` (the
-venv's, as for the Years lookups) - a script that runs the venv's python without activating it
+venv's, as for the Years lookups; not called when the description, read by `recording_hints()`, names no album) - a script that runs the venv's python without activating it
 gets nothing here.
 
 Game/anime soundtracks are often stored with the album in the artist field ("Tekken 5 OST -
@@ -227,6 +227,8 @@ class DiscoveryResult:
     year: Optional[int] = None            # that release's year (the album's, a single's own)
     album_type: Optional[str] = None      # constants.DISCOVERY_ALBUM_TYPES only
     album_ids: dict = field(default_factory=dict)  # albums column -> the release's id there
+    release_kind: Optional[str] = None    # "live" etc.
+    length_s: Optional[int] = None        # the matched recording's length
 ```
 
 A fetcher's `get_album_name()` can return this instead of a bare `str`. `matched_title` /
@@ -361,6 +363,8 @@ define
 ```python
 def get_release_year(artist: str, query: str, is_single: bool) -> int | YearDiscoveryResult | None
 ```
+
+A `songs` parameter gets the looked-up songs, `duration_s` a single's length (above, "Which recording of several is ours").
 
 `query` is an album title (`is_single=False`) or a song title (`is_single=True`) — never a `Song`
 object, since the caller (`fill_missing_years.py`) looks a year up once per *album*, not once per
@@ -969,6 +973,27 @@ chosen from alone, dated by themselves; without one the main artist's count as b
 (August 2021) for ATB's "Your Love (9PM)" (January), while "Trolls" stays "Can't Stop the Feeling!"'s, 161 days after
 its lead single. The album search has no singles, so `_search_album()` holds such a soundtrack against the next hits.
 Of 88 songs of one playlist batch answered from recorded hits, only STAY and "Your Love (9PM)" changed.
+
+**Which recording of several is ours** (2026-12-31): the song's known length and the album its own video names
+decide. `discoveries_manager.recording_hints()` reads both for a whole run (`RecordingHints`): lengths from music.db /
+the library's files, else the Data API, and the videos' descriptions ("Provided to YouTube by ...", the line after
+the credits: `topic_description_album()`) - at most 2 Data API requests per 50 songs, none per song; Years asks for lengths only.
+A module gets `duration_s` / `video_album` when its `get_album_name()` / `get_release_year()` has the parameter (MusicBrainz's).
+- The video's album first (`_album_of_video()`): one search with `AND release:"<album>"`, which mostly replaces the
+  general ones. A live album counts (the video is that take: Rush's "A Passage to Bangkok"), a compilation, a single and
+  a later reissue don't - a store's upload often names one. Live albums are still asked about (`_doubt()`), but before
+  another module's studio one. An album named as the song is a single's upload: no search.
+- Else a hit of the very title within `MUSICBRAINZ_SAME_LENGTH_MAX_DIFF_S` goes first (`_is_ours()`), one of a length far
+  off (`video_durations.lengths_far_apart()`) only when nothing else is left, and then as a guess (`_doubt()`). A clip has
+  its own length, so any other difference changes nothing - unless the video names another album: a guess then.
+- A recording's own `first-release-date` (musicbrainzngs drops it; `_parse_recording_with_date()` keeps it) counts in
+  `_first_appearances()`: Kat's "666" (1986) is among the hits by later editions only and got 1993.
+Measured on 27 songs corrected by hand: album and its year right for 20, before 13, in 58 requests instead of 92; on 77
+songs taken at random no album or year changed. MusicBrainz can't tell a re-recording filed in the original's
+release group ("666" of Kat & Roman Kostrzewski, 2015), nor an album it lacks.
+
+**A place another song of the album has already is left empty** (`fill_missing_albums._set_track_position()`), with a
+warning: editions swap titles (KSU's "Moje Bieszczady" / "Moje Bieszczady II", both 1).
 
 **A track's place is the one most of the album's releases have** (`_usual_edition()`): the first release listed
 may be a video's in the same release group ("Livin' on a Prayer" got 6 from "Slippery When Wet: The Videos", not 3)

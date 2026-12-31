@@ -27,7 +27,7 @@ from utils.common.title_patterns import YOUTUBE_BRACKETED
 _BRACKET_RE = re.compile(r"\s*" + YOUTUBE_BRACKETED)
 # A spaced dash; what follows the last ones may be a marker (" - Live at Wembley"). Uploaders
 # also set one off with halfwidth "ﾉ": "the less i know the better ﾉ slowed + reverb ﾉ"
-_SPACED_DASH_RE = re.compile(r"\s+[-–—ﾉ]\s+")
+_SPACED_DASH_RE = re.compile(r"\s+[-–—ﾉ]\s+|,\s+(?=live session\s*$)", re.IGNORECASE)
 _NO_BRACKETS_RE = re.compile(r"^[^()\[\]【】（）［］]+$")
 # Unbracketed and undashed, only a remix credited "by" someone: "Nice Day remix by Chris Cox".
 # Not "<title> <name> remix": "Hip Hop remix", "HELIKOPTER Remix" can't be told from a title
@@ -49,6 +49,8 @@ ARRANGEMENT_WORDS = r"arrangement|aranz\w*|аранж\w*"
 # A take left off the record, as Leina Radio reads it too: "(Outtake)", "(Get Back Sessions
 # Outtake)", "(Rough Mix)", "(Rough)" - not "sessions" alone, nor "(Diamond in the Rough)"
 OUTTAKE_WORDS = r"outtakes?|roughs|rough (?:mix|mixes|cut|take|version)|(?<!. )rough(?!.)"
+# The recording itself played through an effect: "(8D Audio & Rain Sounds)"
+EFFECT_WORDS = r"8d"
 # First match wins: "na żywo, akustycznie" is live, "Extended Orchestral Version" extended
 _KIND_WORDS = (
     (VERSION_OTHER, OUTTAKE_WORDS),
@@ -62,10 +64,13 @@ _KIND_WORDS = (
     (VERSION_INSTRUMENTAL, r"instrumental|instrumentalna"),
     (VERSION_DEMO, r"demo"),
     # "slowed + reverb", "sped up", "nightcore": the recording itself changed, like a remix
-    (VERSION_REMIX, r"remix|rmx|rework|bootleg|mashup|mix|dub|dubwise|slowed|sped up|nightcore"),
+    (VERSION_REMIX, r"remix|rmx|rework|bootleg|mashup|mix|dub|dubwise|slowed|sped up|nightcore"
+                    # "(Deepshader's Reconstruction)", "(High Tone)" (pitched up), Night Tempo's
+                    # remixes "(... 100% Pure Remastered)" (0 other titles of 49,457, 2026-12-31)
+                    r"|reconstruction|high tone|pure remastered"),
     (VERSION_EXTENDED, r"extended|long version|long mix"),
     (VERSION_EDIT, r"edit"),
-    (VERSION_OTHER, rf"{PLAIN_VERSION_WORDS}|{ARRANGEMENT_WORDS}"),
+    (VERSION_OTHER, rf"{PLAIN_VERSION_WORDS}|{ARRANGEMENT_WORDS}|{EFFECT_WORDS}"),
 )
 _KIND_RES = [(kind, re.compile(rf"(?:^| )(?:{words})(?: |$)")) for kind, words in _KIND_WORDS]
 # Which release, not which recording; "Studio Version" is the original recording, and so is a
@@ -80,7 +85,7 @@ _SAME_RECORDING_RE = re.compile(
     # A country's release: "(UK Radio Edit)" - not a "UK Mix", nor a word that
     # is a language too ("German Single Version" may be sung in it)
     r"|^(?:uk|us|usa|u s|u k|eu|euro|european|american|british|australian|canadian)"
-    r" (?:radio|album|single) (?:edit|version)$|remaster")
+    r" (?:radio|album|single) (?:edit|version)$|(?<!pure )remaster")
 # Brackets other readings own: a cover credit, a featured artist
 _OTHER_CREDIT_RE = re.compile(r"(?:^| )(?:cover|covered|feat|ft|featuring|with)(?: |$)")
 
@@ -145,6 +150,19 @@ def read_version(title: str | None) -> VersionReading | None:
     if remix := _REMIX_BY_RE.search(title):
         return _reading(title, remix.start(), len(title), remix[1])
     return None
+
+
+def without_version_label(title: str, label: str | None) -> str:
+    """`title` without the version label it ends with or has in a bracket,
+    whatever the words mean: "Get Back (Deepshader's Reconstruction)" with
+    that label is "Get Back". `title` itself when that would leave nothing."""
+    key = normalize(label or "")
+    if not key:
+        return title
+    bracket = next((b for b in reversed(list(_BRACKET_RE.finditer(title))) if normalize(b[1]) == key), None)
+    rest = (f"{title[:bracket.start()]} {title[bracket.end():]}" if bracket
+            else re.sub(rf"(?:\s+[-–—ﾉ])?\s+{re.escape(label.strip())}\s*$", "", title, flags=re.IGNORECASE))
+    return re.sub(r"\s{2,}", " ", rest).strip() or title
 
 
 def names_version_kind(text: str | None, kind: str | None) -> bool:

@@ -169,12 +169,12 @@ def _set_value(session, song: Song, field: str, value, clear: bool, label: str |
             return
         if value not in VERSION_KINDS:
             raise CliError(f"version: one of {', '.join(VERSION_KINDS)} (or --clear)", code="bad_value")
-        reading = read_version(song.title)
+        title, reading = song.title, read_version(song.title)
         try:
             set_version([song], value, label, song.original if original is None else original or None)
         except ValueError as exc:
             raise CliError(str(exc), code="bad_value") from exc
-        if reading:  # the title loses the marker, as in the editor
+        if reading and song.title == title:  # the title loses the marker, as in the editor (the label in set_version())
             song.title = reading.title
     elif field == "covered_title":
         set_covered_title([song], None if clear or value == "-" else value)
@@ -722,7 +722,7 @@ def _question_log(script) -> dict:
 
 
 def song_add(artist: str, title: str, youtube: str | None = None, kind: str | None = None,
-             followups_file: str | None = None) -> dict:
+             followups_file: str | None = None, artist_id: str | None = None) -> dict:
     """A song added the way the review adds an approved request: one entry
     through run_import_batch() (the artist found or made, a similar song or
     artist asked about, joined names offered for splitting), names as typed -
@@ -733,9 +733,11 @@ def song_add(artist: str, title: str, youtube: str | None = None, kind: str | No
     from utils.common.song_entry import SongEntry
     from utils.database.additional_videos import song_for_video
     from utils.database.database_sessions import submit_global_database_session
+    from utils.database.video_durations import video_durations
     from utils.discoveries import import_engine
     from utils.youtube.manage_youtube_playlists import extract_video_id
     from agent_cli.context import nobody_asked
+    from agent_cli.request_review import given_artist_id
 
     artist, title = (artist or "").strip(), (title or "").strip()
     if not artist or not title:
@@ -756,6 +758,10 @@ def song_add(artist: str, title: str, youtube: str | None = None, kind: str | No
                            "language": LANGUAGE_UNKNOWN, "origin": None, "youtube_video_id": video_id})
         if kind == "full_album":
             entry["full_album"] = True
+        entry.typed = True
+        entry.artist_id = given_artist_id(session, artist_id)
+        if video_id:
+            entry.duration_s = (video_durations(session, [video_id], commit=False) or {}).get(video_id)
         with nobody_asked(followups, ("split_artists",)) as script:
             result = import_engine.run_import_batch([entry])
         submit_global_database_session()

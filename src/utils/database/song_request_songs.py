@@ -10,9 +10,9 @@ from pathlib import Path
 
 from config.constants import (
     ARTIST_JOINING_WORDS,
+    DUPLICATE_VERSION_WORDS,
     GENERIC_TOPIC_CHANNELS,
     SONG_REQUEST_DOUBTED_LENGTH_DIFF_S,
-    SONG_REQUEST_FAR_LENGTH_RATIO,
     SONG_REQUEST_JOINED_TITLE_MIN_CHARS,
     SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S,
     SONG_REQUEST_LIBRARY_FILE_MIN_CHARS,
@@ -37,9 +37,9 @@ from utils.common.script_utils import matching_key
 from utils.common.title_patterns import BRACKETED as TITLE_BRACKETED
 from utils.common.title_patterns import FEAT_WORD, YEAR
 from utils.common.version_names import names_same_recording, names_version_kind, read_version
-from utils.database.additional_videos import additional_video_ids, song_for_video
+from utils.database.additional_videos import song_for_video
 from utils.database.datatables import Song
-from utils.database.latin_names import artist_synonyms
+from utils.database.latin_names import artist_own_names, artist_synonyms
 from utils.database.song_request_case import (
     SOURCE_SPOTIFY,
     SongRequestCase,
@@ -58,7 +58,7 @@ from utils.database.song_request_readings import (
     COMPILATION_ARTIST_RE,
     SUGGESTED_FROM_DESCRIPTION,
     TITLE_ARTIST_SEPARATOR,
-    channel_base_name,
+    on_own_channel,
     credits_only,
     described_name,
     describes_song,
@@ -181,16 +181,11 @@ def _length_far_off(session, case: SongRequestCase, song: Song, files: "LibraryF
     (its videos', its library files'), when it is far for a clip or an edit
     of one recording: SONG_REQUEST_FAR_LENGTH_RATIO of the longer or more, or
     more than `at_least_s`."""
-    from utils.database.video_durations import stored_video_durations
+    from utils.database.video_durations import lengths_far_apart, nearest_length
 
-    known = [*stored_video_durations(session, [song.youtube_video_id, *additional_video_ids(session, song.id)]).values(),
-             *files.lengths(song.id)]
-    known = [length for length in known if length]
-    if not case.duration_s or not known:
-        return None
-    near = min(known, key=lambda length: abs(length - case.duration_s))
-    apart = abs(near - case.duration_s)
-    if apart <= at_least_s if at_least_s else apart < SONG_REQUEST_FAR_LENGTH_RATIO * max(near, case.duration_s):
+    near = nearest_length(session, song, case.duration_s, files.lengths(song.id))
+    if near is None or (abs(near - case.duration_s) <= at_least_s if at_least_s
+                        else not lengths_far_apart(near, case.duration_s)):
         return None
     return f"the request lasts {case.duration_s} s, the song {near} s"
 
@@ -239,8 +234,8 @@ def possible_doubt(case: SongRequestCase, song: Song, names: "ArtistNames", fetc
     from config.constants import VERSION_LIVE
     if other := another_artist_named(case, song, names, fetch):
         return f'the request names another artist, "{other}"'
-    if case.possible is not None and case.possible[1].endswith(_UPLOADER_READING) \
-            and not _artists_first_name(case, song) and (performer := _performer_named(case, fetch)) is not None:
+    if case.possible is not None and case.possible[1].endswith((_UPLOADER_READING, _VIDEO_TITLE_READING)) \
+            and not _artists_first_name(case, song) and not _credits(song, case.latest.artist) and (performer := _performer_named(case, fetch)) is not None:
         return f'"{case.latest.artist}" may be a real performer - {performer}'
     version = _names_another_version(case, song)
     if version is None and case.possible is not None and not song.version_kind \
@@ -563,7 +558,22 @@ def possible_song(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple |
                                    for n in names):
             return songs[0], f'{known.name}\'s song titled as the artist itself - "{title}" may be its real title'
     return (_loosely_named_song(case, matcher) or performers_cover_inside(case, matcher)
-            or _resembling_artist_song(case, titles) or _song_titled_as_artist(case, matcher, titles)) if title else None
+            or _resembling_artist_song(case, titles) or _song_titled_as_artist(case, matcher, titles)
+            or _version_of_title(case, titles)) if title else None
+
+
+def _version_of_title(case: SongRequestCase, titles: TitleIndex) -> tuple | None:
+    """(song, why) for the one version of the title and kind the request names
+    whose label or artist has every name of the request's label: "Turn Off The
+    Light (Marini Remix)", asked for under an uploader's name, is Jaques Le
+    Noir's with the "Sandro Marini Remix" (2026-12-30). None for a request
+    naming no version, or one with nobody's name in it."""
+    asked = read_version(case.latest.title)
+    names = {*normalize(asked.label or "").split()} - DUPLICATE_VERSION_WORDS if asked else None
+    found = [song for song in _kind_fits(case, titles.songs(asked.title)) if song.version_kind == asked.kind
+             and names <= {*normalize(f"{song.version_label or ''} {song_artist_name(song)}").split()}] if names else []
+    return (found[0], f'{song_artist_name(found[0])}\'s "{found[0].title}" - the only version of the title that '
+                      f'has "{asked.label}"') if len(found) == 1 else None
 
 
 def _song_titled_as_artist(case: SongRequestCase, matcher, titles: TitleIndex) -> tuple | None:
@@ -703,7 +713,9 @@ def _resembling_artist_song(case: SongRequestCase, titles: TitleIndex) -> tuple 
     if len(found) != 1:
         return None
     [(song, why)] = found.values()
-    case.possible_doubt = why
+    # "ĄĘ" is Łona's "Ą, ę": the artist's own name and the title's very letters
+    if not (_credits(song, asked) and _part_key(title).replace(" ", "") == _part_key(song.title).replace(" ", "")):
+        case.possible_doubt = why
     return song, f'{song_artist_name(song)}\'s "{song.title}" - {why}'
 
 
@@ -813,7 +825,7 @@ def _loosely_named_song(case: SongRequestCase, matcher) -> tuple | None:
             wanted = entry.copy_with(title=variant)
             song = matcher.match(wanted) or matcher.match_similar(wanted, title_guesses=True)
             tail = _title_tail(variant, song) if song is not None else []
-            if song is None or 0 < len(tail) < _JUNK_TAIL_MIN_WORDS:
+            if song is None or 0 < len(tail) < _JUNK_TAIL_MIN_WORDS and not UPLOAD_TAIL_WORDS.issuperset(tail):
                 continue
             if tail and not {*UPLOAD_TAIL_WORDS, *normalize(song.version_label or "").split()} & {*tail}:
                 case.possible_doubt = f'the request\'s title goes on: "{" ".join(tail)}"'
@@ -848,6 +860,15 @@ def _is_own_long_mix(version) -> bool:
 # The end of the reason _loosely_named_song() gives for another artist's song
 # of the title an unknown artist asked for (possible_doubt() looks for it)
 _UPLOADER_READING = "is none the database knows (an uploader?)"
+# ... and video_titled_song(): found by the title alone too
+_VIDEO_TITLE_READING = "as its video's whole title"
+
+
+def _credits(song: Song, name: str | None) -> bool:
+    """Whether `name` is one of the song's artists, by any name of theirs."""
+    from utils.database.song_artists import song_all_artists
+    return bool(normalize(name or "")) and any(normalize(name) == normalize(own) for artist in song_all_artists(song)
+                                               for own in artist_own_names(artist))
 
 
 def _performer_named(case: SongRequestCase, fetch: bool) -> str | None:
@@ -862,10 +883,8 @@ def _performer_named(case: SongRequestCase, fetch: bool) -> str | None:
     key = name_key(case.latest.artist or "")
     for info in [video_info(case)] if fetch else fetched_video_infos(case):
         info = info or {}
-        channel = info.get("channel") or info.get("uploader") or ""
-        base = channel_base_name(channel) or re.sub(r"\s-\s*topic\s*$", "", channel, flags=re.IGNORECASE)
-        if base != channel and name_key(base) == key:
-            return f'its video is on the channel "{channel}"'
+        if on_own_channel(info, case.latest.artist):
+            return f'its video is on the channel "{info.get("channel") or info.get("uploader")}"'
         if name_key((info.get("title") or "").split(" - ", 1)[0]) == key and " - " in (info.get("title") or ""):
             return "its video's title starts with the name"
     if artist_on_musicbrainz(case.latest.artist):
@@ -1351,7 +1370,7 @@ def video_titled_song(case: SongRequestCase, titles: "TitleIndex") -> tuple | No
         # "A Man's a Man for A' That Rabbie Burns" is stored without its "A"
         songs = _kind_fits(case, titles.songs(key) or titles.songs(re.sub(r"^(?:the|an?) ", "", key)))
         if len(songs) == 1 and len(key) >= SONG_REQUEST_JOINED_TITLE_MIN_CHARS and len(key.split()) >= 3:
-            return songs[0], f'the only song titled "{songs[0].title}", as its video\'s whole title'
+            return songs[0], f'the only song titled "{songs[0].title}", {_VIDEO_TITLE_READING}'
     return None
 
 

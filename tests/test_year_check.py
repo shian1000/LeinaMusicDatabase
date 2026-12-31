@@ -187,6 +187,7 @@ def test_songs_without_an_album_and_projects_recordings_get_years(session, monke
 
     monkeypatch.setattr(years, "get_songs_missing_year", lambda: [edition, unplugged_song, lao_song, plain])
     monkeypatch.setattr(years, "load_discovery_modules", lambda kind: ["module"])
+    monkeypatch.setattr(years, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(years, "discover_release_year_result", discover)
     monkeypatch.setattr(years, "release_year_from_stored_link", lambda songs: None)
     monkeypatch.setattr(years, "close_global_driver", lambda: None)
@@ -218,6 +219,7 @@ def test_a_year_musicbrainz_didnt_answer_about_is_asked_once_more_then_left_for_
         asked.append(query)
         return YearDiscoveryResult(year=1986, unchecked=query == "Never" or asked.count(query) == 1)
     monkeypatch.setattr(years, "load_discovery_modules", lambda kind: ["module"])
+    monkeypatch.setattr(years, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(years, "discover_release_year_result", discover)
     monkeypatch.setattr(years, "release_year_from_stored_link", lambda songs: None)
     monkeypatch.setattr(years, "close_global_driver", lambda: None)

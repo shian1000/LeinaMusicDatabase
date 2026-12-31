@@ -17,6 +17,7 @@ from rich.text import Text
 from agent_cli.context import CliError, database, followup, nobody_asked
 from config.constants import INBOX_CHECK_MAX_AGE_HOURS
 from utils.common.decision_log import plain
+from utils.common.song_entry import NEW_ARTIST
 from utils.database import inbox_field_corrections as fc
 from utils.database import inbox_requests as ir
 from utils.database.inbox_album_requests import reject_album_request
@@ -364,6 +365,9 @@ def _apply_correction(session, case, answer: dict, script) -> dict:
 
 # ==================== songs to add ====================
 
+_ARTIST_ID = "optional: an id of artists_named, or \"new\""
+
+
 def song_request_options(case) -> list[dict]:
     options = []
     offer = full_album_offer(case)
@@ -374,11 +378,11 @@ def song_request_options(case) -> list[dict]:
         if value == review._SKIP:
             options.append(_option(SKIP, label, value))
         elif value == review._ADD_FULL_ALBUM:
-            options.append(_option("add_full_album", label, value))
+            options.append(_option("add_full_album", label, value, artist_id=_ARTIST_ID))
         elif value == review._ADD:
-            options.append(_option("add", label, value))
+            options.append(_option("add", label, value, artist_id=_ARTIST_ID))
         elif value == review._CORRECT:
-            options.append(_option("correct", label, value, artist="artist", title="title",
+            options.append(_option("correct", label, value, artist="artist", title="title", artist_id=_ARTIST_ID,
                                    full_album="true = as a full album / mix" + (
                                        "" if offer is not False else " (not offered by the review: its length "
                                                                      "and title don't read as one)")))
@@ -388,11 +392,32 @@ def song_request_options(case) -> list[dict]:
             options.append(_option(f"same_as:{value[1].id}", label, value))
         else:
             options.append(_option(f"add_as:{case.suggestions.index(value[1])}", label, value,
-                                   artist=value[1][0], title=value[1][1]))
+                                   artist=value[1][0], title=value[1][1], artist_id=_ARTIST_ID))
     return options
 
 
-def song_case_json(case) -> dict:
+def _artists_named(session, case) -> list[dict]:
+    """The artists going by a name the request can be added under, with what
+    tells them apart: only the owner knows that a "Scandal" isn't the
+    database's Japanese one, or which of two "Hey" is meant."""
+    from utils.discoveries.import_engine import same_name_artists
+    names = dict.fromkeys(name for name in (case.latest.artist, *(artist for artist, _ in case.suggestions)) if name)
+    artists = {artist.id: artist for name in names for artist in same_name_artists(name, session)}
+    return [{"id": artist.id, "name": artist.name, "origin": artist.origin, "songs": len(artist.songs),
+             "some_songs": [song.title for song in artist.songs[:3]]} for artist in artists.values()]
+
+
+def given_artist_id(session, value) -> int | str | None:
+    """The answer's "artist_id" / `song add --artist-id`, checked."""
+    from utils.database.datatables import Artist
+    if value in (None, NEW_ARTIST):
+        return value
+    if not str(value).isdecimal() or session.get(Artist, int(value)) is None:
+        raise CliError(f"artist_id: no artist #{value} (an artist's id or \"{NEW_ARTIST}\")", code="bad_answer")
+    return int(value)
+
+
+def song_case_json(session, case) -> dict:
     report = case.latest
     metadata = case.metadata()
     return {
@@ -408,6 +433,7 @@ def song_case_json(case) -> dict:
         "looks_like_doubt": case.reading_doubt,
         "may_be": {**_song(case.possible[0]), "why": case.possible[1]} if case.possible is not None else None,
         "may_be_doubt": case.possible_doubt,
+        "artists_named": _artists_named(session, case),
         "full_album_offer": {True: "first", None: "offered", False: "no"}[full_album_offer(case)],
         "files": _files(case), "auto_note": case.auto_note,
         "options": _options_json(song_request_options(case)),
@@ -589,7 +615,7 @@ def list_cases(lookups: bool = True) -> dict:
         for case in opened["song_request"]:
             if lookups:
                 song_lookups.suggest(case)
-            result["cases"].append(song_case_json(case))
+            result["cases"].append(song_case_json(session, case))
         result["cases"] += [album_case_json(c) for c in opened["album_request"]]
         result["cases"] += [deleted_case_json(item) for item in deleted_song_requests(session)]
         session.rollback()
@@ -684,6 +710,7 @@ def answer(path: str, fill_missing=None) -> dict:
                 reject_song_request(session, case)
                 submit_global_database_session()
                 return {"status": "rejected"}
+            case.artist_id = given_artist_id(session, given.get("artist_id"))
             if picked[0] == "same":
                 settle_as_song(session, case, picked[1], VideoCheck())
                 submit_global_database_session()

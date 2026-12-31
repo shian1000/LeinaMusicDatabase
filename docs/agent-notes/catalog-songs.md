@@ -40,7 +40,9 @@ them, Leina Radio sums them for playlists. A live stream's 0 is never stored. So
 Leina Radio sent without a length get their video's (`inbox_song_requests.fill_video_lengths()`,
 in `collect_song_request_cases()`, one batched API call for all, stored uncommitted in the
 caller's session), so `SongRequestCase.duration_s` - the `video_minutes` fact, the full-album
-offer - is known for them too; no API = unknown, never 0.
+offer - is known for them too; no API = unknown, never 0. `nearest_length()` / `lengths_far_apart()`: a song's
+known length nearest to another one, and whether two are too far apart for one recording
+(`SONG_REQUEST_FAR_LENGTH_RATIO`; a video and its library file are so for 2.7% of 1,639 songs).
 
 ## `recording_trims.py`
 
@@ -120,7 +122,8 @@ every title, sanitize's `remaster_suffix` step, shared with `track_key()`; "slow
 "remix by X" - "Nice Day remix by Chris Cox" - never "<title> <name> remix", which reads like a title): a new song gets it in `create_song_entry()`,
 stored ones through Manage database → "Find versions" (`utils/ui/version_review.py`, `version_checked`
 marker; checks.db's "versions" marks), Song actions → "Set version" by hand; its
-pending questions carry the proposal and save it (`pending_review` saves `version`). The marker words
+pending questions carry the proposal and save it (`pending_review` saves `version`). `set_version()` takes a
+given label out of the title (`without_version_label()`), whichever way it was set. The marker words
 (`_KIND_WORDS`, normalize()d: "akustinė versija" is "akustine versija") cover the catalog's
 languages, "outtake" / "rough mix" ("other", `OUTTAKE_WORDS`, before "sessions"; a lone "rough" only in a bracket),
 not only Polish and English (Lithuanian #9250 stayed a plain song until 2026-12-03);
@@ -193,7 +196,8 @@ the released recording itself (Granula Grace "Хмари").
 
 `song_kinds.py` — `songs.kind` (migration 0014, `'full_album'` = a whole album in one recording),
 written only by `set_song_kind()`; `songs_for_entry()` is the rule every song matcher applies so
-a track never matches the full album of its name. Details: `docs/data-model.md`,
+a track never matches the full album of its name, and an entry said to be a full album
+(`full_album=True`) only full albums (King Diamond's "Voodoo" was joined to its title track). Details: `docs/data-model.md`,
 `docs/agent-notes/normalization-and-matching.md`. Filled by Fill missing data
 → "Genres" (`utils/ui/genre_review.py`: a version takes its original's genres first, unasked; then the `get_genre()` discovery kind through
 `discoveries_manager.discover_genre()` - MusicBrainz first, song tags → album → artist, its song

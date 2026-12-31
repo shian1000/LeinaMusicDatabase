@@ -147,6 +147,15 @@ def _cached_for_input(cached: dict, artist: str, title: str, threshold: float) -
     return result
 
 
+def _changed_unasked(cached: dict) -> bool:
+    """Whether a cached answer changes the title and is from before
+    2026-12-31, when the first recording found was taken though another had
+    the very title asked ("Cycki, Kebab, Amarena" became a concert's "...
+    Amareną"): asked once more."""
+    return bool(cached.get("found")) and not cached.get("exact_title_first") and (
+        (cached.get("corrected_title") or "").casefold() != (cached.get("input_title") or "").casefold())
+
+
 MUSICBRAINZ_UNREACHABLE = "MusicBrainz couldn't be reached"
 
 
@@ -170,7 +179,7 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
     from utils.common.normalizer import normalize as central_normalize
 
     cached = spellcheck_cache.get(artist, title)
-    if cached is not None:
+    if cached is not None and not _changed_unasked(cached):
         MBStats.cache_hits += 1
         result = _cached_for_input(cached, artist, title, threshold)
         mlog(f"[Spell check] cache hit: '{artist}' - '{title}' -> {_spellcheck_outcome(result)}", 1)
@@ -226,12 +235,16 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
         failed = failed or recordings is None
         slog(f"Fallback results count: {len(recordings or [])}")
 
-    best = recordings[0] if recordings else {}
-    mb_title = best.get("title", "")
-    try:
-        mb_artist = best["artist-credit"][0]["artist"]["name"]
-    except (KeyError, IndexError):
-        mb_artist = ""
+    def artist_of(recording) -> str:
+        try:
+            return recording["artist-credit"][0]["artist"]["name"]
+        except (KeyError, IndexError):
+            return ""
+
+    # One of the very title typed before the first: nothing to correct then
+    best = next((r for r in recordings or [] if r.get("title", "").strip().casefold() == title.strip().casefold()
+                 and normalized_similarity(artist, artist_of(r)) >= threshold), recordings[0] if recordings else {})
+    mb_title, mb_artist = best.get("title", ""), artist_of(best)
     title_sim = normalized_similarity(title, mb_title)
     artist_sim = normalized_similarity(artist, mb_artist)
 
@@ -295,6 +308,7 @@ def check_spelling(artist: str, title: str, threshold: float = 0.8) -> dict:
         "mb_title": mb_title,
         "title_similarity": round(title_sim, 2),
         "artist_similarity": round(artist_sim, 2),
+        "exact_title_first": True,  # _changed_unasked()
         "found": True,
     }
     

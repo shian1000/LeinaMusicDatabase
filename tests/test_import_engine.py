@@ -23,6 +23,7 @@ sys.path.insert(0, str(repo_root / "src"))
 from config.constants import SONG_KIND_FULL_ALBUM
 from utils.database import database_sessions
 from utils.database.datatables import Artist, Base, Song
+from utils.common.song_entry import SongEntry
 from utils.discoveries import import_engine as ie
 
 
@@ -285,6 +286,7 @@ def test_a_song_of_a_deferred_artist_can_still_be_a_similar_song(env):
     ("Talk Talk", "Small Talk"),
     ("Yakuza OST", "Yakuza 0 OST"),
     ("M.I.A.", "Mia"), ("R.E.M.", "Rem"),
+    ("Obongjayar", "Obogjayar"), ("Dawid Podsiadło", "Dawid Podstiadlo"),  # a search for the whole name finds none
 ])
 @pytest.mark.parametrize("answer", [True, False])
 def test_an_only_similar_artist_is_asked_about(env, name, stored, answer):
@@ -1057,3 +1059,98 @@ def test_a_joined_synonym_that_may_be_one_artists_name_is_that_artist(env, name,
         _artist(env["session"], other)
     [song] = ie.run_import_batch([_entry(credit, "Nowa piosenka")])
     assert song.artist.name == name
+
+
+# ==================== another recording of the very title ====================
+
+def test_a_full_album_is_never_its_title_track(env):
+    # King Diamond's "Voodoo", 62 min, was taken for the song "Voodoo" (2026-12-30)
+    session = env["session"]
+    _artist(session, "King Diamond", "Voodoo")
+
+    [album] = ie.run_import_batch([_entry("King Diamond", "Voodoo", full_album=True, duration_s=3720)])
+
+    assert (album.title, album.kind) == ("Voodoo", SONG_KIND_FULL_ALBUM)
+    assert session.query(Song).count() == 2 and env["questions"] == []
+
+
+def _stored_with_length(session, seconds):
+    from utils.database.datatables import YoutubeVideoDuration
+    jawala = _artist(session, "Äl Jawala")
+    song = Song(title="Wake Up", artist=jawala, youtube_video_id="old00000000")
+    session.add_all([song, YoutubeVideoDuration(video_id="old00000000", duration_s=seconds)])
+    session.commit()
+    return song
+
+
+@pytest.mark.parametrize("use_it, songs", [(True, 1), (False, 2)])
+def test_a_recording_of_a_far_length_is_asked_about(env, monkeypatch, use_it, songs):
+    # #2037 "Wake Up" (185 s) silently got the video of the 2022 one, 334 s (2026-12-30)
+    session = env["session"]
+    song = _stored_with_length(session, 185)
+    asked = {}
+    monkeypatch.setattr(ie, "ask_yes_no", lambda question, **kw: asked.update(kw) or use_it)
+
+    added = ie.run_import_batch([_entry("Äl Jawala", "Wake Up", duration_s=334, youtube_video_id="jtCs34_4PtY")])
+
+    assert asked["facts"]["maybe_another_recording"] and "it lasts 185 s, this one 334 s" in asked["about"]
+    assert session.query(Song).count() == songs and len(added) == songs - 1
+    assert song.youtube_video_id == "old00000000"
+
+
+def test_a_recording_of_a_near_length_is_the_song_unasked(env):
+    session = env["session"]
+    _stored_with_length(session, 185)
+
+    assert ie.run_import_batch([_entry("Äl Jawala", "Wake Up", duration_s=240)]) == []
+    assert env["questions"] == []
+
+
+def test_unattended_another_recording_is_kept_apart_whatever_the_rule(env, monkeypatch):
+    from utils.common import automation_settings
+    from utils.ui import prompts
+    session = env["session"]
+    _stored_with_length(session, 185)
+    monkeypatch.setattr(ie, "ask_yes_no", prompts.ask_yes_no)
+    monkeypatch.setattr(prompts, "rule_on", lambda rule: True)
+    monkeypatch.setattr(automation_settings, "user_rules", lambda: [
+        {"name": "same", "question": "import_existing_song", "on": True,
+         "conditions": [{"fact": "same_when_normalized", "op": "is", "value": True}]}])
+
+    with prompts.unattended():
+        assert len(ie.run_import_batch([_entry("Äl Jawala", "Wake Up", duration_s=334)])) == 1
+
+
+def test_a_song_typed_to_be_added_asks_before_giving_one_a_second_video(env):
+    # Black Kids: the album version's video was tied to the EP's recording, 7 s apart (2026-12-31)
+    session = env["session"]
+    _stored_with_length(session, 185)
+    entry = _request_entry("Äl Jawala", "Wake Up", "Wake Up", youtube_video_id="new00000000")
+    entry.typed = True
+    env["answers"][:] = [False]
+
+    assert len(ie.run_import_batch([entry])) == 1
+
+
+def test_names_a_letter_apart_are_alike_only_when_long_and_with_the_same_number():
+    assert ie._one_letter_apart("Obongjayar", "Obogjayar")
+    assert not ie._one_letter_apart("Geezer", "Weezer")
+    assert not ie._one_letter_apart("Tekken 2 OST", "Tekken 5 OST")
+    assert not ie._one_letter_apart("Björk Band", "Bjork Band")  # one name already
+
+
+def test_an_entry_naming_its_artist_is_never_given_another_of_that_name(env):
+    # The American "Scandal" went to the Japanese "SCANDAL", unasked (2026-12-30)
+    session = env["session"]
+    japanese = _artist(session, "SCANDAL", "Shunkan Sentimental")
+    entries = [SongEntry(_entry("Scandal", title)) for title in ("The Warrior", "Goodbye to You")]
+    for entry in entries:
+        entry.artist_id = ie.NEW_ARTIST
+
+    added = ie.run_import_batch(entries)
+
+    assert len({song.artist_id for song in added}) == 1 and added[0].artist is not japanese
+    known = SongEntry(_entry("Scandal", "Hands Tied"))
+    known.artist_id = added[0].artist_id
+    [third] = ie.run_import_batch([known])
+    assert third.artist is added[0].artist and env["questions"] == []

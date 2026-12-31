@@ -70,6 +70,11 @@ from utils.discoveries.import_engine import create_song_entry, find_existing_son
     ("Song (Rough Mix)", ("Song", "other", "Rough Mix")),
     ("Song (Rough)", ("Song", "other", "Rough")),
     ("Song (Studio Sessions)", ("Song", "live", "Studio Sessions")),
+    # 2026-12-31
+    ("Get Back (Deepshader's Reconstruction)", ("Get Back", "remix", "Deepshader's Reconstruction")),
+    ("Rattle (High Tone)", ("Rattle", "remix", "High Tone")),
+    ("Plastic Love (Night Tempo 100% Pure Remastered)", ("Plastic Love", "remix", "Night Tempo 100% Pure Remastered")),
+    ("Visions of Gideon (8D audio & rain sounds)", ("Visions of Gideon", "other", "8D audio & rain sounds")),
 ])
 def test_read_version(title, expected):
     reading = read_version(title)

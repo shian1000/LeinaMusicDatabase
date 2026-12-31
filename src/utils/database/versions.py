@@ -20,7 +20,7 @@ import re
 
 from config.constants import VERSION_KINDS, VERSION_REMIX
 from utils.common.normalizer import and_word_key, normalize
-from utils.common.version_names import read_version
+from utils.common.version_names import read_version, without_version_label
 from utils.database.datatables import Song
 from utils.database.song_kinds import looks_like_full_album, sure_version
 
@@ -97,7 +97,8 @@ def find_file_versions(session, file_names: dict, skip_ids=frozenset()) -> list[
 def set_version(songs: list[Song], kind: str | None, label: str | None = None, original: Song | None = None) -> None:
     """Mark the songs as versions of `kind` (None: not a version - label and
     original go too), shown with `label` (None: the kind's own), of `original`
-    (an original's version points at the original itself). ValueError, with
+    (an original's version points at the original itself); a title still
+    saying `label` loses it, or it would be shown twice. ValueError, with
     nothing changed, for an unknown kind or a song as its own original. The
     caller commits."""
     if kind is not None and kind not in VERSION_KINDS:
@@ -109,6 +110,8 @@ def set_version(songs: list[Song], kind: str | None, label: str | None = None, o
     for song in songs:
         song.version_kind = kind
         song.version_label = (label or None) if kind else None
+        if kind:
+            song.title = without_version_label(song.title, label)
         song.version_of = original.id if kind and original is not None else None
 
 

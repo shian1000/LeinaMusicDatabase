@@ -117,6 +117,7 @@ def _years(monkeypatch, songs, result, ticks=None, typed=""):
     monkeypatch.setattr(module, "artist_match_synonyms", lambda artist: [])
     monkeypatch.setattr(module, "cyrillic_search_variant", lambda *a: None)
     monkeypatch.setattr(module, "_finish", lambda touched: None)
+    monkeypatch.setattr(module, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(module, "discover_release_year_result",
                         lambda artist, query, single, modules, synonyms, **kw: calls.append(kw) or (
                             result(query) if callable(result) else result))
@@ -228,8 +229,9 @@ def _albums(monkeypatch, songs, match, ticks=(), swapped=False, asked=None):
     monkeypatch.setattr(module, "listed_works", lambda session: set())
     monkeypatch.setattr(module, "load_discovery_modules", lambda: [])
     monkeypatch.setattr(module, "AlbumTrackCache", lambda songs: None)
+    monkeypatch.setattr(module, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(module, "discover_album",
-                        lambda song, modules, cache=None: match(song) if callable(match) else match)
+                        lambda song, modules, cache=None, hints=None: match(song) if callable(match) else match)
     monkeypatch.setattr(module, "_save_album_details", lambda saved, modules=(): details.extend(saved))
 
     def checkbox(message, choices):

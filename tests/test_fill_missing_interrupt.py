@@ -41,12 +41,13 @@ def test_albums_found_before_ctrl_c_are_saved(monkeypatch):
     monkeypatch.setattr(module, "load_discovery_modules", lambda: [])
     answers = iter(["Album One"])
 
-    def discover(song, modules, cache=None):
+    def discover(song, modules, cache=None, hints=None):
         try:
             return SimpleNamespace(album=next(answers), track_number=None, disc_number=None)
         except StopIteration:
             raise KeyboardInterrupt
 
+    monkeypatch.setattr(module, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(module, "discover_album", discover)
 
     module.fill_missing_albums()
@@ -74,6 +75,7 @@ def test_years_found_before_ctrl_c_are_saved(monkeypatch):
         except StopIteration:
             raise KeyboardInterrupt
 
+    monkeypatch.setattr(module, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(module, "discover_release_year_result", discover)
 
     module.fill_missing_years()
@@ -104,6 +106,7 @@ def test_a_title_year_is_offered_when_no_module_finds_one(monkeypatch, capsys):
     monkeypatch.setattr(module, "_check_stored_years",  # the whole catalog's step only
                         lambda room, skip: (_ for _ in ()).throw(AssertionError("stored years checked")))
     found = {"Found": SimpleNamespace(year=1999, needs_review=False, source_url=None, unchecked=False)}
+    monkeypatch.setattr(module, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(module, "discover_release_year_result", lambda artist, query, *a, **k: found.get(query))
     shown = []
     monkeypatch.setattr(questionary, "checkbox",
@@ -139,6 +142,7 @@ def test_a_version_naming_its_year_is_offered_that_year_not_looked_up(monkeypatc
     monkeypatch.setattr(module, "cyrillic_search_variant", lambda *a: None)
     monkeypatch.setattr(module, "_finish", lambda touched: None)
     looked_up = []
+    monkeypatch.setattr(module, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(module, "discover_release_year_result", lambda artist, query, *a, **k: looked_up.append(
         query) or SimpleNamespace(year=2017, needs_review=False, source_url=None, unchecked=False))
     shown = []

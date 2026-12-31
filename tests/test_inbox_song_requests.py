@@ -999,7 +999,7 @@ def test_a_stylised_spelling_of_the_channel_name_is_offered_as_the_artist(env, m
     assert case.suggested == ("Šventinis bankuchenas", "Vãsaraš atostogaš")
     assert case.suggested_from == rd.SUGGESTED_FROM_CHANNEL_SPELLING
     assert case.pending  # a suggestion only, nothing settled by it
-    assert rr.song_case_json(case)["looks_like"] == [{"artist": "Šventinis bankuchenas",
+    assert rr.song_case_json(env["session"], case)["looks_like"] == [{"artist": "Šventinis bankuchenas",
                                                       "title": "Vãsaraš atostogaš"}]
     assert review._song_request_choices(case)[0].value == (
         review._ADD_SUGGESTED, ("Šventinis bankuchenas", "Vãsaraš atostogaš"))
@@ -2776,7 +2776,7 @@ def test_a_known_artist_split_out_of_a_title_musicbrainz_has_as_asked_isnt_prese
     assert review._song_request_choices(case)[0].value == review._ADD
     options = rr.song_request_options(case)
     assert options[0]["key"] == "add"
-    assert rr.song_case_json(case)["looks_like_doubt"] == case.reading_doubt
+    assert rr.song_case_json(env["session"], case)["looks_like_doubt"] == case.reading_doubt
 
 
 def test_a_known_artist_ending_an_uploaders_title_stays_preselected(env, monkeypatch):
@@ -4058,3 +4058,53 @@ def test_a_works_song_with_a_bracket_more_is_only_offered(env, title, settled):
 
     assert (case.existing or case.possible[0]).id == song.id
     assert case.pending is not settled and bool(case.possible_doubt) is not settled
+
+
+# ==================== readings of 2026-12-31 (YouTube playlist import, batches 13-15) ====================
+
+def test_a_topic_channels_artist_is_no_uploader_and_no_word_of_the_title(env):
+    _add(env["session"], "Carly Rae Jepsen", "Hurt So Good")
+    _add(env["session"], "Genie", "Lamp")
+    env["videos"]["topicVid001"] = {"title": "Hurt So Good (feat. Eiren)", "channel": "Eric Brown - Topic"}
+    env["videos"]["topicVid002"] = {"title": "Dream Genie", "channel": "Lightning Bolt - Topic"}
+
+    rc._api_infos.update(env["videos"])
+    jepsen, dream = _real_review_cases(env, [
+        {"title": "Hurt So Good (feat. Eiren)", "artist": "Eric Brown", "youtube_video_id": "topicVid001"},
+        {"title": "Dream Genie", "artist": "Lightning Bolt", "youtube_video_id": "topicVid002"}], fetch=True)
+
+    assert jepsen.possible[0].artist.name == "Carly Rae Jepsen" and "Eric Brown - Topic" in jepsen.possible_doubt
+    assert dream.suggestions == []
+
+
+def test_a_channel_with_a_word_more_is_no_spelling_of_the_artist(env, monkeypatch):
+    [case] = _channel_review_cases(env, monkeypatch, [
+        {"title": "Io sono il viaggio", "artist": "CAPAREZZA", "youtube_video_id": "capaVideo01"}],
+        {"capaVideo01": "telecaparezza"})
+    assert case.suggested is None
+
+
+@pytest.mark.parametrize("stored, asked, sure", [
+    (("Vidana", "Groza", {}), ("Vidana", "Groza, Live Session"), False),
+    (("Eddie Japan", "Albert", {}), ("Eddie Japan", "Albert Promo"), True),
+    (("Jaques Le Noir", "Turn Off the Light", {"version_kind": "remix", "version_label": "Sandro Marini Remix"}),
+     ("Nostromo House Music", "Turn Off The Light (Marini Remix)"), True),
+    (("Łona", "Ą, ę", {}), ("Łona", "ĄĘ"), True),
+])
+def test_a_song_the_database_has_is_offered(env, stored, asked, sure):
+    artist, title, fields = stored
+    song = _add(env["session"], artist, title)
+    for name, value in fields.items():
+        setattr(song, name, value)
+    env["session"].commit()
+    [case] = _real_review_cases(env, [{"artist": asked[0], "title": asked[1]}])
+    assert case.possible is not None and case.possible[0].id == song.id
+    assert (case.possible_doubt is None) is sure
+
+
+def test_another_remixers_version_isnt_offered(env):
+    song = _add(env["session"], "Jaques Le Noir", "Turn Off the Light")
+    song.version_kind, song.version_label = "remix", "Marini Remix"
+    env["session"].commit()
+    [case] = _real_review_cases(env, [{"artist": "Some House Channel", "title": "Turn Off The Light (Oakenfold Remix)"}])
+    assert case.possible is None

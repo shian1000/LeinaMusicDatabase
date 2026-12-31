@@ -15,6 +15,7 @@ from utils.discoveries.discoveries_manager import (
     discover_album_after_swap,
     enabled_module_ids,
     load_discovery_modules,
+    recording_hints,
     year_after_the_song,
 )
 from utils.ui.album_guess_review import review_album_guesses, review_cover_albums
@@ -24,14 +25,23 @@ from utils.database.soundtrack_albums import guess_soundtrack_album, known_sound
 from utils.database.fetch_data_settings import load_max_songs_per_fetch
 from config.constants import SINGLES_ALBUM
 from utils.discoveries.discovery_settings import YEARS
+from utils.common.normalizer import compare
 from utils.common.output import RESET, YELLOW, warn
 
 def _set_track_position(song, match):
     """The song's place on the album just found, unless it has one already
     (songs.track_number / disc_number, migration 0007). Not on "Singles",
-    which is no album."""
+    which is no album, nor a place another song of the artist has there:
+    editions swap titles (KSU's "Moje Bieszczady" and "... II" both got 1)."""
     if (match is None or match.track_number is None or match.album == SINGLES_ALBUM
             or getattr(song, "track_number", None) is not None):
+        return
+    place = match.track_number, match.disc_number or 1
+    twin = next((other for other in getattr(song.artist, "songs", None) or [] if other is not song
+                 and (other.track_number, other.disc_number or 1) == place and compare(other.album, match.album)), None)
+    if twin is not None:
+        warn(f"{song.artist.name} - {song.title}: track {match.track_number} of {match.album} is #{twin.id} "
+             f"{twin.title} already - left without a number")
         return
     song.track_number = match.track_number
     if match.disc_number is not None and getattr(song, "disc_number", None) is None:
@@ -141,6 +151,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
     try:
         discovery_modules = load_discovery_modules()
         album_cache = AlbumTrackCache(songs_objects)
+        hints = recording_hints(songs_objects)
 
         for song in songs_objects:
             if stop_requested():  # the automation: its time is up, or the app waits
@@ -150,7 +161,7 @@ def fill_missing_albums(songs: list | None = None, entries: dict | None = None):
             print()
             print(f"Checking for {YELLOW}{label}{RESET}")
             found[id(song)] = (song, None, None)
-            match = discover_album(song, discovery_modules, album_cache)
+            match = discover_album(song, discovery_modules, album_cache, hints)
             if getattr(match, "unchecked", False):
                 last = any(song is other for other in again)
                 print(f"MusicBrainz didn't answer about {YELLOW}{label}{RESET} - looked up again "

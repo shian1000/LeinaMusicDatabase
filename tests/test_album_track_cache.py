@@ -35,7 +35,7 @@ def no_side_lookups(monkeypatch):
     monkeypatch.setattr(dm, "artist_match_synonyms", lambda artist: artist.synonyms)
     monkeypatch.setattr(dm, "song_all_artists", lambda song: [song.artist])
     monkeypatch.setattr(dm, "song_main_artists", lambda song: [song.artist])
-    monkeypatch.setattr(dm, "album_from_stored_youtube_link", lambda song, credited=None: None)
+    monkeypatch.setattr(dm, "album_from_stored_youtube_link", lambda song, credited=None, named=None: None)
 
 
 def _artist(name="Serial Experiments Lain", synonyms="Serial Experiments", artist_id=1):
@@ -184,9 +184,9 @@ def test_a_modules_unbelievable_track_number_is_dropped():
 def test_the_track_position_is_saved_only_where_the_song_has_none():
     module = importlib.import_module(
         "menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_albums")
-    empty = SimpleNamespace(track_number=None, disc_number=None)
-    numbered = SimpleNamespace(track_number=5, disc_number=None)
-    unknown_place = SimpleNamespace(track_number=None, disc_number=None)
+    empty = SimpleNamespace(artist=None, track_number=None, disc_number=None)
+    numbered = SimpleNamespace(artist=None, track_number=5, disc_number=None)
+    unknown_place = SimpleNamespace(artist=None, track_number=None, disc_number=None)
 
     module._set_track_position(empty, dm.AlbumMatch(LAIN, 3, 2))
     module._set_track_position(numbered, dm.AlbumMatch(LAIN, 3, 2))
@@ -196,3 +196,18 @@ def test_the_track_position_is_saved_only_where_the_song_has_none():
     assert (empty.track_number, empty.disc_number) == (3, 2)
     assert (numbered.track_number, numbered.disc_number) == (5, None)  # a hand-set number stays
     assert (unknown_place.track_number, unknown_place.disc_number) == (None, None)
+
+
+def test_a_place_another_song_of_the_album_has_is_left_empty(capsys):
+    fill_albums = importlib.import_module(
+        "menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data.fill_missing_albums")
+    # KSU's "Moje Bieszczady" and "Moje Bieszczady II" both got track 1 (2026-12-30)
+    artist = SimpleNamespace(name="KSU")
+    first, second = (SimpleNamespace(id=i, title=title, artist=artist, album="Moje Bieszczady", track_number=number,
+                                     disc_number=None)
+                     for i, title, number in ((1, "Moje Bieszczady II", 1), (2, "Moje Bieszczady", None)))
+    artist.songs = [first, second]
+    fill_albums._set_track_position(second, dm.AlbumMatch("Moje Bieszczady", 1))
+    assert second.track_number is None and "#1 Moje Bieszczady II" in capsys.readouterr().out
+    fill_albums._set_track_position(second, dm.AlbumMatch("Moje Bieszczady", 13))
+    assert second.track_number == 13

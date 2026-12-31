@@ -328,6 +328,7 @@ def run_fill(monkeypatch, session):
         monkeypatch.setattr(fill_albums, "close_global_driver", lambda: None)
         monkeypatch.setattr(fill_albums, "load_max_songs_per_fetch", lambda: 100)
         monkeypatch.setattr(fill_albums, "load_discovery_modules", lambda: [])
+        monkeypatch.setattr(fill_albums, "recording_hints", lambda *a, **k: {})
         monkeypatch.setattr(fill_albums, "discover_album", lambda *a: None)
         monkeypatch.setattr(fill_albums, "submit_global_database_session", lambda: None)
         monkeypatch.setattr(fill_albums, "require_global_database_sessions", lambda: (session, None))

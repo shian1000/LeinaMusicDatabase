@@ -252,6 +252,7 @@ def test_a_requested_songs_bracket_naming_the_album_found_leaves_its_title(sessi
         session.flush()
     for name, value in (("close_global_driver", lambda: None), ("load_max_songs_per_fetch", lambda: 100),
                         ("load_discovery_modules", lambda: []), ("submit_global_database_session", lambda: None),
+                        ("recording_hints", lambda *a: {}),
                         ("discover_album", lambda *a: dm.AlbumMatch("Empathy")),
                         ("ask_yes_no", lambda question: False),
                         ("edit_db_entry", lambda song, category, value: setattr(song, category, value))):

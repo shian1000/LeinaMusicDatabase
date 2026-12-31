@@ -229,6 +229,16 @@ swaps away. A title running on 3+ words past the song's is pre-selected only whe
 (`UPLOAD_TAIL_WORDS`) or the song's version label, else doubted (`_title_tail()`): "Звезда" for "Звезда по имени
 Солнце". Most such tails are harmless ("- Pokémon HeartGold/SoulSilver", "by Scott Joplin"), so the song is still offered.
 
+Rules of 2026-12-31 (515 requests of the playlist import read again on a copy without the songs they added: 6 better, none worse):
+- a video on the "- Topic" / VEVO channel of the request's artist (`on_own_channel()`) makes that artist a performer: a
+  known artist's name guessed inside the title is no reading ("Dream Genie" by Lightning Bolt), and another artist's song
+  found by its title alone is only offered (Eric Brown's "Hurt So Good" was pre-selected as Carly Rae Jepsen's);
+- a channel named with letters more than the artist ("telecaparezza" / CAPAREZZA) is no spelling of the name;
+- a remix is offered by its title and the names in its label, whoever is asked for (`_version_of_title()`);
+- a title one or two upload words longer ("Albert Promo") is the song's; "ĄĘ" is the same artist's "Ą, ę", undoubted;
+- ", Live Session" is a version marker as " - Live Session" is.
+A plain title still isn't offered the artist's only remix of it (owner's rule).
+
 **A title naming no song** ("Official Soundtrack", "OST": `song_request_case.is_generic_title()`) with a video: the
 video decides, never the names - in the case's key (`case_key()`, "song:<names>|<video>"), in the rows of
 `rejected_song_requests` / `settled_song_requests` (`request_keys()`) and in the search for the song. Leina Radio has

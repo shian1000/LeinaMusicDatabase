@@ -112,6 +112,7 @@ def run_fill(session, monkeypatch):
         monkeypatch.setattr(fill_albums, "close_global_driver", lambda: None)
         monkeypatch.setattr(fill_albums, "load_max_songs_per_fetch", lambda: 100)
         monkeypatch.setattr(fill_albums, "load_discovery_modules", lambda: [])
+        monkeypatch.setattr(fill_albums, "recording_hints", lambda *a, **k: {})
         monkeypatch.setattr(fill_albums, "discover_album",
                             lambda *a: dm.AlbumMatch(GUESS, needs_review=True))
         monkeypatch.setattr(fill_albums, "submit_global_database_session", lambda: None)
@@ -316,6 +317,7 @@ def test_a_song_musicbrainz_didnt_answer_about_is_looked_up_again_at_the_end(ses
         unchecked = song is never or asked.count(song.title) == 1
         return dm.AlbumMatch(GUESS, needs_review=unchecked, unchecked=unchecked)
     run_fill([], [])
+    monkeypatch.setattr(fill_albums, "recording_hints", lambda *a, **k: {})
     monkeypatch.setattr(fill_albums, "discover_album", discover)
 
     fill_albums.fill_missing_albums([later, never])
@@ -335,3 +337,46 @@ def test_a_promo_samplers_album_is_refused(session):
     match = dm.discover_album(_song(session, "What Is Love", "Haddaway"),
                               _found("Promo Only: Mainstream Club, July 1993"))
     assert match is None
+
+
+# ==================== the recording's length and its video's album (2026-12-31) ====================
+
+def _described(title, artist, album):
+    return {"description": f"Provided to YouTube by Label\n\n{title} · {artist}\n\n{album}\n\n℗ 1981 Label"}
+
+
+def test_the_hints_are_the_songs_length_and_the_album_its_video_names(session):
+    songs = [_song(session, title, "Rush") for title in ("A Passage to Bangkok", "Limelight", "YYZ")]
+    for song, video in zip(songs, ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc")):
+        song.youtube_video_id = video
+    session.flush()
+    hints = dm.recording_hints(songs, {
+        "aaaaaaaaaaa": _described("A Passage to Bangkok", "Rush", "Exit Stage Left (Remastered 2015)"),
+        "bbbbbbbbbbb": {"description": "Official video of Limelight"}})
+
+    assert [hints[song.id].video_album for song in songs] == ["Exit Stage Left", "", None]
+    # Another song's description names no album of this one
+    assert dm.recording_hints(songs[:1], {"aaaaaaaaaaa": _described("Tom Sawyer", "Rush", "Moving Pictures")})[
+        songs[0].id].video_album == ""
+
+
+@pytest.mark.parametrize("length, hint, doubt", [
+    (51, dm.RecordingHints(223), "another recording"),
+    (211, dm.RecordingHints(194, "Nuda"), "video names, Nuda"),
+    (200, dm.RecordingHints(194, "Nuda"), None),
+    (211, dm.RecordingHints(194), None),
+    (211, dm.RecordingHints(194, "The Best Of Tilt"), None),
+])
+def test_an_album_of_another_recording_is_only_a_guess(session, length, hint, doubt):
+    song = _song(session, "Song")
+    match = dm.discover_album(song, _found("Przemoc", 1995, length_s=length), None, {song.id: hint})
+    assert match.needs_review is bool(doubt) and (doubt or "") in (match.doubt or "")
+
+
+def test_the_live_album_the_video_names_is_asked_about_before_another_modules_studio_one(session):
+    song = _song(session, "Bratec Kosi", "Cinkuši")
+    live = SimpleNamespace(get_album_name=lambda artist, title, video_album=None: DiscoveryResult(
+        album=video_album, matched_title=title, matched_artist=artist, release_kind="live"))
+    modules = [("musicbrainz", "MusicBrainz", live), *_modules(("spotify", _module("Špiritus sanctus")))]
+    match = dm.discover_album(song, modules, None, {song.id: dm.RecordingHints(None, "Uživancija!")})
+    assert (match.album, match.needs_review) == ("Uživancija!", True)

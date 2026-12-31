@@ -106,6 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--artist", required=True)
     add.add_argument("--title", required=True)
     add.add_argument("--youtube", help="its YouTube video (link or id)")
+    add.add_argument("--artist-id", help="whose song it is when several artists have the name: an artist's id, or "
+                                         "\"new\" for another artist of that name")
     add.add_argument("--kind", choices=("song", "full_album"))
     add.add_argument("--followups", help="a JSON file whose \"followups\" answer the import's questions")
     delete = sub.add_parser("delete")
@@ -204,7 +206,7 @@ def _dispatch(args) -> dict:
     if key == ("song", "remove-video"):
         return editing.song_remove_video(args.id, args.video)
     if key == ("song", "add"):
-        return editing.song_add(args.artist, args.title, args.youtube, args.kind, args.followups)
+        return editing.song_add(args.artist, args.title, args.youtube, args.kind, args.followups, args.artist_id)
     if key == ("song", "delete"):
         return editing.song_delete(args.id, args.requests, args.anyway)
     if key == ("album", "fill"):

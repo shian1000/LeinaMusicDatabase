@@ -32,6 +32,8 @@ from config.constants import (
     LYRICS_DURATION_TOLERANCE_S,
     MIN_PLAUSIBLE_RELEASE_YEAR,
     MUSICBRAINZ_REISSUE_AFTER_YEARS,
+    MUSICBRAINZ_SAME_LENGTH_MAX_DIFF_S,
+    NO_VIDEO_SENTINEL,
     SINGLES_ALBUM,
     SPELLING_CHECK_THRESHOLD,
     VERSION_LIVE,
@@ -43,7 +45,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from utils.common.debug import flog, mlog, slog
-from utils.common.normalizer import composed, name_key, normalize
+from utils.common.normalizer import compare, composed, name_key, normalize
 from utils.database.song_artists import song_all_artists, song_main_artists
 from utils.database.latin_names import artist_match_synonyms, artist_synonyms, song_titles
 from utils.database.other_titles import other_titles
@@ -58,6 +60,7 @@ from config.constants import MULTI_ARTIST_MAIN_SEPARATOR
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Callable
+from sqlalchemy.orm import object_session
 import re
 
 def _discovery_modules_dir() -> Path:
@@ -277,7 +280,8 @@ class AlbumMatch:
     cover's album is saved unasked only with it, lookup_fits_version()).
     source: the module's id (None for a fallback). doubt: why the manager
     made it one to review (_doubt()). year_held: its year was held against
-    the song's first release already (year_after_the_song()). unchecked:
+    the song's first release already (year_after_the_song()). length_s: the
+    matched recording's. unchecked:
     MusicBrainz didn't answer that, or its own album lookup (`album` is ""
     then): nothing to save, the song is looked up again."""
     album: str
@@ -294,7 +298,46 @@ class AlbumMatch:
     matched_artist: str | None = None
     doubt: str | None = None
     year_held: bool = False
+    length_s: int | None = None
     unchecked: bool = False
+
+
+@dataclass
+class RecordingHints:
+    """What tells the song's recording from others of its title:
+    duration_s: its video's or file's length; video_album: the album its
+    video's description names ("Provided to YouTube by ..."), "" when the
+    description, read, names none, None when it wasn't read."""
+    duration_s: int | None = None
+    video_album: str | None = None
+
+
+def recording_hints(songs, details: dict | None = None) -> dict:
+    """{song id: RecordingHints} of the songs about to be looked up. Asks the
+    YouTube Data API at most two requests per 50 songs - the videos'
+    descriptions and the lengths music.db has none of -, nothing without a
+    key. `details`: the descriptions, when already read."""
+    from utils.database.lyrics_store import song_durations
+    from utils.database.video_durations import video_durations
+    from utils.youtube.import_from_playlist import topic_description_album
+    from utils.youtube.manage_youtube_playlists import videos_exist_via_api
+
+    session = object_session(songs[0])
+    ids = list({s.youtube_video_id for s in songs if s.youtube_video_id and s.youtube_video_id != NO_VIDEO_SENTINEL})
+    if details is None:
+        details = {}
+        if ids:
+            videos_exist_via_api(ids, details=details)
+            video_durations(session, ids, commit=False)
+    lengths = song_durations(session, songs)
+
+    def album(song) -> str | None:
+        if song.youtube_video_id not in details:
+            return None
+        title, named = topic_description_album(details[song.youtube_video_id].get("description")) or ("", "")
+        return without_edition(named) if named and title_resembles(song.title, title) else ""
+    # A full album's length is no track's
+    return {song.id: RecordingHints(None if song.kind else lengths.get(song.id), album(song)) for song in songs}
 
 
 def _call_module(module, module_id: str, module_name: str, artist: str, title: str,
@@ -309,18 +352,25 @@ def _call_module(module, module_id: str, module_name: str, artist: str, title: s
     return match.album or None if match else None
 
 
+def _taken_by(function, extra: dict) -> dict:
+    """Those of `extra` that say something and that `function` has a parameter for."""
+    taken = inspect.signature(function).parameters
+    return {name: value for name, value in extra.items() if value and name in taken}
+
+
 def _call_module_match(module, module_id: str, module_name: str, artist: str, title: str,
-                       credited_artists: list[str] | None = None, with_artists=()) -> AlbumMatch | None:
+                       credited_artists: list[str] | None = None, with_artists=(),
+                       hints: RecordingHints | None = None) -> AlbumMatch | None:
     """_call_module() keeping what else the module reported (track position,
     tracklist loader). A module whose get_album_name() takes `with_artists`
-    gets the song's other main artists. A failure of MusicBrainz, whose album goes before the
+    gets the song's other main artists, one taking `duration_s` /
+    `video_album` the recording's `hints`. A failure of MusicBrainz, whose album goes before the
     others' and whom they are held against, is an `unchecked` match."""
     artist, title = composed(artist), composed(title)
     record_invocation(module_id)
     try:
-        others = ({"with_artists": with_artists} if with_artists
-                  and "with_artists" in inspect.signature(module.get_album_name).parameters else {})
-        result = module.get_album_name(artist, title, **others)
+        result = module.get_album_name(artist, title, **_taken_by(module.get_album_name, {
+            "with_artists": with_artists, **(vars(hints) if hints else {})}))
     except Exception as e:
         flog(f"[{module_name}] crashed while looking up '{artist} - {title}': {e}")
         print(f"{module_name} failed unexpectedly, skipping it for this song")
@@ -349,7 +399,8 @@ def _call_module_match(module, module_id: str, module_name: str, artist: str, ti
                       module_id,
                       result.matched_title if isinstance(result.matched_title, str) else None,
                       result.release_kind if isinstance(result.release_kind, str) else None,
-                      result.matched_artist if isinstance(result.matched_artist, str) else None)
+                      result.matched_artist if isinstance(result.matched_artist, str) else None,
+                      length_s=_positive_int(result.length_s))
 
 
 def _is_external_id(value) -> bool:
@@ -495,9 +546,11 @@ def _search_queries(artist: str, title: str, synonyms: list[str], multi_label: s
     return queries
 
 
-def _doubt(song, match: AlbumMatch, modules) -> str | None:
-    """Why an album found for `song` is only a guess, None when it isn't: a
-    live release for a song that is no version ("In the Flesh - Live"), or
+def _doubt(song, match: AlbumMatch, modules, hints: RecordingHints | None = None) -> str | None:
+    """Why an album found for `song` is only a guess, None when it isn't:
+    found by a recording of a length far from the song's (lengths_far_apart()),
+    or of another one while the song's video names another album;
+    a live release for a song that is no version ("In the Flesh - Live"), or
     one out long after the song (year_after_the_song(), one MusicBrainz
     request: "S&M", 1999, for "Enter Sandman", 1991; iTunes' "Furthermore",
     2024, for a 1987 single) - a reissue of the right album at best. Its year
@@ -506,6 +559,14 @@ def _doubt(song, match: AlbumMatch, modules) -> str | None:
     source not calling it an album ("40 Piosenek Danuty Rinn"), its year
     dropped too - not the song's own title or an album its artist has."""
     from utils.database.albums import artist_has_album
+    from utils.database.video_durations import lengths_far_apart
+    if hints and lengths_far_apart(match.length_s, hints.duration_s):
+        return f"of another recording, {match.length_s} s long (the song {hints.duration_s} s)"
+    # The video names another album, and the recording isn't as long as it
+    named = hints.video_album if hints else None
+    if (named and match.length_s and hints.duration_s and not compare(named, match.album) and not compare(named, song.title)
+            and abs(match.length_s - hints.duration_s) > MUSICBRAINZ_SAME_LENGTH_MAX_DIFF_S and not looks_like_compilation(named)):
+        return f"not the album the song's video names, {named}"
     if (match.album_type is None and looks_like_compilation(match.album) and not soundtrack_work(match.album)
             and normalize(match.album) != normalize(song.title) and not artist_has_album(song.artist.name, match.album)):
         match.year = None
@@ -533,12 +594,16 @@ def discover_album_name(song, modules):
     return match.album if match else None
 
 
-def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> AlbumMatch | None:
+def discover_album(song, modules, cache: AlbumTrackCache | None = None, hints: dict | None = None) -> AlbumMatch | None:
     """The song's album and its place there: from the run's tracklists
     (`cache`) when one already has it, else from the modules in order, then
     the last-resort fallbacks (those never know a place). MusicBrainz not
     answering ends it with an `unchecked` match: "Stayin' Alive" got
-    Spotify's "Staying Alive (OST)" while it was busy (2026-12-25)."""
+    Spotify's "Staying Alive (OST)" while it was busy (2026-12-25). `hints`:
+    recording_hints() of the run's songs; the album the song's own video names
+    ends the search even when in doubt - a live one, the video being that take."""
+    hint = hints.get(song.id) if hints else None
+    hint = hint or RecordingHints()
     if cache:
         cached = cache.lookup(song)
         if cached:
@@ -563,13 +628,13 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
         match = None
         for (artist, title), how in queries.items():
             mlog(f"Looking in {module_name} by {how}")
-            match = _call_module_match(module, module_id, module_name, artist, title, credited, with_artists)
+            match = _call_module_match(module, module_id, module_name, artist, title, credited, with_artists, hint)
             if match:
                 break
-        if match and not match.needs_review and not match.unchecked and (doubt := _doubt(song, match, modules)):
+        if match and not match.needs_review and not match.unchecked and (doubt := _doubt(song, match, modules, hint)):
             mlog(f"{module_name}: {match.album} is {doubt}, asking the other modules")
             match.needs_review, match.doubt = True, doubt
-        if match and match.unchecked:
+        if match and (match.unchecked or match.doubt and compare(match.album, hint.video_album)):
             return match
         if match and match.needs_review:
             unsure = unsure or match
@@ -578,7 +643,7 @@ def discover_album(song, modules, cache: AlbumTrackCache | None = None) -> Album
                 cache.remember(song, match)
             return match
 
-    album = album_from_stored_youtube_link(song, credited)
+    album = album_from_stored_youtube_link(song, credited, hint.video_album)
     if album:
         return AlbumMatch(album)
 
@@ -627,15 +692,19 @@ def discover_album_after_swap(song, modules) -> AlbumMatch | None:
     return None
 
 
-def album_from_stored_youtube_link(song, credited_artists: list[str] | None = None) -> str | None:
+def album_from_stored_youtube_link(song, credited_artists: list[str] | None = None,
+                                   named: str | None = None) -> str | None:
     """Album read off the song's own YouTube link (Song.youtube_video_id) when
     no fetcher found one - an official "Provided to YouTube" upload names it
     even for a release no service's search knows ("Злипні - Глюки" -> "Ґрунт").
     Last resort, since it costs a yt-dlp call; validated like a fetcher result,
     with the artist's synonyms as alternative names (the upload may credit
-    "Zlypni"). Not counted in the Statistics menu - it isn't a module."""
+    "Zlypni"). Not counted in the Statistics menu - it isn't a module. No
+    yt-dlp call when the description, read already (`named`), names none."""
     from utils.youtube.manage_youtube_playlists import get_video_album
 
+    if named == "":
+        return None
     found = get_video_album(getattr(song, "youtube_video_id", None))
     if not found:
         return None
@@ -707,21 +776,21 @@ def year_after_the_song(year: int | None, artist: str, title: str, modules, sour
 
 
 def _call_year_module(module, module_id: str, module_name: str, artist: str, query: str, is_single: bool,
-                      credited_artists: list[str] | None = None, songs=None) -> YearDiscoveryResult | None:
+                      credited_artists: list[str] | None = None, songs=None,
+                      duration_s: int | None = None) -> YearDiscoveryResult | None:
     """Run a module's get_release_year(), isolated from crashes and bad output.
     Mirrors _call_module(), but counted in the separate year stats file.
 
     A module whose get_release_year() takes a `songs` keyword also gets the
     Song rows being looked up (the single, or the album's songs), e.g. to
-    reuse a stored youtube_video_id. Everything else keeps the plain
+    reuse a stored youtube_video_id, one taking `duration_s` a single's
+    length. Everything else keeps the plain
     (artist, query, is_single) contract."""
     artist, query = composed(artist), composed(query)
     record_invocation(module_id, YEARS)
     try:
-        if songs and "songs" in inspect.signature(module.get_release_year).parameters:
-            result = module.get_release_year(artist, query, is_single, songs=songs)
-        else:
-            result = module.get_release_year(artist, query, is_single)
+        result = module.get_release_year(artist, query, is_single, **_taken_by(
+            module.get_release_year, {"songs": songs, "duration_s": duration_s}))
     except Exception as e:
         flog(f"[{module_name}] crashed while looking up release year for '{artist} - {query}': {e}")
         print(f"{module_name} failed unexpectedly, skipping it for this lookup")
@@ -737,7 +806,8 @@ def _call_year_module(module, module_id: str, module_name: str, artist: str, que
 def discover_release_year_result(artist: str, query: str, is_single: bool, modules,
                                  artist_synonyms: str | None = None, song=None,
                                  alt_script_query: str | None = None,
-                                 album_songs=None, held: bool = True) -> YearDiscoveryResult | None:
+                                 album_songs=None, held: bool = True,
+                                 hints: dict | None = None) -> YearDiscoveryResult | None:
     """Look up a release year for either an album (query = album title,
     is_single=False) or a standalone single (query = song title,
     is_single=True), trying each enabled year-capable module in order until
@@ -764,6 +834,7 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
     """
     credited, multi_label = _multi_artist_query(song) if song is not None else (None, None)
     songs = [song] if song is not None else album_songs
+    hint = hints.get(song.id) if hints and song is not None else None
     # The song a year is held against (year_after_the_song()): an album's first
     song_title = None if not held else songs[0].title if songs else (query if is_single else None)
     synonyms = split_synonyms(artist_synonyms)
@@ -778,7 +849,8 @@ def discover_release_year_result(artist: str, query: str, is_single: bool, modul
         result = None
         for (name, text), how in queries.items():
             mlog(f"Looking for release year in {module_name} by {how}")
-            result = _call_year_module(module, module_id, module_name, name, text, is_single, credited, songs)
+            result = _call_year_module(module, module_id, module_name, name, text, is_single, credited, songs,
+                                       hint.duration_s if hint else None)
             if result:
                 break
 

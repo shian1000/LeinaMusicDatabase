@@ -1335,3 +1335,102 @@ def test_the_first_appearance_is_looked_up_by_the_corrected_spelling(monkeypatch
     for lookup in (music_brainz_fetcher.first_appearance_year, get_album_name):
         with pytest.raises(music_brainz_fetcher.musicbrainzngs.WebServiceError):
             lookup("Neverne bebe", "Da Bog da lažem")
+
+
+# ==================== our recording's length and the album its video names (2026-12-31) ====================
+
+def _timed(title, seconds, *releases, first=None, comment=None):
+    recording = {**_yu_recording(title, list(releases), "Kat"), "length": str(seconds * 1000)}
+    return recording | ({"first-release-date": first} if first else {}) | ({"disambiguation": comment} if comment else {})
+
+
+def _answers(monkeypatch, by_release, others):
+    queries = []
+
+    def search(query, limit):
+        queries.append(query)
+        return {"recording-list": by_release if "release:" in query else others}
+    monkeypatch.setattr(music_brainz_fetcher.musicbrainzngs, "search_recordings", search)
+    return queries
+
+
+def test_the_album_of_a_recording_as_long_as_ours_comes_first():
+    # Berlin Manson: 223 s, and the album of a 51 s "first version" got it
+    short = _timed("Song", 51, _yu_release("Later", "2020", "rg-1"))
+    ours = _timed("Song", 220, _yu_release("Own", "2022", "rg-2"))
+    another = _timed("Song", 190, _yu_release("Earlier", "2021", "rg-3"))
+    pick = lambda hits, length: music_brainz_fetcher._pick_release_with_entry(hits, "Kat", "Song", length)[0]  # noqa: E731
+
+    assert pick([short, another, ours], 223) == "Own"
+    assert pick([short, another, ours], None) == "Later"
+    # A clip of no hit's length: as without one, but never the far one while another is left
+    assert pick([short, another, ours], 205) == "Earlier"
+    assert pick([short], 223) == "Later"
+    # "Song II" is another song, however long
+    assert pick([_timed("Song II", 223, _yu_release("Two", "2023", "rg-4")), another], 223) == "Earlier"
+
+
+def test_the_album_the_songs_video_names_wins_in_one_request(monkeypatch):
+    # Kat's "Wyrocznia", the live "38 Minutes of Life", got the studio "666"
+    live = _timed("Wyrocznia", 213, {**_yu_release("38 Minutes of Life", "1987", "rg-l"), "release-group": {
+        "id": "rg-l", "title": "38 Minutes of Life", "primary-type": "Album", "secondary-type-list": ["Live"]}},
+        comment="live, 1987")
+    studio = _timed("Wyrocznia", 280, _yu_release("666", "1986", "rg-s"))
+    queries = _answers(monkeypatch, [live], [studio])
+
+    result = get_album_name("Kat", "Wyrocznia", delay=0, duration_s=213, video_album="38 Minutes of Life")
+    assert (result.album, result.year, result.release_kind, result.length_s) == ("38 Minutes of Life", 1987, "live", 213)
+    assert len(queries) == 1
+
+    # Named as the song itself: a single's upload, nothing more is asked
+    queries.clear()
+    assert get_album_name("Kat", "Wyrocznia", delay=0, video_album="Wyrocznia").album == "666"
+    assert not any("release:" in query for query in queries)
+
+
+def test_a_compilation_the_video_names_is_no_album_and_a_later_edition_is_asked_for_its_first_date(monkeypatch):
+    best = _timed("Song", 200, {**_yu_release("The Collection", "1985", "rg-c"), "release-group": {
+        "id": "rg-c", "title": "The Collection", "primary-type": "Album", "secondary-type-list": ["Compilation"]}})
+    own = _timed("Song", 200, _yu_release("Own", "1985", "rg-o"))
+    _answers(monkeypatch, [best], [own])
+    assert get_album_name("Kat", "Song", delay=0, video_album="The Collection").album == "Own"
+
+    # Чайф's "Оранжевое настроение-II" (1996) is among the hits by its 2003 edition only
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    monkeypatch.setattr(music_brainz_fetcher, "_mb_json", lambda url, params: {
+        "first-release-date": "1996" if url.endswith("rg-2") else "2015"})
+    reissued = _timed("Song", 178, _yu_release("Mood II", "2003", "rg-2"), first="1996")
+    _answers(monkeypatch, [reissued], [own])
+    result = get_album_name("Kat", "Song", delay=0, duration_s=178, video_album="Mood-II")
+    assert (result.album, result.year) == ("Mood II", 1996)
+    anthology = _timed("Song", 178, _yu_release("Mood II", "2015", "rg-3"), first="1996")
+    _answers(monkeypatch, [anthology], [own])
+    assert get_album_name("Kat", "Song", delay=0, duration_s=178, video_album="Mood II").album == "Own"
+
+
+def test_a_recordings_own_first_date_dates_the_song(monkeypatch):
+    # Kat's "666" (1986): the hits have its 1993 and 2023 editions, the recording says 1986-05
+    monkeypatch.setattr(music_brainz_fetcher, "_group_first_years", {})
+    monkeypatch.setattr(music_brainz_fetcher, "_mb_json", lambda url, params: {"first-release-date": "1986-05"})
+    _answers(monkeypatch, [], [_timed("Czas zemsty", 290, _yu_release("666", "1993", "rg-666"), first="1986-05")])
+
+    result = get_album_name("Kat", "Czas zemsty", delay=0)
+    assert (result.album, result.year) == ("666", 1986)
+
+
+def test_musicbrainzngs_keeps_the_recordings_first_date():
+    from xml.etree import ElementTree
+    ns = "http://musicbrainz.org/ns/mmd-2.0#"
+    element = ElementTree.fromstring(f'<recording xmlns="{ns}" id="r"><title>Song</title>'
+                                     "<first-release-date>1986-05</first-release-date></recording>")
+    parsed = music_brainz_fetcher.musicbrainzngs.mbxml.parse_recording(element)
+    assert (parsed["title"], parsed["first-release-date"]) == ("Song", "1986-05")
+
+
+def test_a_singles_year_is_of_the_recording_as_long_as_ours(monkeypatch):
+    # Toadies' "Possum Kingdom": 1994, an earlier take (296 s) is on a 1992 tape
+    _answers(monkeypatch, [], [_timed("Song", 296, _yu_release("Velvet", "1992", "rg-v")),
+                               _timed("Song", 309, _yu_release("Rubberneck", "1994", "rg-r"))])
+
+    year = lambda length: music_brainz_fetcher.get_release_year("Kat", "Song", True, delay=0, duration_s=length).year  # noqa: E731
+    assert (year(None), year(308)) == (1992, 1994)

@@ -103,6 +103,8 @@ def test_an_entry_that_looks_like_an_album_tries_full_albums_first():
     assert sk.songs_for_entry([track, album, unmarked], "Migration (Full Album)") == [album, unmarked, track]
     # a long file may still be a mix kept as a song: the songs follow
     assert sk.songs_for_entry([track, album], "Migration", FULL_ALBUM_MIN_DURATION_S) == [album, track]
+    # answered as a full album: never a song, its title track least of all
+    assert sk.songs_for_entry([track, album], "Migration", full_album=True) == [album]
 
 
 def test_a_cover_matches_only_covers():

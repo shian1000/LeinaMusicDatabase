@@ -176,6 +176,7 @@ def _keys(case) -> list:
 # ==================== requests list ====================
 
 def test_list_gives_every_case_with_its_option_keys(env):
+    from agent_cli import request_review as rr
     env["suggestions"]["Dean Town Live"] = ("Vulfpeck", "Dean Town")
     _request(env["inbox"], dead=[(4601, "Chromatic", "dead0", "new0")], found=[(4602, "Losing Sleep", "found1")],
              fields=[(4601, "year", 2023, 2022)], songs=[("Vulfpeck", "Dean Town Live")])
@@ -196,7 +197,8 @@ def test_list_gives_every_case_with_its_option_keys(env):
     song = _case(result, "song:vulfpeck|dean town live")
     assert song["looks_like"] == [{"artist": "Vulfpeck", "title": "Dean Town"}]
     assert _keys(song) == ["add_as:0", "add", "correct", "reject", "skip"]
-    assert song["options"][0]["params"] == {"artist": "Vulfpeck", "title": "Dean Town"}
+    assert song["options"][0]["params"] == {"artist": "Vulfpeck", "title": "Dean Town",
+                                             "artist_id": rr._ARTIST_ID}
     # Nothing answered: the file stays, the database as it was
     assert _folder(env, pr.REVIEW) == [FILE]
     assert env["factory"]().get(Song, 4601).year == 2023
@@ -831,11 +833,11 @@ def test_song_add_goes_through_the_import(env, monkeypatch):
         return ie.ImportResult([song], {})
     monkeypatch.setattr(ie, "run_import_batch", adding_import)
     code, result = _run("song", "add", "--artist", "Cory Wong", "--title", "Golden", "--youtube", "goldenVid01",
-                        "--kind", "full_album")
+                        "--kind", "full_album", "--artist-id", "10")
     assert code == 0, result
     [entry] = entries_seen
-    assert (entry.artist, entry.title, entry.youtube_video_id, entry["full_album"]) == (
-        "Cory Wong", "Golden", "goldenVid01", True)
+    assert (entry.artist, entry.title, entry.youtube_video_id, entry["full_album"], entry.artist_id) == (
+        "Cory Wong", "Golden", "goldenVid01", True, 10)
     assert result["song_id"] == 900 and result["new_song"] and result["followups"] == []
     code, result = _run("song", "add", "--artist", "X", "--title", "Y", "--youtube", "goldenVid01")
     assert code == 1 and result["code"] == "in_use" and result["song"]["id"] == 900
@@ -1145,3 +1147,35 @@ def test_file_set_pins_a_library_file_which_the_next_index_keeps(env, monkeypatc
                          (("set", file_id, "song"), "bad_arguments")):
         code, result = _run("file", *argv)
         assert code == 1 and result["code"] == wanted
+
+
+def test_a_request_lists_the_artists_of_its_name_and_the_answer_says_which(env):
+    # Two "Hey": the answer couldn't tell which one, so the song was left out (2026-12-30)
+    with env["factory"]() as s:
+        s.add_all([Artist(id=20, name="Hey", songs=[Song(id=5000, title="Teksański")]), Artist(id=21, name="HEY")])
+        s.commit()
+    _request(env["inbox"], songs=[("Hey", "Moja i twoja nadzieja"), ("Hey", "[sic!]"), ("Hey", "Zazdrość")])
+    code, listed = _run("requests", "list")
+    cases = {case["request"]["title"]: case for case in listed["cases"]}
+    assert [(a["id"], a["songs"], a["some_songs"]) for a in cases["Zazdrość"]["artists_named"]] == [
+        (20, 1, ["Teksański"]), (21, 0, [])]
+
+    code, result = _answer(env, [
+        {"case_id": cases["Zazdrość"]["case_id"], "option": "add", "artist_id": 20},
+        {"case_id": cases["Moja i twoja nadzieja"]["case_id"], "option": "correct", "artist": "Hey",
+         "title": "Moja i twoja nadzieja", "artist_id": "new"},
+        {"case_id": cases["[sic!]"]["case_id"], "option": "add", "artist_id": 999}])
+    assert {entry.title: entry.artist_id for entry in env["imported"]} == {
+        "Zazdrość": 20, "Moja i twoja nadzieja": ie.NEW_ARTIST}
+    assert [item["code"] for item in result["results"] if item["status"] == "error"] == ["bad_answer"]
+
+
+def test_song_set_version_takes_the_given_label_out_of_the_title(env):
+    # "Jump (High Tone)" kept its marker in the title next to the label (2026-12-30)
+    with env["factory"]() as s:
+        s.get(Song, 4601).title = "Chromatic (Night Shift)"
+        s.commit()
+    code, result = _run("song", "set", 4601, "version", "other", "--label", "Night Shift")
+    assert code == 0, result
+    song = env["factory"]().get(Song, 4601)
+    assert (song.title, song.version_kind, song.version_label) == ("Chromatic", "other", "Night Shift")

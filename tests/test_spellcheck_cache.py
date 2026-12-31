@@ -144,3 +144,28 @@ def test_forget_not_found_drops_only_the_no_match_answers(cache):
     on_disk = json.loads(spellcheck_cache._CACHE_PATH.read_text())
     assert [value["found"] for value in on_disk.values()] == [True]
     assert spellcheck_cache.get("Rammstein", "Seemann") is None
+
+
+def _recording(title, artist="Nocny Kochanek"):
+    return {"title": title, "score": 100, "artist-credit": [{"artist": {"name": artist}}]}
+
+
+def test_a_recording_of_the_very_title_typed_comes_before_the_first(cache, monkeypatch):
+    # 2026-12-31: a concert's typo, listed first, changed a right title
+    _musicbrainz(monkeypatch, [_recording("Cycki, Kebab, Amareną"), _recording("Cycki, Kebab, Amarena", "Someone Else"),
+                               _recording("Cycki, Kebab, Amarena")])
+
+    result = text_utils.check_spelling("Nocny Kochanek", "Cycki, Kebab, Amarena")
+
+    assert result["found"] and not result["corrected"] and result["mb_artist"] == "Nocny Kochanek"
+
+
+def test_a_title_changed_by_an_older_answer_is_asked_once_more(cache, monkeypatch):
+    old = {"found": True, "title_similarity": 0.95, "artist_similarity": 1.0, "corrected_artist": "Nocny Kochanek",
+           "input_title": "Cycki, Kebab, Amarena", "corrected_title": "Cycki, Kebab, Amareną"}
+    spellcheck_cache.put("Nocny Kochanek", "Cycki, Kebab, Amarena", old)
+    calls = _musicbrainz(monkeypatch, [_recording("Cycki, Kebab, Amareną"), _recording("Cycki, Kebab, Amarena")])
+
+    for _ in range(2):
+        assert not text_utils.check_spelling("Nocny Kochanek", "Cycki, Kebab, Amarena")["corrected"]
+    assert len(calls) == 1

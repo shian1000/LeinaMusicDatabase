@@ -632,6 +632,16 @@ def topic_description_credits(description: str) -> tuple[str, list[str]] | None:
     return None
 
 
+def topic_description_album(description: str | None) -> tuple[str, str] | None:
+    """(track title, album) an auto-generated "Provided to YouTube by ..."
+    description names: the line after its credit line. None for any other."""
+    lines = [line.strip() for line in (description or "").splitlines() if line.strip()]
+    if not lines or not lines[0].startswith("Provided to YouTube by") or len(lines) < 3:
+        return None
+    title, album = lines[1].split(_TOPIC_CREDIT_SEPARATOR)[0], lines[2]
+    return None if album.startswith(("℗", "Released on:")) else (title, album)
+
+
 def _parse_topic_description_artist(description: str) -> str | None:
     """Pull the artist out of an auto-generated Topic video description -
     the artists after the title on the first "<Title> · <Artist>" line
