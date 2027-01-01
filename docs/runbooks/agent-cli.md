@@ -26,13 +26,15 @@ database for sharing** and **Publish now** (GitHub), as commands answering in JS
   arguments, 3 the lock is held (the app is open, or the automatic pass / another mdcli / a script
   is writing - the error says which, `app_lock.lock_holder()`).
 - **The lock:** a command that writes takes the automation's exclusive lock
-  (`app_lock.try_exclusive_lock()`) for its whole run, so it is refused (exit 3) while MusicDatabase
-  is open and never runs alongside the automatic pass; an app started meanwhile waits for it, like
-  for the pass. `song show/find`, `artist show/find` and `requests status` only read and run any
+  (`app_lock.wait_for_exclusive_lock()`) for its whole run, so it is refused (exit 3) at once while
+  MusicDatabase is open and never runs alongside the automatic pass. While the pass or another writer
+  has the lock it waits up to `MDCLI_LOCK_WAIT_SECONDS` (5 min), saying so on stderr; the pass makes way
+  after the song its lookup is on and goes on afterwards (`app_lock.make_way()`), another mdcli doesn't.
+  An app started meanwhile waits for it, like for the pass. `song show/find`, `artist show/find` and `requests status` only read and run any
   time. Every command refuses while music.db waits for a migration.
 - **The timer:** `musicdatabase-inbox.timer` runs the automatic pass every 5 minutes, so a new
   request file is settled (songs added by the owner's rules) minutes after it arrives - before an
-  agent has checked it, and mdcli's writes get `locked` while a pass runs. To look at requests
+  agent has checked it. To look at requests
   first, `systemctl --user stop musicdatabase-inbox.timer` (a running pass finishes on its own),
   `start` it when done. The same pass does the daily GitHub publish: while the timer is off,
   nothing is published unless `share publish` is run.
@@ -81,8 +83,7 @@ checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `pro
   `pending_review.apply_answer()`: the step's save (`edit_db_entry()`, `set_song_genre()`,
   `set_latin_form()`, `save_lyrics()`, ...), then the item marked done by its step. A long file is
   slow and holds the lock throughout (1,471 answers: 2-3 min, 2026-12-23), so run it in the
-  background; `locked` can last 15 minutes and more while the timer runs its lookups - retry until
-  it gets through.
+  background: another mdcli waits for it at most 5 minutes, then gets `locked`.
 - `pending rules` - answers the open questions the automation's rules take by now
   (`pending_review.apply_rules()`, also run by the timer after its steps and at the start of the menu's
   "Pending questions"): a question keeps the `rule` and `facts` it was asked with (checks.db migration

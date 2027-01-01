@@ -84,6 +84,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(fc, "load_changes", lambda: [])
     monkeypatch.setattr(app_lock, "LOCK_FILE", tmp_path / ".musicdatabase.lock")
     monkeypatch.setattr(app_lock, "WAITING_FILE", tmp_path / ".musicdatabase.waiting")
+    monkeypatch.setattr(app_lock, "WRITER_FILE", tmp_path / ".musicdatabase.writer")
+    monkeypatch.setattr("agent_cli.context.MDCLI_LOCK_WAIT_SECONDS", 0.3)
 
     engine = create_engine(f"sqlite:///{tmp_path / 'music.db'}")
     Base.metadata.create_all(engine)
@@ -254,6 +256,26 @@ def test_repoint_changes_only_the_settled_requests_song(env):
         assert (row.song_id, row.settled_at, row.title) == (4603, WHEN, "Obsession")
         assert s.get(Song, 4603).youtube_video_id is None and s.get(Song, 4601).youtube_video_id == "dead0"
     assert not (env["inbox"] / "decisions.json").exists()
+
+
+def test_an_answer_naming_the_song_itself_looks_no_suggestion_up(env, monkeypatch):
+    """The lookup costs seconds of MusicBrainz a case; only add_as / same_as need what it finds."""
+    asked = []
+    monkeypatch.setattr(sr, "suggest_from_musicbrainz",
+                        lambda case, matcher, lookups=None: asked.append(case.latest.title))
+    _request(env["inbox"], songs=[("Cory Wong", "Golden"), ("Vulfpek", "Animal Spirits"), ("Nobody", "Junk"),
+                                  ("Somebody", "Later")])
+
+    _, result = _answer(env, [
+        {"case_id": "song:cory wong|golden", "option": "add"},
+        {"case_id": "song:vulfpek|animal spirits", "option": "correct", "artist": "Vulfpeck",
+         "title": "Animal Spirits"},
+        {"case_id": "song:somebody|later", "option": "skip"},
+        {"case_id": "song:nobody|junk", "option": "reject"},
+    ], fill_missing=False)
+
+    assert asked == ["Junk"]
+    assert [r["status"] for r in result["results"]] == ["added", "added", "rejected", "skipped"]
 
 
 def test_answers_reach_the_database_and_finish_the_file(env):
@@ -583,6 +605,16 @@ def test_a_writing_command_refused_while_another_writer_runs_says_so(env):
     finally:
         handle.close()
     assert app_lock.lock_holder() is None
+
+
+def test_a_writing_command_waits_for_another_writer_to_finish(env, monkeypatch, capsys):
+    import threading
+    monkeypatch.setattr("agent_cli.context.MDCLI_LOCK_WAIT_SECONDS", 10)
+    handle = app_lock.try_exclusive_lock()
+    threading.Timer(0.4, handle.close).start()
+    code, result = _run("song", "set", 4601, "year", "2021")
+    assert code == 0 and result["ok"]
+    assert env["factory"]().get(Song, 4601).year == 2021
 
 
 # ==================== prompts.scripted() ====================

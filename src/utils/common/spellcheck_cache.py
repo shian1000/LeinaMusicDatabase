@@ -55,6 +55,16 @@ def _load_locked() -> dict:
     return _cache
 
 
+def read_again() -> None:
+    """Save, then read the file anew at the next call: another program may add
+    its answers meanwhile, which this one's next save would drop."""
+    global _cache
+    save()
+    with _lock:
+        if not _dirty:
+            _cache = None
+
+
 def get(artist: str, title: str) -> Optional[dict]:
     with _lock:
         cached = _load_locked().get(_key(artist, title))

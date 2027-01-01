@@ -1868,6 +1868,50 @@ def test_a_library_file_named_alike_and_as_long_offers_its_song(env, monkeypatch
     assert bool(case.possible_doubt) == doubted
 
 
+# 2027-01-01: each was in the database, offered nothing and added again
+@pytest.mark.parametrize("stored, artist, title, length, offered, doubted", [
+    (("Paramore", "Rose\u2010Colored Boy"), "ROSÉ", "Colored Boy", None, True, True),     # a known artist's name
+    (("Paramore", "Rose\u2010Colored"), "ROSÉ", "Colored", None, False, False),            # too short a title
+    (("Kool & the Gang", "Summer Madness"), "KoolandthegangShow", "Summer Madness", None, True, False),
+    (("Kool & the Gang", "Summer Madness"), "SomebodyShow", "Summer Madness", None, False, False),
+    (("David Wise", "Stickerbrush Symphony [Donkey Kong Country 2]"), "Jigashi",
+     "[Donkey Kong 2 OST] Stickerbrush Symphony", None, True, False),
+    (("Sonny Rollins", "Lust for Life"), "Jigashi", "Lust For Life [HD]", None, False, False),  # no brackets there
+    (("Motörhead", "God Was Never on Your Side"), "Kuchen1298", "Motrhead God was never on your Side", 262, True, True),
+    (("Motörhead", "God Was Never on Your Side"), "Kuchen1298", "Motrhead God was never on your Side", 290, False, False),
+    (("Motörhead", "God Was Never on Your Side"), "Kuchen1298", "Motrhead God was never on your Side", None, False, False),
+    (("Freeland", "Borderline"), "Jigashi", "Borderline song", 260, False, False),         # one word says little
+    (("Force of Nature", "Just Forget"), "ROSÉ", "Just Forget (OST) . Track 01", 260, True, True),
+    (("Force of Nature", "Just Forget"), "ROSÉ", "Just Forget (Alan Walker Remix)", 260, False, False),
+])
+def test_a_song_found_by_a_part_of_its_names_is_offered(env, monkeypatch, stored, artist, title, length, offered, doubted):
+    from utils.database.datatables import YoutubeVideoDuration
+    session = env["session"]
+    _add(session, "ROSÉ", "APT.")
+    song = _add(session, *stored)
+    song.youtube_video_id = "stored"
+    session.add(YoutubeVideoDuration(video_id="stored", duration_s=260))
+    session.commit()
+    _library(monkeypatch)
+    monkeypatch.setattr("utils.common.musicbrainz_artists.artist_on_musicbrainz", lambda name: False)
+
+    [case] = _real_cases(env, [{"title": title, "artist": artist, "duration_s": length, "youtube_video_id": "v1"}])
+
+    assert case.pending  # only offered, never settled
+    assert (case.possible is not None and case.possible[0].id == song.id) == offered
+    assert bool(case.possible_doubt) == doubted
+
+
+def test_two_songs_of_the_title_as_long_offer_none(env, monkeypatch):
+    session = env["session"]
+    first, second = _add(session, "Force of Nature", "Just Forget"), _add(session, "Somebody", "Just Forget")
+    _library(monkeypatch, (260, first, "a.mp3"), (261, second, "b.mp3"))
+
+    [case] = _real_cases(env, [{"title": "Just Forget Full", "artist": "Jigashi", "duration_s": 260}])
+
+    assert case.pending and case.possible is None
+
+
 def test_two_songs_files_named_alike_and_as_long_offer_none(env, monkeypatch):
     session = env["session"]
     one, two = _add(session, "Myuji", "eX dream"), _add(session, "Someone Else", "eX dream")

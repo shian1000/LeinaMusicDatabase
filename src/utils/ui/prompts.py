@@ -34,6 +34,7 @@ _unattended = ContextVar("prompts_unattended", default=None)
 # time.monotonic() after which an unattended loop stops (time_limit())
 _deadline = ContextVar("prompts_deadline", default=None)
 _also_waiting: ContextVar = ContextVar("also_waiting", default=None)
+_making_way: ContextVar = ContextVar("making_way", default=False)
 # The answers given ahead and the log of what was asked, inside scripted()
 _script = ContextVar("prompts_script", default=None)
 
@@ -205,14 +206,34 @@ def stopping_for(waiting):
         _also_waiting.reset(token)
 
 
+@contextmanager
+def making_way():
+    """Unattended loops inside stop for another writer waiting for the
+    databases too (app_lock.writer_waiting()) - only the automation's, which
+    hands them over between its steps: mdcli's own run never stops for the
+    next mdcli."""
+    token = _making_way.set(True)
+    try:
+        yield
+    finally:
+        _making_way.reset(token)
+
+
+def writer_is_waiting() -> bool:
+    """Inside making_way(): whether another writer waits for the databases."""
+    from utils.database.app_lock import writer_waiting
+    return _making_way.get() and writer_waiting()
+
+
 def stop_requested() -> bool:
     """Whether an unattended loop should stop now, keeping what it has: its
-    time_limit() is up, or MusicDatabase waits to start. Never with someone
-    there - they stop with Ctrl+C."""
+    time_limit() is up, MusicDatabase waits to start, or another writer
+    waits for the automation (making_way()). Never with someone there - they
+    stop with Ctrl+C."""
     if _unattended.get() is None:
         return False
     deadline = _deadline.get()
-    return (deadline is not None and time.monotonic() >= deadline) or app_is_waiting()
+    return (deadline is not None and time.monotonic() >= deadline) or app_is_waiting() or writer_is_waiting()
 
 
 def decided(items: list, picked: list) -> list:

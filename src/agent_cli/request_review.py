@@ -807,7 +807,10 @@ def apply_answers(data: dict, fill_missing=None) -> dict:
                     # Each may ask yt-dlp and MusicBrainz; to stderr, as every message
                     print(f"[{i}/{len(asked)}] {case.latest.artist} - {case.latest.title}")
                     ir.load_case_checks([case], INBOX_CHECK_MAX_AGE_HOURS)
-                    lookups.suggest(case)
+                    # An answer that names the song itself needs no suggestions: seconds of
+                    # MusicBrainz each for an artist music.db doesn't know (16 of 361 took 3 min, 2027-01-01)
+                    if wanted.get(case_id(kind, case), {}).get("option") not in ("add", "correct", SKIP):
+                        lookups.suggest(case)
                 answered(kind, case, lambda given, case=case: apply[kind](case, given))
 
         imported = {}

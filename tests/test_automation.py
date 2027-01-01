@@ -302,6 +302,160 @@ def test_unattended_steps_stop_before_the_next_step_when_the_app_waits(monkeypat
     assert ran == ["covers"]
 
 
+# ==================== making way for another writer ====================
+
+@pytest.fixture
+def locks(tmp_path, monkeypatch):
+    from utils.database import app_lock
+    for name in ("LOCK", "WAITING", "WRITER"):
+        monkeypatch.setattr(app_lock, f"{name}_FILE", tmp_path / f".musicdatabase.{name.lower()}")
+    monkeypatch.setattr(app_lock, "LOCK_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(app_lock, "MAKE_WAY_QUIET_SECONDS", 0.05)
+    monkeypatch.setattr(app_lock, "MAKE_WAY_MAX_SECONDS", 5)
+    return app_lock
+
+
+def _until(holds):
+    import time
+    for _ in range(500):
+        if holds():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_the_automation_hands_the_databases_to_a_waiting_writer_and_takes_them_back(locks):
+    import threading
+    run = locks.try_exclusive_lock()
+    assert not locks.writer_waiting()
+    got, done = [], threading.Event()
+
+    def writer():
+        got.append(locks.wait_for_exclusive_lock(5))
+        done.wait(5)
+        got[0].close()
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    assert _until(locks.writer_waiting) and not got
+    threading.Timer(0.3, done.set).start()
+    assert locks.make_way(run)
+    thread.join(5)
+    assert got[0].closed and not locks.writer_waiting()
+    assert locks.try_exclusive_lock() is None  # the automation's again
+    run.close()
+
+
+def test_databases_not_given_back_or_taken_by_the_app_end_the_automation(locks, monkeypatch):
+    import fcntl
+    monkeypatch.setattr(locks, "MAKE_WAY_MAX_SECONDS", 0.1)
+    for kind in (fcntl.LOCK_EX, fcntl.LOCK_SH):  # another writer, an app
+        run, other = locks.try_exclusive_lock(), open(locks.LOCK_FILE, "a")
+        unlock = locks.fcntl.flock
+
+        def handed_over(handle, operation, run=run, other=other, kind=kind):
+            unlock(handle, operation)
+            if handle is run and operation == fcntl.LOCK_UN:
+                unlock(other, kind)
+        monkeypatch.setattr(locks.fcntl, "flock", handed_over)
+        assert not locks.make_way(run)
+        monkeypatch.setattr(locks.fcntl, "flock", unlock)
+        run.close()
+        other.close()
+
+
+def test_a_writer_doesnt_wait_for_an_open_app_nor_for_ever(locks):
+    import fcntl
+    import time
+    waits = []
+    app = open(locks.LOCK_FILE, "a")
+    fcntl.flock(app, fcntl.LOCK_SH)
+    assert locks.wait_for_exclusive_lock(60, lambda: waits.append("app")) is None and waits == []
+    app.close()
+    run = locks.try_exclusive_lock()
+    started = time.monotonic()
+    assert locks.wait_for_exclusive_lock(0.1, lambda: waits.append("run")) is None and waits == ["run"]
+    assert time.monotonic() - started < 2 and not locks.writer_waiting()
+    run.close()
+
+
+def _two_steps(monkeypatch, ran):
+    import menu.main_menu  # noqa: F401 - before the menu package (circular import)
+    manage = __import__("importlib").import_module("menu.main_menu.enter_database.manage_database")
+    monkeypatch.setattr(manage, "RUN_ALL_STEPS", {
+        "covers": lambda: ran.append(("covers", prompts.stop_requested())),
+        "versions": lambda: ran.append(("versions", prompts.stop_requested()))})
+    monkeypatch.setattr(manage, "steps_turned_off", lambda: set())
+    return manage
+
+
+def test_steps_stop_for_a_waiting_writer_and_go_on_once_it_is_done(locks, monkeypatch):
+    ran, waiting = [], {"now": True}
+    manage = _two_steps(monkeypatch, ran)
+    monkeypatch.setattr(locks, "writer_waiting", lambda: waiting["now"])
+
+    def make_way():
+        ran.append("made way")
+        waiting["now"] = False
+        return True
+    manage.run_unattended_steps({"covers", "versions"}, make_way=make_way)
+    assert ran == [("covers", True), "made way", ("versions", False)]
+
+
+def test_spell_check_answers_another_program_saved_meanwhile_are_kept(tmp_path, monkeypatch):
+    import json
+    from utils.common import spellcheck_cache as cache
+    monkeypatch.setattr(cache, "_CACHE_PATH", tmp_path / "cache.json")
+    monkeypatch.setattr(cache, "_cache", None)
+    monkeypatch.setattr(cache, "_dirty", False)
+    cache.put("Ours", "One", {"found": True})
+    cache.read_again()
+    saved = json.loads((tmp_path / "cache.json").read_text())
+    (tmp_path / "cache.json").write_text(json.dumps({**saved, "theirs\x1ftwo": {"found": True}}))
+    cache.put("Ours", "Three", {"found": True})
+    cache.save()
+    assert len(json.loads((tmp_path / "cache.json").read_text())) == 3
+
+
+def test_steps_end_when_the_databases_arent_given_back(locks, monkeypatch):
+    ran = []
+    manage = _two_steps(monkeypatch, ran)
+    monkeypatch.setattr(locks, "writer_waiting", lambda: True)
+    monkeypatch.setattr(manage, "_answer_pending_by_rules", lambda taken: ran.append("pending"))
+    with pytest.raises(manage.DatabasesGivenAway):
+        manage.run_unattended_steps({"covers", "versions"}, make_way=lambda: False)
+    assert ran == [("covers", True)]
+
+
+def test_only_the_automation_stops_for_a_waiting_writer(locks, monkeypatch):
+    """mdcli's own run is unattended too: it mustn't stop for the next mdcli."""
+    ran = []
+    manage = _two_steps(monkeypatch, ran)
+    monkeypatch.setattr(locks, "writer_waiting", lambda: True)
+    manage.run_unattended_steps({"covers", "versions"})
+    assert ran == [("covers", False), ("versions", False)]
+
+
+@pytest.mark.parametrize("given_back", [True, False])
+def test_the_lookups_interval_counts_from_their_end(locks, monkeypatch, given_back):
+    import contextlib
+    import auto_resolve_requests as auto
+    happened = []
+    monkeypatch.setattr(auto, "due", lambda key: key == "lookups")
+    monkeypatch.setattr(auto, "visible_terminal", lambda: False)
+    monkeypatch.setattr(auto, "_online", lambda: True)
+    monkeypatch.setattr(auto, "mark_run", lambda key, files=None: happened.append(key))
+    monkeypatch.setattr(auto, "_run_steps", lambda *args: happened.append("steps") or given_back)
+    monkeypatch.setattr(auto, "DB_FILES", {})
+    monkeypatch.setattr("utils.database.public_database.publish_due", lambda: False)
+    monkeypatch.setattr("utils.database.migrations.has_pending_migrations", lambda name: False)
+    monkeypatch.setattr("agent_cli.phone_review.automation_running", contextlib.nullcontext)
+    monkeypatch.setattr("utils.database.automation_log.logged_run",
+                        lambda: contextlib.nullcontext(type("Log", (), {"part": lambda self, name: None})()))
+    assert auto._automation() == 0
+    assert happened == ["lookups", "steps", "lookups"]
+
+
 # ==================== the steps the timer runs, its window ====================
 
 def test_a_step_runs_as_in_run_all_until_switched_except_the_ones_off_by_default():

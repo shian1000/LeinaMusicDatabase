@@ -2,10 +2,12 @@
 the app's lock, the questions answered without anybody there."""
 
 import builtins
+import sys
 from contextlib import contextmanager
 
 import questionary
 
+from config.constants import MDCLI_LOCK_WAIT_SECONDS
 from utils.common.decision_log import plain
 from utils.ui import prompts
 
@@ -24,16 +26,18 @@ class CliError(Exception):
 def database(write: bool):
     """The menus' global sessions (open_and_set_global_database_sessions()).
     `write`: holds the automation's exclusive lock for the whole command -
-    refused while MusicDatabase is open or the automatic pass runs - and
+    refused while MusicDatabase is open, or when the automatic pass or another
+    writer doesn't make way in MDCLI_LOCK_WAIT_SECONDS - and
     commits what the command left uncommitted; read-only commands roll back.
     Refused while music.db waits for a migration the app hasn't applied."""
-    from utils.database.app_lock import busy_reason, try_exclusive_lock
+    from utils.database.app_lock import busy_reason, wait_for_exclusive_lock
     from utils.database.database_sessions import close_global_database_sessions, open_and_set_global_database_sessions
     from utils.database.migrations import has_pending_migrations
 
     lock = None
     if write:
-        lock = try_exclusive_lock()
+        lock = wait_for_exclusive_lock(MDCLI_LOCK_WAIT_SECONDS, lambda: print(
+            f"Waiting: {busy_reason()} - asked the automation to make way.", file=sys.stderr))
         if lock is None:
             raise CliError(f"Refused: {busy_reason()} - nothing done.", code="locked")
     try:

@@ -329,12 +329,15 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   `UNATTENDED_STEPS`, nobody asked - each checkbox list takes what it ticks at first when its rule
   is on, see AGENTS.md → Run all; only when music.db, tag.db or the automation / Run all / name
   cleanup settings changed since their last run, `files_changed()`; ~10 s on the catalog), and
-  the lookups (spell check, albums, years, genres, lyrics; their own interval, default 15 min,
+  the lookups (spell check, albums, years, genres, lyrics; their own interval, default 15 min
+  counted from their end - a run of them outlasts it, so the next one used to follow at once -,
   skipped while musicbrainz.org can't be reached; at most "Max songs to process per fetch" songs
   and Settings → "Automation"'s minutes per step - 3 by default -, a proposal no rule took waits
   in Manage database → "Pending questions" and isn't looked up again until it is answered there); an app starting during a run waits only for the song
   a step is on (it holds `.musicdatabase.waiting` while it waits, the steps ask
-  `app_lock.app_waiting()` per song and stop, the GitHub publish is left to the app);
+  `app_lock.app_waiting()` per song and stop, the GitHub publish is left to the app); mdcli waiting to
+  write (`.musicdatabase.writer`) gets the databases the same way between two steps, and the run goes
+  on with the next one (`app_lock.make_way()`; not given back in 3 min or an app open = the run ends);
   the copy for Leina Radio when a database file changed during the run; then `publish_if_due()`; everything skipped while the app is open (the app
   publishes at start when due). Each kind of change the pass makes on its own is a rule there
   (`constants.AUTOMATION_RULE_LABELS`: dead link, found link, field correction - on by default -

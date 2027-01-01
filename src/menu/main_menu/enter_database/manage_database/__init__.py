@@ -1,9 +1,11 @@
+from contextlib import nullcontext
+
 from utils.common.output import GREEN, RED, RESET, error, review_header, say, warn
 from utils.ui.cover_review import review_covers
 from utils.ui.version_review import review_versions
 from utils.ui.project_review import manage_projects
 from utils.ui.menu_utils import execute_menu_item
-from utils.common import decision_log
+from utils.common import decision_log, musicbrainz_artists, spellcheck_cache
 from utils.common.debug import flog, slog
 from menu.main_menu.enter_database.manage_database.fetch_database_data import fetch_database_data
 from menu.main_menu.enter_database.manage_database.manual_management import manual_management
@@ -43,8 +45,8 @@ from utils.ui.full_album_review import review_full_albums
 from utils.ui.showcase_review import manage_showcase_artists, review_showcase_artists
 from utils.database.inbox_requests import count_new_requests
 from utils.database.automation_log import settle
-from utils.ui.prompts import (app_is_waiting, ask_yes_no, stop_requested, tick_items, time_limit, unattended,
-                              unattended_now)
+from utils.ui.prompts import (app_is_waiting, ask_yes_no, making_way, stop_requested, tick_items, time_limit,
+                              unattended, unattended_now, writer_is_waiting)
 from utils.common.automation_settings import interval_minutes
 from utils.common.automation_settings import step_on as automation_step_on
 from utils.ui.artist_change import has_artist_twin, rename_artist
@@ -403,15 +405,18 @@ LOOKUP_STEPS = ("spell_check", "albums", "incomplete_albums", "years", "genres",
 AUTOMATION_STEPS = CLEAN_UP_STEPS + LOOKUP_STEPS
 
 
-def run_unattended_steps(keys) -> list:
+def run_unattended_steps(keys, make_way=None) -> list:
     """The steps of `keys` (CLEAN_UP_STEPS / LOOKUP_STEPS) that are on in
     Settings -> "Automation" -> "Steps", in RUN_ALL_STEPS' order, nothing asked: each
     checkbox list takes what its rule in Settings -> "Automation" allows, the
     steps' silent work runs as always. Returns what the lists took, (step,
     item) each (prompts.Taken, its subject settled). A failing step is rolled back and logged, its items dropped;
-    the rest still run."""
+    the rest still run. `make_way()`: hands the databases to another writer
+    waiting for them (app_lock.make_way()) before the next step, everything
+    saved by then; False = they weren't given back, DatabasesGivenAway is
+    raised with what was taken and nothing may be written any more."""
     run_all_off = steps_turned_off()
-    with unattended() as taken:
+    with unattended() as taken, making_way() if make_way is not None else nullcontext():
         for key in RUN_ALL_STEP_LABELS:
             if key not in keys or not automation_step_on(key, run_all_off):
                 continue
@@ -432,8 +437,32 @@ def run_unattended_steps(keys) -> list:
                 _undo_unsaved_changes()
                 del taken[before:]
                 flog(f"Automation: {label} failed: {exc!r}")
+            if writer_is_waiting():
+                _hand_over(make_way, taken)
         _answer_pending_by_rules(taken)
     return taken
+
+
+class DatabasesGivenAway(Exception):
+    """Another writer or the app has the databases now; `taken`: what the steps took before."""
+
+    def __init__(self, taken: list):
+        super().__init__("the databases were handed over and not given back")
+        self.taken = taken
+
+
+def _hand_over(make_way, taken: list) -> None:
+    """Between two steps: save, let the waiting writer have the databases,
+    then read everything anew - it may have changed or deleted any row."""
+    say("Another program waits for the databases - making way for it.")
+    submit_global_database_session()
+    spellcheck_cache.read_again()
+    musicbrainz_artists.forget_cache()
+    if not make_way():
+        raise DatabasesGivenAway(list(taken))
+    for session in get_global_database_sessions() or ():
+        session.expire_all()
+    say("The databases are free again - going on.")
 
 
 def _answer_pending_by_rules(taken: list) -> None:

@@ -28,6 +28,9 @@ applied. An app starting during a run makes the steps stop after the song
 they're on (app_lock.app_waiting()) and the run end without the GitHub
 publish; each lookup step stops after Settings -> "Automation"'s minutes
 anyway, keeping what it found.
+Another writer waiting for the databases (mdcli) gets them between two steps,
+the lookups stopping for it the same way; the run goes on afterwards
+(app_lock.make_way()).
 Output goes to the journal: journalctl --user -u musicdatabase-inbox - or,
 with Settings -> "Automation" -> "Show each run in a terminal window" on, a
 run with something to do opens a terminal window on the desktop and runs
@@ -44,7 +47,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src
 from config.constants import AUTOMATION_CONFIG_FILE, RUN_ALL_CONFIG_FILE, SANITIZE_CONFIG_FILE
 from utils.common import automation_window
 from utils.common.automation_settings import due, files_changed, mark_run, visible_terminal
-from utils.database.app_lock import app_waiting, busy_reason, try_exclusive_lock
+from utils.database.app_lock import app_waiting, busy_reason, make_way, try_exclusive_lock
 from utils.database.backup import DB_FILES
 from utils.database.inbox_requests import new_request_paths
 
@@ -115,19 +118,26 @@ def _online() -> bool:
         return False
 
 
-def _run_steps(clean_ups: bool, lookups: bool, log) -> None:
+def _run_steps(clean_ups: bool, lookups: bool, log, lock) -> bool:
+    """False when the databases were handed to another writer and not given
+    back: nothing may be written to them in this run any more."""
     import menu.main_menu  # noqa: F401 - before the menu package below (circular import)
-    from menu.main_menu.enter_database.manage_database import CLEAN_UP_STEPS, LOOKUP_STEPS, run_unattended_steps
+    from menu.main_menu.enter_database.manage_database import (CLEAN_UP_STEPS, LOOKUP_STEPS, DatabasesGivenAway,
+                                                               run_unattended_steps)
     from musicdatabase_core.file_tools import now_iso
     from utils.database.automation_log import step_entries
     from utils.database.database_sessions import close_global_database_sessions, open_and_set_global_database_sessions
     from utils.database.inbox_requests import InboxFileError, add_auto_report
 
     open_and_set_global_database_sessions()
+    ours = True
     try:
-        taken = run_unattended_steps({*(CLEAN_UP_STEPS if clean_ups else ()), *(LOOKUP_STEPS if lookups else ())})
+        taken = run_unattended_steps({*(CLEAN_UP_STEPS if clean_ups else ()), *(LOOKUP_STEPS if lookups else ())},
+                                     make_way=lambda: make_way(lock))
+    except DatabasesGivenAway as given:
+        taken, ours = given.taken, False
     finally:
-        close_global_database_sessions()
+        close_global_database_sessions(commit=ours)  # all saved already when handed over
     at = now_iso()
     log.add(step_entries(taken, at))
     for step, item in taken:
@@ -137,6 +147,7 @@ def _run_steps(clean_ups: bool, lookups: bool, log) -> None:
         add_auto_report([{"at": at, "kind": "clean_up", "text": f"{step}: {item}"} for step, item in taken])
     except InboxFileError as exc:  # the changes are saved already; only the report is missing
         print(exc)
+    return ours
 
 
 def main() -> int:
@@ -207,7 +218,14 @@ def _automation() -> int:
                 for part, runs in (("clean_ups", clean_ups), ("lookups", lookups)):
                     if runs:
                         log.part(part)
-                _run_steps(clean_ups, lookups, log)
+                ours = _run_steps(clean_ups, lookups, log, lock)
+                if lookups:
+                    # Counted from their end: a run of them outlasts its interval, so the
+                    # next one followed at once and the databases were never free (2027-01-01)
+                    mark_run("lookups")
+                if not ours:
+                    print("The databases are another program's now - the rest waits for the next run.")
+                    return 0
             if clean_ups:
                 mark_run("clean_ups", files=CLEAN_UP_INPUTS)
             # The phones should see the changes without waiting a day

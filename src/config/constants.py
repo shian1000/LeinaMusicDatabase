@@ -202,6 +202,14 @@ AUTOMATION_INTERVALS = {
     "lookup_step": ("Stop each of those lookups (and save what it found) after", 3, 1),
     "github": ("Publish the public database on GitHub every", 24 * 60, 60),
 }
+# utils/database/app_lock.py: how often a waiting writer looks at the lock, how
+# long mdcli waits for the automation or another writer, and how long the
+# automation waits for such a writer - until nobody wants the databases for
+# the quiet seconds, at most the longest - before it ends its run instead
+LOCK_POLL_SECONDS = 0.2
+MDCLI_LOCK_WAIT_SECONDS = 300
+MAKE_WAY_QUIET_SECONDS = 5
+MAKE_WAY_MAX_SECONDS = 180
 # A run is due this long before its interval is up: the timer's own start
 # times wander by up to a minute (AccuracySec)
 AUTOMATION_SLACK_SECONDS = 120
@@ -1493,6 +1501,12 @@ SONG_REQUEST_JOINED_TITLE_MIN_CHARS = 12
 # video's rip: 0-1 s off for 17 of 17, 2026-12-22) and named alike, in this many letters at least
 SONG_REQUEST_LIBRARY_FILE_MAX_LENGTH_DIFF_S = 1
 SONG_REQUEST_LIBRARY_FILE_MIN_CHARS = 7
+# The last tries (song_request_songs.overlooked_song()): an artist's name this
+# long inside a channel's ("KoolandthegangShow"), and a title this long (2
+# words or more, spaces aside) of a song this close in length, whoever plays it
+SONG_REQUEST_GLUED_ARTIST_MIN_CHARS = 6
+SONG_REQUEST_SAME_LENGTH_DIFF_S = 3
+SONG_REQUEST_SAME_LENGTH_TITLE_MIN_CHARS = 10
 # A request found by names that aren't quite the song's own isn't settled by
 # itself when its length differs from every known one of the song by this much of the longer
 SONG_REQUEST_FAR_LENGTH_RATIO = 0.3

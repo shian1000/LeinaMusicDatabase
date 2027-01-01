@@ -101,6 +101,7 @@ from utils.database.song_request_songs import (
     library_file_song,
     named_artist_song,
     offer_named_song,
+    overlooked_song,
     performers_cover_inside,
     possible_doubt,
     possible_song,
@@ -179,7 +180,8 @@ def collect_song_request_cases(session, requests: list[RequestFile], lookups: "R
         case.possible = ((performers_cover_inside(case, matcher, by_channel=True) if fetch else None)
                          or case.possible or named_artist_song(case, names, titles, fetch)
                          or library_file_song(case, matcher, lookups.files, names, fetch)
-                         or video_titled_song(case, titles))
+                         or video_titled_song(case, titles)
+                         or overlooked_song(case, matcher, titles, lookups.files))
         case.possible = recording_as_long(case, case.possible, lookups.files)
         if case.possible is not None:
             # The length says less than a doubt already there: not compared then

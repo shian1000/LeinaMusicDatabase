@@ -239,6 +239,17 @@ Rules of 2026-12-31 (515 requests of the playlist import read again on a copy wi
 - ", Live Session" is a version marker as " - Live Session" is.
 A plain title still isn't offered the artist's only remix of it (owner's rule).
 
+Rules of 2027-01-01 (`overlooked_song()`, the last try of all, and `joined_title_song()`): the owner's batch of 644
+requests had 17 songs already in the database, 6 of them offered nothing. Read again on the database from before it: 8 more
+offers, 6 right (two of them duplicates nobody had noticed), 2 wrong and doubted, none of the old ones lost, 2 s in all.
+- an artist's name run together inside the channel's ("KoolandthegangShow"), with exactly the title;
+- a title with something else in brackets on both sides ("[Donkey Kong 2 OST] Stickerbrush Symphony");
+- artist and title as the halves of one title also when the artist is known or only accents differ ("ROSÉ" / "Colored
+  Boy"): offered, never settled;
+- the song's whole title inside the request's and its length (file or video) within `SONG_REQUEST_SAME_LENGTH_DIFF_S`,
+  whoever is asked for: always doubted. Two words or more: "Borderline" is two bands' of one length.
+Left out on purpose: the title alone, whoever is asked for - 24 of its 29 offers were wrong (covers, common titles).
+
 **A title naming no song** ("Official Soundtrack", "OST": `song_request_case.is_generic_title()`) with a video: the
 video decides, never the names - in the case's key (`case_key()`, "song:<names>|<video>"), in the rows of
 `rejected_song_requests` / `settled_song_requests` (`request_keys()`) and in the search for the song. Leina Radio has
@@ -274,7 +285,11 @@ needs it exclusive); an app starting during a run holds a second flock while it 
 (`.musicdatabase.waiting`), and the run's steps stop at their next song (`prompts.stop_requested()`,
 `app_lock.app_waiting()`), as they do after Settings → "Automation"'s minutes per lookup step
 (`prompts.time_limit()`; a run of 106 songs a step took 13-15 min every 15 min and the app
-waited each time, 2026-11-13). A new long loop in a step asks `stop_requested()` per item. What it changed is printed at the next start (`Inbox/auto_report.json`), and
+waited each time, 2026-11-13). mdcli waiting to write stops them too, but only inside
+`prompts.making_way()` (the timer's steps, not mdcli's own run): `run_unattended_steps(make_way=)`
+hands the lock over between two steps, everything saved, and reads the rows anew afterwards. The
+lock isn't freed during each lookup on purpose: its late answer could overwrite what the other
+writer saved (2027-01-01). A new long loop in a step asks `stop_requested()` per item. What it changed is printed at the next start (`Inbox/auto_report.json`), and
 each timer run with its changes goes into `Inbox/automation_log.db` for the owner's MDB Portable
 (`utils/database/automation_log.py` -> `musicdatabase_core/automation_log.py`, served by the
 sharing server only, permission `view_automation`): a list item a rule took is a `prompts.Taken`
