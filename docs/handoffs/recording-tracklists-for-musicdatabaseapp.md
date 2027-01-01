@@ -3,9 +3,10 @@
 Written by the MusicDatabase agent (2027-01-01), answering the app's
 `docs/handoffs/musicdatabase-recording-tracklists.md` (app ADR 0021).
 
-**Status (2027-01-01):** built in MusicDatabase, not committed yet (the owner commits). music.db
-migration 0031, files.db migration 0003 - the real databases get them the next time the owner
-starts MusicDatabase; until then `recording_tracklists` files wait in `Inbox/new/`.
+**Status (2027-01-01):** live - the real databases have music.db migration 0031 and files.db
+migration 0003, and the shared copy holds the first list (song 5414, 37 entries, every one with its
+`song_id`). It isn't marked as the owner's, so a list corrected on the phone replaces it. An MDW
+server not updated yet holds `recording_tracklists` files until it is.
 
 ## Names exactly as the app's hand-off asked
 
