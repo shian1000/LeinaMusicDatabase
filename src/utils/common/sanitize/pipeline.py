@@ -171,8 +171,9 @@ def _hashtags(value: str, ctx: Context) -> str:
 
 
 def _file_name_artifacts(value: str, ctx: Context) -> str:
-    # Only a name with an extension or a "_" (it would also trim spaces)
-    return clean_file_name_title(value) if "_" in value or MEDIA_EXTENSION_RE.search(value) else value
+    # Only a name with a "_" (it would also trim spaces). A title's extension
+    # is media_extension's; an artist keeps one: "oldmemory.mp3" is a name
+    return clean_file_name_title(value) if "_" in value and not MEDIA_EXTENSION_RE.search(value) else value
 
 
 def _media_extension(value: str, ctx: Context) -> str:

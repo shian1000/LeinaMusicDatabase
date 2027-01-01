@@ -116,6 +116,11 @@ and `.copy()` give a plain dict without the attributes - use `copy_with()` -
 and it is never a `Song` - a transient `Song` given an existing artist
 joins the session through `back_populates` and an autoflush inserts it.
 
+A version only the file's name tells ("Davie504 - S L A P P (... Remix).mp3", tagged "S L A P P")
+joins the tags' title in `read_file_metadata()`, so the import and the library index don't take the
+remix for the plain song: only a bracket after that very title, and a sure version. Of the 26 files it
+changed on 2027-01-01, 19 stayed with the version they were on. A file matched before isn't matched again.
+
 A CD ripper's placeholder tags ("Nieznany wykonawca" - "Ścieżka 15", album
 "Nieznany album (2018-09-10 12:31:53)"; `PLACEHOLDER_TAG_*` in `constants.py`)
 count as missing in `mp3_utils.extract_mp3_metadata()`, so the file name is

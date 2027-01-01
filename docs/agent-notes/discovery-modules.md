@@ -822,8 +822,9 @@ rule `genres_artist`: only MusicBrainz's artist level ticked, so the automation 
 the `module` / `level` facts. Its `artist_songs` / `artist_share` facts (`_artist_agreement()`:
 how many of the artist's songs have a genre, the share with the found main genre) let such a
 rule take iTunes' broad store genre only where it agrees with the artist ("pop" for Frank
-Sinatra, whose songs are jazz and swing, is 0.2); the owner's rules since 2026-12-09 take iTunes'
-song genre at a share of 0.5 from 2 songs, or for an artist with no genre yet. Misses are per module (`{module id: [song ids]}`; the old list was
+Sinatra, whose songs are jazz and swing, is 0.2); the owner's rules take iTunes'
+song genre when the artist's songs have it, or for an artist with no genre yet (without that condition
+"alternative rock" went to three songs of an artist with 45 disco polo ones, 2026-12-31). Misses are per module (`{module id: [song ids]}`; the old list was
 MusicBrainz's): a module isn't asked again about a song it had nothing for, a song is skipped
 only when every enabled module had nothing - so a module switched on later asks every song once.
 An answer the owner unticks counts as that module's miss too (else the next run asked the same

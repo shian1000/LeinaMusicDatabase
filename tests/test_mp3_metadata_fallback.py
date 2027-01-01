@@ -64,6 +64,24 @@ def test_a_real_album_stays():
     assert _read_tags({"album": ["Unknown Album Of Songs"]})["album"] == "Unknown Album Of Songs"
 
 
+@pytest.mark.parametrize("name, title, expected", [
+    ("Davie504 - S L A P P (Trianglory Future BASS Remix) [Official Visualizer]", "S L A P P",
+     "S L A P P (Trianglory Future BASS Remix)"),
+    ("Lisa Hannigan - I Don't Know (Live)", "I Don’t Know", "I Don’t Know (Live)"),
+    ("A - Song (Cid Rim Remix)", "Song (Cid Rim Remix)", "Song (Cid Rim Remix)"),
+    # Not a version, another title's, or a bracket that doesn't follow the title
+    ("A - Song (Official Video)", "Song", "Song"),
+    ("A - Operator (DJ Koze Radio Edit)", "Heartless", "Heartless"),
+    ("[SD Remix] DuckTales - Fun on the Moon", "Fun on the Moon", "Fun on the Moon"),
+])
+def test_a_version_only_the_file_name_tells_joins_the_tags_title(name, title, expected):
+    from utils.discoveries import import_data_from_mp3_tags as tags_import
+    tags = {"title": title, "artist_name": "A", "album": None, "year": None, "language": None, "origin": None}
+    with patch.object(tags_import, "extract_metadata_with_fallback", return_value=tags), \
+            patch.object(tags_import, "audio_duration", return_value=200):
+        assert tags_import.read_file_metadata(Path(f"{name}.mp3")).title == expected
+
+
 def _fallback(tags: dict, from_name: tuple) -> dict:
     with patch("utils.discoveries.mp3_utils.extract_mp3_metadata", return_value=tags), \
             patch("utils.discoveries.mp3_utils.extract_unknown_data", return_value=from_name):

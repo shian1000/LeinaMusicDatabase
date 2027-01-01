@@ -265,6 +265,14 @@ def test_a_producer_credit_goes_as_it_comes_in_and_is_only_offered_in_the_databa
     assert s.sanitize_field("Sam (prod. Gibbs)", s.ARTIST, s.SOURCE_MP3) == "Sam (prod. Gibbs)"
 
 
+@pytest.mark.parametrize("source", [s.SOURCE_MP3, s.SOURCE_YOUTUBE, s.SOURCE_REQUEST, s.SOURCE_STORED])
+def test_an_artist_named_like_a_file_keeps_the_extension_a_title_loses_it(source):
+    assert s.sanitize_field("oldmemory.mp3", s.ARTIST, source) == "oldmemory.mp3"
+    assert s.sanitize_field("old_memory.mp3", s.ARTIST, source) == "old_memory.mp3"
+    assert s.sanitize_field("justyna_steczkowska", s.ARTIST, source) == "Justyna Steczkowska"
+    assert s.sanitize_field("pejzaz_bez_ciebie.mpg", s.TITLE, source) == "Pejzaz Bez Ciebie"
+
+
 def test_clean_names_runs_every_step_that_is_on(settings_file):
     from utils.database import name_cleanup
     before, after = name_cleanup.stored_step_passes()

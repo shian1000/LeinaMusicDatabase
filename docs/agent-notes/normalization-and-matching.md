@@ -57,7 +57,8 @@ cuts before); `junk_marker_brackets` without the marker word "From"
 `junk_brackets_anywhere`, never a bracket naming a version
 (`VERSION_MARKER_RE`: "(live at Le Bataclan, ... 1998)", "(Official
 Acoustic Live Video)"); `file_name_artifacts` turns "_" into spaces only
-between words of letters ("2_00", "#ВІЛЬНА_КАСА" stay);
+between words of letters ("2_00", "#ВІЛЬНА_КАСА" stay), and an artist's
+media extension stays ("oldmemory.mp3" is a name), only a title loses it;
 `edge_separators` is `sanitize.text.trim_dangling_separator()` - a "_" or a
 spaced dash left at the end ("Da li želiš_", "... - Piano Solo -"), not a
 styled "- I m p u l s i o n -", "暁月夜-アカツキヅクヨ-" or ":/" - and
