@@ -43,6 +43,12 @@ TRIMS = """CREATE TABLE recording_trims (song_id INTEGER, title TEXT NOT NULL, a
     recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, start_ms INTEGER, end_ms INTEGER, duration_ms INTEGER,
     set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id));"""
 GOOD_TRIM = "INSERT INTO recording_trims VALUES (NULL, 'Tytuł', 'Ktoś', 'youtube', 'abcdefghijk', 5000, 225500, 241000, '2026-12-18T10:00:00+01:00');"
+TRACKLISTS = """CREATE TABLE recording_tracklists (song_id INTEGER, title TEXT NOT NULL, artist TEXT,
+    recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, tracks TEXT NOT NULL, duration_ms INTEGER,
+    set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id));"""
+GOOD_TRACKLIST = ("INSERT INTO recording_tracklists VALUES (7, 'Radio', NULL, 'youtube', 'abcdefghijk', "
+                  """'[{"start_ms": 20000, "title": "Łąka", "artist": null, "song_id": null, "muted": false}]', """
+                  "NULL, '2027-01-01T10:00:00+01:00');")
 CORRECTIONS = """CREATE TABLE field_corrections (table_name TEXT NOT NULL, row_id INTEGER NOT NULL,
     column_name TEXT NOT NULL, old_value, new_value, song_id INTEGER NOT NULL, title TEXT NOT NULL,
     artist TEXT NOT NULL, corrected_at TEXT NOT NULL, PRIMARY KEY (table_name, row_id, column_name));"""
@@ -120,6 +126,8 @@ def _stored(inbox: Path, name: str = NAME) -> Path:
     ("a trim past the length", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'server', '812', NULL, 9000, 8000, 'now');"),
     ("a bad file id", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'server', 'abc', NULL, 9000, NULL, '2026-12-18');"),
     ("a trim's time that isn't one", REQUEST + TRIMS + "INSERT INTO recording_trims VALUES (NULL, 't', NULL, 'server', '812', NULL, 9000, NULL, 'now');"),
+    ("a tracklist that isn't JSON", REQUEST + TRACKLISTS + GOOD_TRACKLIST.replace("'[{", "'[")),
+    ("a track without a title", REQUEST + TRACKLISTS + GOOD_TRACKLIST.replace("Łąka", " ")),
 ])
 def test_a_bad_file_is_refused_and_logged_without_its_contents(server, tmp_path, name, script):
     put, inbox = server
@@ -149,6 +157,7 @@ def test_a_damaged_file_is_refused(server, tmp_path):
     REQUEST + SONGS + GOOD_SONG.replace("'youtube'", "'tidal'"),
     REQUEST + ALBUMS + GOOD_ALBUM.replace("'song_list_file'", "'radio'"),
     REQUEST + OFFSETS + GOOD_OFFSET.replace("'youtube'", "'spotify'"),
+    REQUEST + TRACKLISTS + GOOD_TRACKLIST.replace('"muted"', '"end_ms": 5, "muted"'),
     REQUEST + CORRECTIONS + "INSERT INTO field_corrections VALUES ('songs', 1, 'mood_color', NULL, 'x', 1, 't', 'a', 'now');",
 ])
 def test_what_a_newer_app_sends_is_held_not_lost(server, tmp_path, script):
@@ -266,6 +275,15 @@ def test_recording_trims_are_handed_on_as_sent(server, tmp_path):
     assert report.error is None and report.unknown_tables == []
     assert [(r.recording_kind, r.recording_id, r.start_ms, r.end_ms, r.duration_ms)
             for r in report.recording_trims] == [("youtube", VIDEO, 5000, 225500, 241000)]
+
+
+def test_recording_tracklists_are_handed_on_as_sent(server, tmp_path):
+    put, inbox = server
+    assert put(request_bytes(tmp_path, REQUEST + TRACKLISTS + GOOD_TRACKLIST)) == 201
+    report = inbox_requests.read_request_file(_stored(inbox))
+    assert report.error is None and report.unknown_tables == []
+    assert [(r.song_id, r.recording_id, json.loads(r.tracks)[0]["title"]) for r in report.recording_tracklists] == [
+        (7, VIDEO, "Łąka")]
 
 
 def test_a_file_with_only_rejected_songs_counts_as_sent(server, tmp_path):

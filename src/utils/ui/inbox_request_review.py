@@ -1094,7 +1094,7 @@ def resolve_new_requests(after_import=None) -> None:
     if deleted_count:
         show(f"Songs Leina Radio asked for, deleted since: {deleted_count}")
     if held_count:
-        show(f"Start / end times of recordings from Leina Radio waiting for you: {held_count}")
+        show(f"Start / end times and song lists of recordings from Leina Radio waiting for you: {held_count}")
     rejected_count = session.query(RejectedSongRequest).count()
     review_label = "Review the requests"
     history_label = f"Show what the automatic check changed ({len(history)})"

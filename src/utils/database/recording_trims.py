@@ -33,6 +33,11 @@ set_at kept), so the file is done with, then settles them
   doesn't have drop it.
 The owner sets / clears a song's trims in Song actions -> "Start and end of
 recordings" and `mdcli song trim`. Nothing here asks anything (ADR-0001).
+
+The songs inside a recording (`recording_tracklists` rows, stored by
+recording_tracklists.py) come from the same users for the same recordings, so
+they go through the same steps, file, rule and permission: an entry with
+"tracks" is one.
 """
 
 import re
@@ -40,6 +45,7 @@ from datetime import datetime, timedelta, timezone
 
 from config.constants import RECORDING_TRIM_WAIT_DAYS, RECORDING_TRIMS_FILE
 from musicdatabase_core.lyrics_timing import RECORDING_SERVER, RECORDING_YOUTUBE, recording_key
+from musicdatabase_core.recording_tracklists import parse_tracks
 from musicdatabase_core.recording_trims import trim_problem
 from utils.database.account_auth import PERMISSION_EDIT_RECORDING_TRIMS
 from utils.common.automation_settings import rule_on
@@ -54,21 +60,22 @@ from utils.database.inbox_requests import (
     parse_time,
     resolve_song_id,
 )
+from utils.database.recording_tracklists import store_tracklist
 
 RULE = "recording_trims"
-KEPT = "the owner's trim or one set later is kept"
+KEPT = "the owner's or one set later is kept"
 _NO_SONG = object()  # a known library file no song has (yet)
 
 
 # ==================== times as text ====================
 
 def format_ms(ms: int | None, empty: str = "") -> str:
-    """3:45.5 (tenths only when there are some)."""
+    """3:45.5, 1:04:09 - exact, so parse_ms() reads the same time back."""
     if ms is None:
         return empty
     minutes, rest = divmod(ms, 60_000)
-    seconds = f"{rest / 1000:04.1f}" if rest % 1000 else f"{rest // 1000:02d}"
-    return f"{minutes}:{seconds}"
+    seconds = f"{rest // 1000:02d}" + (f".{rest % 1000:03d}".rstrip("0") if rest % 1000 else "")
+    return f"{minutes}:{seconds}" if minutes < 60 else f"{minutes // 60}:{minutes % 60:02d}:{seconds}"
 
 
 def parse_ms(text: str) -> int:
@@ -181,35 +188,38 @@ def song_recordings(music_session, song) -> list[dict]:
 # ==================== Leina Radio's requests ====================
 
 def take_trims(requests, may=lambda sender, permission: False) -> int:
-    """Every trim of the files read whole into RECORDING_TRIMS_FILE, the
+    """Every trim and tracklist of the files read whole into RECORDING_TRIMS_FILE, the
     latest set_at per recording kept - only from a logged-in sender with
     the edit_recording_trims permission (`may(sender, permission)`, the
     automatic pass's), the rest dropped (owner, 2026-12-18). Returns how many
     rows were taken."""
-    rows, refused = [], 0
+    rows = []
     for request in requests:
         if not request.supported or request.unknown_tables:
             continue
-        if request.recording_trims and not may(request.sender, PERMISSION_EDIT_RECORDING_TRIMS):
-            refused += len(request.recording_trims)
-            mlog(f"Recording trims of {request.name} dropped: its sender "
+        reports = request.recording_trims + request.recording_tracklists
+        if reports and not may(request.sender, PERMISSION_EDIT_RECORDING_TRIMS):
+            mlog(f"Recording trims / tracklists of {request.name} dropped: its sender "
                  f"{request.sender or '(not logged in)'} lacks the {PERMISSION_EDIT_RECORDING_TRIMS} permission")
             continue
-        rows += [(request, report) for report in request.recording_trims]
+        rows += [(request, report) for report in reports]
     if not rows:
         return 0
     waiting = _load_json(RECORDING_TRIMS_FILE, {}, for_update=True)
     received = now_iso()
     for request, report in rows:
-        key = recording_key(report.recording_kind, report.recording_id)
+        tracks = getattr(report, "tracks", None)
+        key = ("" if tracks is None else "tracks:") + recording_key(report.recording_kind, report.recording_id)
         current = waiting.get(key)
         if current and (parse_time(current.get("set_at")) or datetime.min.replace(tzinfo=timezone.utc)) > (
                 parse_time(report.set_at)):
             continue
         waiting[key] = {"kind": report.recording_kind, "id": report.recording_id, "song_id": report.song_id,
-                        "title": report.title, "artist": report.artist, "start_ms": report.start_ms,
-                        "end_ms": report.end_ms, "duration_ms": report.duration_ms, "set_at": report.set_at,
-                        "set_by": request.sender, "file": report.file_name, "received_at": received}
+                        "title": report.title, "artist": report.artist, "duration_ms": report.duration_ms,
+                        "set_at": report.set_at, "set_by": request.sender, "file": report.file_name,
+                        "received_at": received,
+                        **({"start_ms": report.start_ms, "end_ms": report.end_ms} if tracks is None
+                           else {"tracks": parse_tracks(tracks)})}
     _save_json(RECORDING_TRIMS_FILE, waiting)
     return len(rows)
 
@@ -263,18 +273,21 @@ def recording_text(kind: str, recording_id: str) -> str:
     return f"YouTube video {recording_id}" if kind == RECORDING_YOUTUBE else f"library file #{recording_id}"
 
 
-def _entry_text(entry: dict) -> str:
-    return (f"{recording_text(entry['kind'], entry['id'])}: {trim_label(entry['start_ms'], entry['end_ms'])} "
+def entry_text(entry: dict) -> str:
+    what = (f"{len(entry['tracks'])} song(s) inside" if "tracks" in entry
+            else trim_label(entry["start_ms"], entry["end_ms"]))
+    return (f"{recording_text(entry['kind'], entry['id'])}: {what} "
             f"(set by {entry.get('set_by') or 'someone not logged in'})")
 
 
 def apply_trim_entry(music_session, entry: dict) -> str:
-    """Store a waiting entry (unless a later trim is stored); what happened.
-    Caller commits music_session."""
-    if not store_trim(music_session, entry["kind"], entry["id"], entry["start_ms"], entry["end_ms"],
-                      entry["set_at"], by_owner=False):
+    """Store a waiting entry (unless the owner's or a later one is stored);
+    what happened. Caller commits music_session."""
+    store, value = ((store_tracklist, (entry["tracks"],)) if "tracks" in entry
+                    else (store_trim, (entry["start_ms"], entry["end_ms"])))
+    if not store(music_session, entry["kind"], entry["id"], *value, entry["set_at"], by_owner=False):
         return KEPT
-    return _entry_text(entry)
+    return entry_text(entry)
 
 
 def settle_waiting_trims(music_session, now: datetime | None = None) -> list[dict]:
@@ -295,7 +308,8 @@ def settle_waiting_trims(music_session, now: datetime | None = None) -> list[dic
                 continue
             dropped = f"waited {RECORDING_TRIM_WAIT_DAYS} days for its song"
         if dropped is None and not rule_on(RULE):
-            entry["held"] = "the rule for Leina Radio's start and end times is off in Settings -> Automation"
+            entry["held"] = ("the rule for Leina Radio's start and end times and song lists is off in "
+                             "Settings -> Automation")
             continue
         label = _label(song, entry)
         if dropped is not None:
@@ -304,11 +318,13 @@ def settle_waiting_trims(music_session, now: datetime | None = None) -> list[dic
             outcome = apply_trim_entry(music_session, entry)
             changed = outcome != KEPT
         del waiting[key]
-        mlog(f"Recording trim from {entry.get('file')}, {label}: {outcome}")
+        mlog(f"Recording {'tracklist' if 'tracks' in entry else 'trim'} from {entry.get('file')}, {label}: {outcome}")
         if changed:
-            changes.append({"at": now_iso(), "kind": "recording_trim",
+            inside = "tracks" in entry
+            changes.append({"at": now_iso(), "kind": "recording_tracklist" if inside else "recording_trim",
                             "song_id": song.id if song is not None and song is not _NO_SONG else None,
-                            "text": f"{label}: start and end of {outcome}", "files": [entry.get("file")]})
+                            "text": f"{label}: {'songs' if inside else 'start and end'} of {outcome}",
+                            "files": [entry.get("file")]})
     music_session.commit()
     _save_json(RECORDING_TRIMS_FILE, waiting)
     return changes

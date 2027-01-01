@@ -224,8 +224,8 @@ AUTOMATION_RULE_LABELS = {
                              "found the same video and it plays here",
     "field_correction_permitted": "Requests - field correction: save it when its sender may save corrections "
                                   "without review and nothing about it conflicts",
-    "recording_trims": "Requests - start and end of a recording: save the times Leina Radio sent for a "
-                       "YouTube video or library file a song of the database has",
+    "recording_trims": "Requests - start and end of a recording, songs inside it: save what Leina Radio sent for "
+                       "a YouTube video or library file a song of the database has",
     "clean_names_lookalike_letters": "Clean names: fix names mixing Latin and Cyrillic look-alike letters",
     "clean_names_producer_credit": "Clean names: take producer credits out of titles and albums",
     "clean_names_feat": "Clean names: move featured artists from titles to the songs' artists (not a name "
@@ -910,8 +910,8 @@ PERMISSION_LABELS = {
     PERMISSION_ADD_SONGS: "Songs asked for from Leina Radio may be added without review (by your rules in "
                           "Settings -> Automation)",
     PERMISSION_VIEW_AUTOMATION: "See what the automation did (MDB Portable)",
-    PERMISSION_EDIT_RECORDING_TRIMS: "Set where a recording's music starts and ends from Leina Radio (the "
-                                     "times reach every Leina Radio)",
+    PERMISSION_EDIT_RECORDING_TRIMS: "Set where a recording's music starts and ends, and which songs are in it, "
+                                     "from Leina Radio (they reach every Leina Radio)",
     PERMISSION_ANSWER_REQUESTS: "Settle Leina Radio's requests from MDB Portable (songs are added, links changed)",
 }
 
@@ -1235,7 +1235,7 @@ INSTRUMENTAL_GENRE_HINTS = ("instrumental", "ambient", "post-rock", "classical",
 # waiting for its song (a song request the owner hasn't settled) or for
 # LRCLIB is dropped after this many days
 LYRICS_OFFSET_WAIT_DAYS = 90
-# Leina Radio's start / end of a recording (utils/database/recording_trims.py):
+# Leina Radio's start / end of a recording and the songs inside it (utils/database/recording_trims.py):
 # kept in this inbox file until settled; one for a video no song has yet (its
 # song request not settled) is dropped after this many days
 RECORDING_TRIMS_FILE = "recording_trims.json"

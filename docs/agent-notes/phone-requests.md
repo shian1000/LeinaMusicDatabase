@@ -276,8 +276,8 @@ an artist name several database artists go by, `import_engine.same_name_artists(
 import itself always asks about, never picking one unattended), which no rule
 overrides. A user's `add_songs` permission is only such a fact. The rest goes to `Inbox/review/` with
 a note why. Lyrics timing (`lyrics_offsets`) is never reviewed: taken into lyrics.db
-(`lyrics_offsets.py`, lyrics.db: [catalog-names-languages.md](catalog-names-languages.md)); recording trims are taken by the built-in rule
-`recording_trims` (`recording_trims.py`, [catalog-songs.md](catalog-songs.md)). Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
+(`lyrics_offsets.py`, lyrics.db: [catalog-names-languages.md](catalog-names-languages.md)); recording trims and tracklists are taken by the built-in rule
+`recording_trims` (`recording_trims.py`, `recording_tracklists.py`, [catalog-songs.md](catalog-songs.md)). Manage database → "Resolve new requests" (`utils/ui/inbox_request_review.py`) runs the
 same pass, then asks about `review/`. Otherwise a phone's value never lands without review or a
 rule the owner made. The
 pass never runs while the app is open (`app_lock.py`: `main.py` holds an flock shared, the pass

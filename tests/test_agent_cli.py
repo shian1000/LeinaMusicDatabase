@@ -852,6 +852,27 @@ def test_song_trim_lists_sets_and_clears_a_video_s_trim(env):
     assert result["recording"]["by_owner"]  # kept, so Leina Radio's trims don't replace it
 
 
+def test_song_tracks_sets_lists_and_clears_the_songs_inside_a_video(env, tmp_path):
+    s = env["factory"]()
+    s.get(Song, 4601).youtube_video_id = "ownLinkVid1"
+    s.commit()
+    path = tmp_path / "list.txt"
+    path.write_text("* = muted\n0:20 Elise Trouw - Losing Sleep\n* 4:38 Nobody - Unknown\n")
+    code, result = _run("song", "tracks", 4601, "--video", "ownLinkVid1", "--set", path, "--replaceable")
+    assert code == 0, result
+    assert [(t["start"], t["song_id"], t["muted"]) for t in result["recording"]["tracks"]] == [
+        ("0:20", 4602, False), ("4:38", None, True)]
+    assert result["recording"]["without_song"] == 1 and not result["recording"]["by_owner"]
+    code, result = _run("song", "tracks", 4601)
+    assert code == 0 and len(result["recordings"][0]["tracks"]) == 2
+    path.write_text("nothing here")
+    assert _run("song", "tracks", 4601, "--video", "ownLinkVid1", "--set", path)[1]["code"] == "bad_value"
+    assert _run("song", "tracks", 4601, "--video", "otherVideo1", "--clear")[1]["code"] == "not_found"
+    assert _run("song", "tracks", 4601, "--clear")[1]["code"] == "bad_arguments"
+    code, result = _run("song", "tracks", 4601, "--video", "ownLinkVid1", "--clear")
+    assert code == 0 and result["recording"]["tracks"] == [] and result["recording"]["by_owner"]
+
+
 def test_song_add_goes_through_the_import(env, monkeypatch):
     entries_seen = []
 

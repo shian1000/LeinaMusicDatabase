@@ -310,13 +310,19 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   permission (Users → Permissions; anyone else's are dropped) are taken into `Inbox/recording_trims.json` by the
   automatic pass (latest `set_at` per recording) and stored in music.db's `youtube_video_trims` /
   files.db's `file_trims` for a recording a song has, while Settings → Automation's rule
-  "Requests - start and end of a recording" is on; off, they wait for the owner at the end of
+  "Requests - start and end of a recording, songs inside it" is on; off, they wait for the owner at the end of
   "Resolve new requests" (ticked = saved, the rest dropped on a yes). A requested song's video
   waits for its request (90 days at most), a rejected one is dropped. A bad row (kind, id shape,
   negative / reversed / past-the-length times) sends the whole file to `rejected/`. The owner sets
   them in Song actions → "Start and end of recordings" or `mdcli song trim`; those are never
   replaced by Leina Radio's (`set_by_owner`, a cleared one kept as an empty row). Each stored trim is a
   line of `auto_report.json`. Rules: `utils/database/recording_trims.py`.
+- **Songs inside a recording (2027-01-01):** `recording_tracklists` rows (a compilation's list: which
+  song starts when) go the same way as the trims above - same permission, rule, waiting file (keys
+  `tracks:...`) and review - into music.db's `youtube_video_tracks` / files.db's `file_tracks`, each
+  replacing the recording's whole list. The owner's side: Song actions → "Songs inside a recording"
+  or `mdcli song tracks`. Entries without a song are matched again after each import that added
+  songs. Rules: `utils/database/recording_tracklists.py`.
 - **Automatic pass (2026-10-14)** — `utils/database/inbox_auto.py`, run by the `musicdatabase-inbox`
   systemd user timer (`auto_resolve_requests.py` at the repo root, the venv's python with
   `venv/bin` on PATH for yt-dlp/deno; installed with the sharing service by

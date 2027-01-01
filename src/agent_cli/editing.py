@@ -773,6 +773,83 @@ def song_add(artist: str, title: str, youtube: str | None = None, kind: str | No
                 **log}
 
 
+def _recording_key(video: str | None, file_id: int | None) -> tuple[str, str]:
+    from musicdatabase_core.lyrics_timing import RECORDING_SERVER, RECORDING_YOUTUBE
+    from utils.youtube.manage_youtube_playlists import extract_video_id
+    if (video is None) == (file_id is None):
+        raise CliError("give one of --video / --file", code="bad_arguments")
+    if video is None:
+        return RECORDING_SERVER, str(file_id)
+    video_id = extract_video_id(video.strip())
+    if video_id is None:
+        raise CliError(f"{video!r} isn't a YouTube video link", code="bad_value")
+    return RECORDING_YOUTUBE, video_id
+
+
+def _recording_of(recordings: list[dict], key: tuple, song_id: int) -> dict:
+    for recording in recordings:
+        if (recording["kind"], recording["id"]) == key:
+            return recording
+    raise CliError(f"{' '.join(key)} isn't a recording of song #{song_id}", code="not_found", recordings=recordings)
+
+
+def song_tracks(song_id, video: str | None = None, file_id: int | None = None, list_file: str | None = None,
+                clear: bool = False, replaceable: bool = False) -> dict:
+    """The songs inside one of the song's recordings (recording_tracklists.py).
+    Without --video / --file: every recording's. --set: replace the whole list
+    with a text file's; --clear: none. Set here = the owner's: a list from
+    Leina Radio never replaces it, unless `replaceable`."""
+    from utils.database.database_sessions import submit_global_database_session
+    from utils.database.recording_tracklists import (
+        keep_song_ids,
+        parse_tracklist,
+        recording_tracklist,
+        store_tracklist,
+    )
+    from utils.database.recording_trims import format_ms, song_recordings
+
+    def recordings_json(session, song):
+        result = []
+        for r in song_recordings(session, song):
+            stored = recording_tracklist(session, r["kind"], r["id"])
+            tracks = [{"start": format_ms(t["start_ms"]), **t} for t in stored["tracks"]]
+            result.append({"kind": r["kind"], "id": r["id"], "what": r["what"], **stored, "tracks": tracks,
+                           "without_song": sum(t["song_id"] is None for t in tracks)})
+        return result
+
+    if not (list_file or clear):
+        if replaceable:
+            raise CliError("--replaceable goes with --set / --clear", code="bad_arguments")
+        with database(write=False) as session:
+            song = _song(session, song_id)
+            recordings = recordings_json(session, song)
+            if video is not None or file_id is not None:
+                recordings = [_recording_of(recordings, _recording_key(video, file_id), song.id)]
+            return {"song_id": song.id, "recordings": recordings}
+    if list_file and clear:
+        raise CliError("--clear takes no --set", code="bad_arguments")
+    key = _recording_key(video, file_id)
+    tracks = []
+    if list_file:
+        try:
+            with open(list_file, encoding="utf-8") as file:
+                tracks = parse_tracklist(file.read())
+        except (OSError, UnicodeDecodeError) as exc:
+            raise CliError(f"{list_file}: can't be read ({exc})", code="bad_value") from exc
+        if not tracks:
+            raise CliError(f"{list_file}: no line has a time and a song", code="bad_value")
+    with database(write=True) as session:
+        song = _song(session, song_id)
+        before = _recording_of(recordings_json(session, song), key, song.id)
+        try:
+            store_tracklist(session, *key, keep_song_ids(tracks, before["tracks"]), replaceable=replaceable)
+        except ValueError as exc:
+            raise CliError(str(exc), code="bad_value") from exc
+        submit_global_database_session()
+        return {"song_id": song.id, "recording": _recording_of(recordings_json(session, song), key, song.id),
+                "before": before}
+
+
 def song_trim(song_id, video: str | None = None, file_id: int | None = None, start: str | None = None,
               end: str | None = None, clear: bool = False) -> dict:
     """Where the music of one of the song's recordings starts and ends
@@ -780,36 +857,23 @@ def song_trim(song_id, video: str | None = None, file_id: int | None = None, sta
     their trims. --start / --end: a time ("3:45.5", "-" = none, left out =
     unchanged); --clear: no trim. Set here = the owner's: a trim from Leina
     Radio never replaces it (a cleared one too)."""
-    from musicdatabase_core.lyrics_timing import RECORDING_SERVER, RECORDING_YOUTUBE
     from utils.database.database_sessions import submit_global_database_session
     from utils.database.recording_trims import format_ms, parse_ms, song_recordings, store_trim
-    from utils.youtube.manage_youtube_playlists import extract_video_id
 
     def recordings_json(session, song):
         return [{**r, "start": format_ms(r["start_ms"]), "end": format_ms(r["end_ms"])}
                 for r in song_recordings(session, song)]
 
-    if (video is None) == (file_id is None):
-        if video is None and start is None and end is None and not clear:
-            with database(write=False) as session:
-                song = _song(session, song_id)
-                return {"song_id": song.id, "recordings": recordings_json(session, song)}
-        raise CliError("give one of --video / --file", code="bad_arguments")
+    if video is None and file_id is None and start is None and end is None and not clear:
+        with database(write=False) as session:
+            song = _song(session, song_id)
+            return {"song_id": song.id, "recordings": recordings_json(session, song)}
+    key = _recording_key(video, file_id)
     if clear and (start is not None or end is not None):
         raise CliError("--clear takes no --start / --end", code="bad_arguments")
-    if video is not None:
-        kind, recording_id = RECORDING_YOUTUBE, extract_video_id(video.strip())
-        if recording_id is None:
-            raise CliError(f"{video!r} isn't a YouTube video link", code="bad_value")
-    else:
-        kind, recording_id = RECORDING_SERVER, str(file_id)
     with database(write=True) as session:
         song = _song(session, song_id)
-        recordings = recordings_json(session, song)
-        current = next((r for r in recordings if (r["kind"], r["id"]) == (kind, recording_id)), None)
-        if current is None:
-            raise CliError(f"{kind} {recording_id} isn't a recording of song #{song.id}", code="not_found",
-                           recordings=recordings)
+        current = _recording_of(recordings_json(session, song), key, song.id)
         times = {}
         for name, text in (("start_ms", start), ("end_ms", end)):
             try:
@@ -817,10 +881,9 @@ def song_trim(song_id, video: str | None = None, file_id: int | None = None, sta
             except ValueError as exc:
                 raise CliError(str(exc), code="bad_value") from exc
         try:
-            store_trim(session, kind, recording_id, times["start_ms"], times["end_ms"])
+            store_trim(session, *key, times["start_ms"], times["end_ms"])
         except ValueError as exc:
             raise CliError(str(exc), code="bad_value") from exc
         submit_global_database_session()
-        after = next(r for r in recordings_json(session, song) if (r["kind"], r["id"]) == (kind, recording_id))
-        return {"song_id": song.id, "recording": after,
+        return {"song_id": song.id, "recording": _recording_of(recordings_json(session, song), key, song.id),
                 "before": {"start": current["start"], "end": current["end"]}}

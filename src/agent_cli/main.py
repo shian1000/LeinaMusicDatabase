@@ -99,6 +99,15 @@ def build_parser() -> argparse.ArgumentParser:
     trim.add_argument("--start", help="where the music starts, e.g. 0:05.5 ('-' = at the very start)")
     trim.add_argument("--end", help="where it ends, e.g. 3:45 ('-' = at the very end)")
     trim.add_argument("--clear", action="store_true", help="no trim")
+    tracks = sub.add_parser("tracks", help="the songs inside a song's video / library file - a compilation in one "
+                                           "recording (no --video / --file: list them)")
+    tracks.add_argument("id", type=int)
+    tracks.add_argument("--video", help="the YouTube video (link or id)")
+    tracks.add_argument("--file", type=int, help="the library file (files.id)")
+    tracks.add_argument("--set", dest="list_file", help="a text file with the whole list, \"4:38 Artist - Title\" a line")
+    tracks.add_argument("--clear", action="store_true", help="no songs listed")
+    tracks.add_argument("--replaceable", action="store_true",
+                        help="a list set later on Leina Radio may replace it (else it's the owner's for good)")
     remove_video = sub.add_parser("remove-video", help="take an additional YouTube video off the song")
     remove_video.add_argument("id", type=int)
     remove_video.add_argument("video")
@@ -203,6 +212,8 @@ def _dispatch(args) -> dict:
         return editing.song_feat(args.id, args.change, args.name, args.artist_id, args.role, args.new)
     if key == ("song", "trim"):
         return editing.song_trim(args.id, args.video, args.file, args.start, args.end, args.clear)
+    if key == ("song", "tracks"):
+        return editing.song_tracks(args.id, args.video, args.file, args.list_file, args.clear, args.replaceable)
     if key == ("song", "remove-video"):
         return editing.song_remove_video(args.id, args.video)
     if key == ("song", "add"):

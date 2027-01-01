@@ -25,6 +25,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
 from musicdatabase_core.lyrics_timing import MAX_OFFSET_MS, RECORDING_KINDS
+from musicdatabase_core.recording_tracklists import MAX_TRACKS_TEXT, TRACK_KEYS, parse_tracks, tracklist_problem
 from musicdatabase_core.recording_trims import MAX_TRIM_MS, trim_problem
 from musicdatabase_core.request_format import CORRECTABLE_FIELDS, REQUEST_NAME_RE
 
@@ -150,6 +151,17 @@ class RecordingTrim(_Row):
     set_at: Stamp
 
 
+class RecordingTracklist(_Row):
+    song_id: RowId | None = None
+    title: Text
+    artist: Text | None = None
+    recording_kind: Annotated[StrictStr, Field(min_length=1, max_length=32), AfterValidator(_no_nul)]
+    recording_id: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    tracks: Annotated[StrictStr, Field(max_length=MAX_TRACKS_TEXT)]
+    duration_ms: Millis | None = None
+    set_at: Stamp
+
+
 # The app's schemas (outbox.dart): MDHS reads these tables by name
 _REQUEST_SCHEMA = """CREATE TABLE request (format INTEGER NOT NULL, created_at TEXT NOT NULL, user_name TEXT,
     app TEXT NOT NULL)"""
@@ -178,6 +190,10 @@ REPORT_TABLES = {
     "recording_trims": (RecordingTrim, """CREATE TABLE recording_trims (song_id INTEGER, title TEXT NOT NULL,
         artist TEXT, recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL, start_ms INTEGER, end_ms INTEGER,
         duration_ms INTEGER, set_at TEXT NOT NULL, PRIMARY KEY (recording_kind, recording_id))"""),
+    "recording_tracklists": (RecordingTracklist, """CREATE TABLE recording_tracklists (song_id INTEGER,
+        title TEXT NOT NULL, artist TEXT, recording_kind TEXT NOT NULL, recording_id TEXT NOT NULL,
+        tracks TEXT NOT NULL, duration_ms INTEGER, set_at TEXT NOT NULL,
+        PRIMARY KEY (recording_kind, recording_id))"""),
 }
 _ALLOWED_PRAGMAS = {"table_xinfo", "quick_check", "trusted_schema"}
 _AUTOINDEX_RE = re.compile(r"^sqlite_autoindex_[A-Za-z_]+_[0-9]+$")
@@ -275,6 +291,14 @@ def _check_kinds(table: str, rows: list[_Row]) -> None:
                                    row.set_at)
             if problem:
                 raise _Refuse(f"recording_trims: {problem}")
+        if table == "recording_tracklists":
+            problem = tracklist_problem(row.recording_kind, row.recording_id, row.tracks, row.duration_ms, row.set_at)
+            if problem:
+                raise _Refuse(f"recording_tracklists: {problem}")
+            tracks = parse_tracks(row.tracks)
+            if any(set(track) - TRACK_KEYS for track in tracks):
+                raise _Hold("something about a track this version doesn't know")
+            row.tracks = json.dumps(tracks, ensure_ascii=False)
         if table == "field_corrections" and (row.table_name, row.column_name) not in CORRECTABLE_FIELDS:
             raise _Hold("a corrected field this version doesn't know")
 

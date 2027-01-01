@@ -46,7 +46,7 @@ field_corrections (handled in inbox_field_corrections.py),
 found_youtube_links (inbox_found_links.py), song_requests
 (inbox_song_requests.py), album_requests (inbox_album_requests.py) and
 lyrics_offsets (lyrics_offsets.py, taken into lyrics.db as they come) and
-recording_trims (recording_trims.py, taken as they come). A file with a
+recording_trims / recording_tracklists (recording_trims.py, taken as they come). A file with a
 table this version doesn't know stays in new/, so a later version can still
 handle that part.
 
@@ -99,6 +99,7 @@ from utils.database.song_kinds import is_full_album
 from config.constants import NO_VIDEO_SENTINEL
 from musicdatabase_core.file_tools import connect_read_only
 from musicdatabase_core.lyrics_timing import MAX_OFFSET_MS, RECORDING_KINDS
+from musicdatabase_core.recording_tracklists import tracklist_problem
 from musicdatabase_core.recording_trims import trim_problem
 
 INBOX_DIR = Path(str(Settings.phone_inbox_dir)) if Settings.phone_inbox_dir else None
@@ -126,8 +127,9 @@ SONG_REQUESTS_TABLE = "song_requests"
 ALBUM_REQUESTS_TABLE = "album_requests"
 LYRICS_OFFSETS_TABLE = "lyrics_offsets"
 RECORDING_TRIMS_TABLE = "recording_trims"
+RECORDING_TRACKLISTS_TABLE = "recording_tracklists"
 KNOWN_TABLES = {"request", DEAD_LINKS_TABLE, FIELD_CORRECTIONS_TABLE, FOUND_LINKS_TABLE, SONG_REQUESTS_TABLE,
-                ALBUM_REQUESTS_TABLE, LYRICS_OFFSETS_TABLE, RECORDING_TRIMS_TABLE}
+                ALBUM_REQUESTS_TABLE, LYRICS_OFFSETS_TABLE, RECORDING_TRIMS_TABLE, RECORDING_TRACKLISTS_TABLE}
 # Android's SQLiteDatabase adds this to every file it creates (just the locale) -
 # not a request, so it never keeps a file in the inbox
 PLATFORM_TABLES = {"android_metadata"}
@@ -257,6 +259,21 @@ class RecordingTrimReport:
 
 
 @dataclass
+class RecordingTracklistReport:
+    """The songs inside one recording, as Leina Radio's user set them (app
+    hand-off musicdatabase-recording-tracklists.md)."""
+    file_name: str
+    song_id: int | None  # the compilation's; None = it isn't in music.db
+    title: str
+    artist: str | None
+    recording_kind: str  # lyrics_timing.RECORDING_KINDS
+    recording_id: str
+    tracks: str  # JSON (recording_tracklists.parse_tracks()); "[]" = the list was cleared
+    duration_ms: int | None
+    set_at: str
+
+
+@dataclass
 class RequestFile:
     path: Path
     format: int | None = None
@@ -270,6 +287,7 @@ class RequestFile:
     album_requests: list[AlbumRequestReport] = field(default_factory=list)
     lyrics_offsets: list[LyricsOffsetReport] = field(default_factory=list)
     recording_trims: list[RecordingTrimReport] = field(default_factory=list)
+    recording_tracklists: list[RecordingTracklistReport] = field(default_factory=list)
     unknown_tables: list[str] = field(default_factory=list)
     error: str | None = None  # not a readable request file
     package: dict | None = None  # packages.json's entry: imported from a request package
@@ -522,16 +540,21 @@ def offset_report_readable(report: LyricsOffsetReport) -> bool:
             and (report.lrclib_id is None or report.lrclib_id > 0))
 
 
-def trim_report_problem(report: RecordingTrimReport) -> str | None:
-    """Why the row can't be taken (recording_trims.trim_problem() plus the
-    texts' types), or None."""
+def _recording_problem(request: "RequestFile", report: RecordingTrimReport | RecordingTracklistReport) -> str | None:
+    """Why a trim's or tracklist's row can't be taken (the core's trim_problem()
+    / tracklist_problem() plus the texts' types), or None."""
     def text(value, longest=1000):
         return isinstance(value, str) and 0 < len(value) <= longest
     if not (text(report.title) and (report.artist is None or text(report.artist)) and text(report.set_at, 64)
             and (report.song_id is None or report.song_id > 0)):
-        return "an unreadable row"
-    return trim_problem(report.recording_kind, report.recording_id, report.start_ms, report.end_ms,
-                        report.duration_ms, report.set_at)
+        return ": an unreadable row"
+    if isinstance(report, RecordingTracklistReport):
+        problem = tracklist_problem(report.recording_kind, report.recording_id, report.tracks,
+                                    report.duration_ms, report.set_at)
+    else:
+        problem = trim_problem(report.recording_kind, report.recording_id, report.start_ms, report.end_ms,
+                               report.duration_ms, report.set_at)
+    return f": {problem}" if problem else None
 
 
 def _offset_problem(request: "RequestFile", report: LyricsOffsetReport) -> str | None:
@@ -541,11 +564,6 @@ def _offset_problem(request: "RequestFile", report: LyricsOffsetReport) -> str |
         # A later kind of recording: kept for the version that knows it
         request.unknown_tables.append(f"{LYRICS_OFFSETS_TABLE} ({report.recording_kind})")
     return None
-
-
-def _trim_problem(request: "RequestFile", report: RecordingTrimReport) -> str | None:
-    problem = trim_report_problem(report)
-    return f": {problem}" if problem else None
 
 
 @dataclass(frozen=True)
@@ -577,7 +595,9 @@ _REQUEST_TABLES = (
     _RequestTable(LYRICS_OFFSETS_TABLE, "lyrics_offsets", LyricsOffsetReport, ids=("song_id", "offset_ms", "lrclib_id"),
                   optional=("song_id", "artist", "lrclib_id"), problem=_offset_problem),
     _RequestTable(RECORDING_TRIMS_TABLE, "recording_trims", RecordingTrimReport, ids=("song_id",),
-                  optional=("song_id", "artist", "start_ms", "end_ms", "duration_ms"), problem=_trim_problem),
+                  optional=("song_id", "artist", "start_ms", "end_ms", "duration_ms"), problem=_recording_problem),
+    _RequestTable(RECORDING_TRACKLISTS_TABLE, "recording_tracklists", RecordingTracklistReport, ids=("song_id",),
+                  optional=("song_id", "artist", "duration_ms"), problem=_recording_problem),
 )
 
 
@@ -1263,7 +1283,8 @@ def finish_request_files(requests: list[RequestFile], cases: list,
                 and not any(id(report) in open_reports
                             for report in request.dead_links + request.field_corrections
                             + request.found_links + request.song_requests + request.album_requests
-                            + request.lyrics_offsets + request.recording_trims))
+                            + request.lyrics_offsets + request.recording_trims
+                            + request.recording_tracklists))
         if done:
             request.path = _move(request.path, PROCESSED)
             moved.append(request)

@@ -2046,6 +2046,9 @@ def run_import_batch(metadata_list: list, pre_skipped: list = None, late_entries
     batch.split_new_artists()
     from utils.database.versions import link_new_versions
     link_new_versions(music_session, batch.added)
+    if batch.added:
+        from utils.database.recording_tracklists import link_missing_tracks
+        link_missing_tracks(music_session)
     music_session.commit()
     # A new song whose album title another artist already uses was left
     # without an album row (utils/database/albums.py) - settle those now

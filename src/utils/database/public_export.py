@@ -67,6 +67,9 @@ MUSIC_SPEC = DatabaseSpec("music.db", {
     "youtube_video_durations": TableSpec(("video_id", "duration_s", "fetched_at")),
     # Where a public video's music starts and ends (migration 0030)
     "youtube_video_trims": TableSpec(("video_id", "start_ms", "end_ms", "set_at")),
+    # The songs inside a public video (migration 0031)
+    "youtube_video_tracks": TableSpec(("video_id", "start_ms", "song_id", "title", "artist", "muted")),
+    "youtube_video_tracklists": TableSpec(("video_id", "set_at")),
     "additional_youtube_videos": TableSpec(("video_id", "song_id", "source", "added_at")),
     # The public names romanized (and the owner's forms of them); the app reads
     # artists with it, so a fresh install from this copy needs the table

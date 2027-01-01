@@ -82,7 +82,7 @@ GPLv2-only or proprietary).
 each step's questions logged),
 Resolve new requests (`requests status|auto|list|answer <answers.json>|repoint <id> <song id>`), Pending questions
 (`pending list|answer <answers.json>`), the song / artist
-editor (`song show|find|set|artist|kind|cover|add-video|remove-video|trim|feat|add|merge|delete`, `artist
+editor (`song show|find|set|artist|kind|cover|add-video|remove-video|trim|tracks|feat|add|merge|delete`, `artist
 show|find|rename|set|delete|split`), one album's tracklist (`album fill`), a library file's song (`file show|set`), `share submit` and `share publish` (GitHub), answering in JSON
 on stdout (messages on stderr; an answer's `case_id` is compared in NFC - a listed id may hold
 decomposed Hangul). Use it rather than driving `main.py` in a pty. Reference, option keys and the answers
@@ -163,6 +163,8 @@ the note, then read that section, not the whole file).
   offers `merge_instead_of_deleting()` and runs `reject_requests_before_deleting()`.
 - `song_references.py` - keeps `songs.id` valid in the other files: merges call `record_song_merge()`,
   bulk deletes `record_song_deletions()`.
+- `recording_tracklists.py` - the songs inside one recording (a compilation); its requests go through
+  `recording_trims.py`'s steps. `link_missing_tracks()` runs at the end of every import.
 - `additional_videos.py`, `video_durations.py`, `recording_trims.py` - a song's other videos (only for
   recognising it), video lengths (0 never stored), where a recording's music starts and ends.
 - `files_index.py` - `files.db`, the music library's files matched to songs.
@@ -271,7 +273,9 @@ the note, then read that section, not the whole file).
   the Data API only about videos not stored yet), and `additional_youtube_videos` (migration 0018:
   more videos of a song, only for recognising a played video; `songs.youtube_video_id` wins), and
   `youtube_video_trims` (migration 0030: where a video's music starts and ends, by video; a library
-  file's are files.db's `file_trims`; [handoff](docs/handoffs/recording-trims-for-musicdatabaseapp.md)). Matching keeps a track apart from the full album of the same name
+  file's are files.db's `file_trims`; [handoff](docs/handoffs/recording-trims-for-musicdatabaseapp.md)), and
+  `youtube_video_tracks` (migration 0031: which song starts when inside a video; a library file's are files.db's
+  `file_tracks`; [handoff](docs/handoffs/recording-tracklists-for-musicdatabaseapp.md)). Matching keeps a track apart from the full album of the same name
   (`song_kinds.songs_for_entry()`, entries carry `duration_s`); candidates are reviewed in Manage
   database → "Find full albums".
   [ADR-0003](docs/decisions/0003-phone-client-fills-gaps.md).

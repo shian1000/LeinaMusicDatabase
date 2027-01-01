@@ -160,6 +160,14 @@ aliases       other spellings, comma-separated
   link never brings the old video's trim; rows of videos no song uses may stay). Public. A library
   file's trims are files.db's `file_trims`, never here (they'd publish the library's file ids).
   App side: [`handoffs/recording-trims-for-musicdatabaseapp.md`](handoffs/recording-trims-for-musicdatabaseapp.md).
+- `youtube_video_tracks` / `youtube_video_tracklists` (migration 0031) — the songs inside a YouTube
+  video (a compilation in one recording): `(video_id, start_ms)` PK, `song_id` (NULL = not in
+  music.db; a trigger on `song_id_changes` follows merges, a deletion leaves NULL), `title` /
+  `artist` as typed, `muted`; and one row per list ever set: `set_at`, `set_by_owner` (1 = never
+  replaced from Leina Radio; NULL in the public copy), kept for a cleared list too. Public. A library
+  file's are files.db's `file_tracks` / `file_tracklists` (files/0003), followed by
+  `song_id_replay.py`. `utils/database/recording_tracklists.py`. App side:
+  [`handoffs/recording-tracklists-for-musicdatabaseapp.md`](handoffs/recording-tracklists-for-musicdatabaseapp.md).
 
 - `Artist.name` has **no uniqueness constraint** — the DB will happily hold two rows with the same
   name. Preventing accidental duplicates is an application-layer concern (fuzzy matching before

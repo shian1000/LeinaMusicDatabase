@@ -84,6 +84,28 @@ class FileTrim(FilesBase):
     set_by_owner = Column(Integer)  # 1 = the owner's: Leina Radio's never replace it
 
 
+class FileTrack(FilesBase):
+    """A song inside a library file (migrations/files/0003,
+    utils/database/recording_tracklists.py): never touched by the scan."""
+    __tablename__ = "file_tracks"
+
+    file_id = Column(Integer, primary_key=True)
+    start_ms = Column(Integer, primary_key=True)
+    song_id = Column(Integer, index=True)  # NULL = not in music.db
+    title = Column(String, nullable=False)  # as typed, like artist
+    artist = Column(String)
+    muted = Column(Integer)  # 1 = no sound there
+
+
+class FileTracklist(FilesBase):
+    """A library file's list of songs as a whole; a cleared one stays."""
+    __tablename__ = "file_tracklists"
+
+    file_id = Column(Integer, primary_key=True)
+    set_at = Column(String, nullable=False)
+    set_by_owner = Column(Integer)  # 1 = the owner's: Leina Radio's never replace it
+
+
 class LibraryUnavailableError(Exception):
     """The library folder isn't set, isn't there (e.g. its drive isn't plugged in) or isn't local."""
 

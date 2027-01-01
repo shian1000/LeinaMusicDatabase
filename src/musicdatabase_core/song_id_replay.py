@@ -31,6 +31,9 @@ def replay(conn, changes: list, has_playlists: bool = False, has_tags: bool = Tr
         if change_id <= last:
             continue
         params = {"old": old_id, "new": new_id, "auto": auto_match_source}
+        if has_files:
+            # Songs inside a file: merged -> the kept song, deleted -> NULL (the names stay)
+            touched += conn.execute("UPDATE file_tracks SET song_id = :new WHERE song_id = :old", params).rowcount
         if has_playlists:
             # Merged -> the kept song, deleted -> NULL (title/artist/video stay)
             if changed_playlists is not None:

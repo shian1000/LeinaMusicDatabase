@@ -63,6 +63,22 @@ additional video, a settled request's video, any files.db file) while the built-
 sets them in Song actions → "Start and end of recordings" and `mdcli song trim`. Names and
 columns are the app's contract ([handoff](../handoffs/recording-trims-for-musicdatabaseapp.md)).
 
+## `recording_tracklists.py`
+
+`recording_tracklists.py` — the songs inside one recording (a compilation, `songs.kind`
+'full_album'): music.db's public `youtube_video_tracks` (migration 0031) and files.db's private
+`file_tracks` (files/0003). A second table of each, `..._tracklists`, holds `set_at` /
+`set_by_owner` per list and keeps the row of a cleared one, so an older list can't bring it back.
+Requests share `recording_trims.py`'s steps, rule, permission and waiting file: an entry with
+"tracks" is a list. One check for the inbox and MDW: `musicdatabase_core/recording_tracklists.py`;
+a start past the recording's length is let through on purpose (a list pasted from another upload).
+A track's song: the phone's id when it still exists, else `LocalSongMatcher.match_exact()` - never
+the looser match, nobody reviews it - and never a full album. `link_missing_tracks()` tries the
+rest again at the end of `run_import_batch()` when it added songs (~10 ms a track). Merges and
+deletions: a trigger on `song_id_changes` in music.db, `song_id_replay.replay()` for files.db.
+`parse_tracklist()` reads a pasted list as the app's `parseTracklist()` does; keep them alike
+([handoff](../handoffs/recording-tracklists-for-musicdatabaseapp.md)).
+
 ## `projects.py`
 
 `projects.py` — the `projects` dictionary and `songs.project_id` (migration 0019): the series a

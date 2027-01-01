@@ -335,6 +335,38 @@ class YoutubeVideoTrim(Base):
 
 
 # --------------------
+# The songs inside a YouTube video (migration 0031), by video id - read by
+# Leina Radio. utils/database/recording_tracklists.py
+# --------------------
+class YoutubeVideoTrack(Base):
+    __tablename__ = "youtube_video_tracks"
+
+    video_id = Column(String, primary_key=True)
+    start_ms = Column(Integer, primary_key=True)
+    song_id = Column(Integer, index=True)  # NULL = not in music.db
+    title = Column(String, nullable=False)  # as typed, like artist
+    artist = Column(String)
+    muted = Column(Integer)  # 1 = the upload has no sound there
+
+
+class YoutubeVideoTracklist(Base):
+    __tablename__ = "youtube_video_tracklists"
+
+    video_id = Column(String, primary_key=True)
+    set_at = Column(String, nullable=False)
+    set_by_owner = Column(Integer)  # 1 = the owner's: Leina Radio's never replace it
+
+# Same trigger as migration 0031 (see bad_youtube_videos_follow_songs above)
+event.listen(SongIdChange.__table__, "after_create", DDL("""
+CREATE TRIGGER IF NOT EXISTS youtube_video_tracks_follow_songs
+AFTER INSERT ON song_id_changes
+BEGIN
+	UPDATE youtube_video_tracks SET song_id = NEW.new_song_id WHERE song_id = NEW.old_song_id;
+END
+"""))
+
+
+# --------------------
 # A song's YouTube videos other than its own link (migration 0018), by video
 # id - read by Leina Radio too, to recognise a played video.
 # utils/database/additional_videos.py
