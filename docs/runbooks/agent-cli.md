@@ -91,6 +91,19 @@ checks.db's `pending_questions` (`done_checks.ask_later()`, the `later=` of `pro
   artist agreement is read again from the database. Answers `answered` (`id`, `label`, `value`, `rule`,
   `by`) and `left`.
 
+Answering a long list for the owner - what went wrong when guessing (1,490 questions, 2027-01-01):
+- A language read from the stored lyrics is only as good as the text: LRCLIB files other songs' texts
+  under the right artist and title, in every one of its records for the song (KSU's "Martwy rok" had the
+  Khasi anthem). An odd language isn't proof either: Kult's "Dziewczyna o perłowych włosach" is sung in
+  Hungarian. Settle it with the official upload's description, which often holds the words, before
+  saving a language or dropping the text. There is no mdcli command for lyrics: `lyrics_store.reject_lyrics()`
+  / `save_lyrics()` under `app_lock.wait_for_exclusive_lock()`.
+- A `duplicated_songs` label names only the kept song's artist: "Levell: keep [45111] Fantasy  <-  [2999]
+  Fantasy" was Levell's and Dyé's song. Look both up with `song show` before saying yes.
+- `stored_years`: MusicBrainz's first release of a title may be another recording. For a box of live
+  versions take each recording's `first-release-date` from the release itself (`release/<id>?inc=recordings`).
+- After `again`, give `run-all --answers` the names, not `"all"`: the step may list more items by then.
+
 ## Requests (Manage database → "Resolve new requests")
 
 | Command | Does |
