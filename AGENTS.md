@@ -199,6 +199,8 @@ the note, then read that section, not the whole file).
   `inbox_request_review.request_cases()` lists them all. An answer is saved only when the music session commits.
 - `song_request_*.py` - what a song request means: `_readings` (artist and title), `_songs` (the song music.db
   may have), `_musicbrainz`, `_facts`, `_rejections`. The indexes they need come from one `RequestLookups`.
+- `src/agent_cli/phone_review.py` - applies the owner's answers from MDB Portable (queue:
+  `musicdatabase_core/request_review.py`), run by the timer; never call `process()` holding the lock.
 - `inbox_auto.py` - the automatic pass, run by the `musicdatabase-inbox` timer, never while the app is
   open (`app_lock.py`). A phone's value lands only by review or a rule the owner made or left on.
 

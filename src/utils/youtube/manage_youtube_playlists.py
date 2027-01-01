@@ -1626,7 +1626,8 @@ def videos_exist_via_api(video_ids, streams: set | None = None, details: dict | 
     upcoming one or 0 seconds long - an ended stream with no recording
     (2026-11-25: 02eMuzRAapY, "Offline" in yt-dlp) is listed as fine too.
     `details`, when given, gets {video id: {"title": ..., "channel": ...,
-    "description": ...}} of every listed video, gone or not (the review shows them).
+    "description": ..., "duration_s": seconds or None}} of every listed video,
+    gone or not (the review shows them).
     The snippet costs no more quota (a call is 1 unit whatever its parts)."""
     snippet = streams is not None or details is not None
     batches = _videos_list(video_ids, "status,contentDetails" + (",snippet" if snippet else ""), "status")
@@ -1651,7 +1652,8 @@ def videos_exist_via_api(video_ids, streams: set | None = None, details: dict | 
                 if details is not None and item is not None:
                     about = item.get("snippet", {})
                     details[video_id] = {"title": about.get("title"), "channel": about.get("channelTitle"),
-                                         "description": about.get("description")}
+                                         "description": about.get("description"),
+                                         "duration_s": _duration_s(item)}
     except Exception as exc:
         flog(f"[YouTube API] videos.list failed: {exc}")
         return None
@@ -1661,13 +1663,21 @@ def videos_exist_via_api(video_ids, streams: set | None = None, details: dict | 
 _ISO_DURATION = re.compile(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
 
 
+def _duration_s(item: dict) -> int | None:
+    """A videos.list item's length in seconds, 0 for a stream still to come."""
+    match = _ISO_DURATION.match(item.get("contentDetails", {}).get("duration") or "")
+    if match is None:
+        return None
+    days, hours, minutes, seconds = (int(g or 0) for g in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
 def _is_stream(item: dict) -> bool:
     """Is a videos.list item a live or upcoming stream, or 0 seconds long
     (a stream that ended without a recording: "P0D")?"""
     if item.get("snippet", {}).get("liveBroadcastContent") in ("live", "upcoming"):
         return True
-    match = _ISO_DURATION.match(item.get("contentDetails", {}).get("duration") or "")
-    return bool(match) and not any(int(g or 0) for g in match.groups())
+    return _duration_s(item) == 0
 
 
 def video_durations_via_api(video_ids, on_found=None) -> dict | None:
@@ -1684,10 +1694,9 @@ def video_durations_via_api(video_ids, on_found=None) -> dict | None:
         for _chunk, response in batches:
             batch = {}
             for item in response.get("items", []):
-                match = _ISO_DURATION.match(item.get("contentDetails", {}).get("duration") or "")
-                if match:
-                    days, hours, minutes, seconds = (int(g or 0) for g in match.groups())
-                    batch[item["id"]] = ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+                seconds = _duration_s(item)
+                if seconds is not None:
+                    batch[item["id"]] = seconds
             result.update(batch)
             if on_found and batch:
                 on_found(batch)

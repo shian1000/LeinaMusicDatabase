@@ -895,6 +895,7 @@ PERMISSION_APPLY_CORRECTIONS = "apply_corrections"
 PERMISSION_ADD_SONGS = "add_songs"
 PERMISSION_VIEW_AUTOMATION = "view_automation"
 PERMISSION_EDIT_RECORDING_TRIMS = "edit_recording_trims"
+PERMISSION_ANSWER_REQUESTS = "answer_requests"
 PERMISSION_LABELS = {
     PERMISSION_EDIT_GLOBAL_MOODS: "Edit global moods from Leina Radio (add and remove songs)",
     PERMISSION_APPLY_CORRECTIONS: "Field corrections from Leina Radio are saved without review (when nothing conflicts)",
@@ -903,6 +904,7 @@ PERMISSION_LABELS = {
     PERMISSION_VIEW_AUTOMATION: "See what the automation did (MDB Portable)",
     PERMISSION_EDIT_RECORDING_TRIMS: "Set where a recording's music starts and ends from Leina Radio (the "
                                      "times reach every Leina Radio)",
+    PERMISSION_ANSWER_REQUESTS: "Settle Leina Radio's requests from MDB Portable (songs are added, links changed)",
 }
 
 # ==================== Languages (utils/common/language_names.py, songs.language) ====================

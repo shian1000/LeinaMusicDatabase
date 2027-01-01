@@ -141,6 +141,15 @@ with every path passed on the command line.
   followed by the shared music.db. Only for users granted "view_automation"
   (else 403 {"error": "permission", "permission": "view_automation"}); 400
   bad parameters, 503 drive not mounted or the log unreadable.
+- Leina Radio's requests settled from MDB Portable (only with --users and
+  --inbox; request_review.py, only for users granted "answer_requests", else
+  403 as above): GET /review/requests -> the list MusicDatabase prepared, the
+  answers' states and what the worker does; GET /review/requests/answers ->
+  the same without the cases; PUT /review/requests/answers/<answer id> queues
+  one answer (202; 200 known already; 409 {"error": "id_taken" /
+  "already_answered"}), DELETE withdraws one still waiting (409 {"error":
+  "too_late"}), POST /review/requests/refresh asks for a new list (202).
+  Nothing here opens music.db: agent_cli/phone_review.py applies the answers.
 - Covers (only with --users; user_covers.py): PUT /users/<name>/covers/<sha256>
   stores a PNG/JPEG picture under the SHA-256 of its bytes (201 new, 200
   already stored, 400 hash mismatch, 413 over 4 MiB, 415 another type or
@@ -212,7 +221,7 @@ if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
 from musicdatabase_core import (account_auth, automation_log, global_mood_log, inbox_files,  # noqa: E402
-                                lyrics_timing, mood_sync, playlist_sync, server_rules)
+                                lyrics_timing, mood_sync, playlist_sync, request_review, server_rules)
 from musicdatabase_core.file_tools import connect_read_only  # noqa: E402
 from musicdatabase_core.certificates import (TLS_CERT_FILE, TLS_KEY_FILE, certificate_code,  # noqa: E402
                                              ensure_tls_certificate, tls_certificate_code)
@@ -251,6 +260,10 @@ USER_PATH_RE = re.compile(r"^/users/(?P<user>[^/]+)$")
 GLOBAL_MOOD_SONG_PATH_RE = re.compile(r"^/global-moods/(?P<mood>[^/]+)/songs/(?P<song>[^/]+)$")
 # /automation/runs, /automation/entries
 AUTOMATION_PATH_RE = re.compile(r"^/automation/(?P<what>runs|entries)$")
+# /review/requests, .../refresh, .../answers, .../answers/<answer id>
+REVIEW_LIST_PATH_RE = re.compile(r"^/review/requests(?P<answers>/answers)?$")
+REVIEW_REFRESH_PATH_RE = re.compile(r"^/review/requests/refresh$")
+REVIEW_ANSWER_PATH_RE = re.compile(r"^/review/requests/answers/(?P<id>[^/]+)$")
 # /library/<files.id>
 LIBRARY_PATH_RE = re.compile(r"^/library/(?P<id>[1-9][0-9]{0,17})$")
 # /lyrics/<songs.id>
@@ -262,6 +275,9 @@ USER_ROUTES = (
     (USER_PATH_RE, ("GET",), "_profile"),
     (GLOBAL_MOOD_SONG_PATH_RE, ("PUT", "DELETE"), "_global_mood_song"),
     (AUTOMATION_PATH_RE, ("GET",), "_automation"),
+    (REVIEW_LIST_PATH_RE, ("GET",), "_review"),
+    (REVIEW_REFRESH_PATH_RE, ("POST",), "_review"),
+    (REVIEW_ANSWER_PATH_RE, ("PUT", "DELETE"), "_review"),
 )
 # Copy of config.constants.LIBRARY_AUDIO_EXTENSIONS (this script can't import
 # it; a test keeps the two equal). Compared lowercased.
@@ -898,6 +914,60 @@ class ShareHandler(BaseHTTPRequestHandler):
             self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
             return
         self._reply_json(HTTPStatus.OK, {"entries": entries, "more": more})
+
+    # ---- requests settled from the phone (request_review.py), only with the permission ----
+
+    def _review(self, method: str, match: re.Match):
+        if self.inbox_dir is None:
+            self._reply(HTTPStatus.NOT_FOUND)
+            return
+        sender = self._sender()
+        if sender is None:
+            return
+        permission = account_auth.PERMISSION_ANSWER_REQUESTS
+        if permission not in account_auth.user_permissions(self.users_dir, sender):
+            self._reply_json(HTTPStatus.FORBIDDEN, {"error": "permission", "permission": permission})
+            return
+        store = request_review.Store(self.inbox_dir)
+        try:
+            if match.re is REVIEW_LIST_PATH_RE:
+                self._reply_json(HTTPStatus.OK, store.snapshot(cases=match.group("answers") is None))
+            elif match.re is REVIEW_REFRESH_PATH_RE:
+                if self.headers.get("Content-Length") and self._read_body(request_review.MAX_BODY_BYTES) is None:
+                    return
+                store.ask_refresh()
+                self._reply_json(HTTPStatus.ACCEPTED, {})
+            elif method == "DELETE":
+                answer = store.withdraw(match.group("id"))
+                if answer is None:
+                    self._reply(HTTPStatus.NOT_FOUND)
+                else:
+                    self._reply_json(HTTPStatus.OK, {"answer": answer})
+            else:
+                self._queue_answer(store, match.group("id"), sender)
+        except request_review.Refused as exc:
+            self._reply_json(HTTPStatus.CONFLICT,
+                             {"error": exc.error, **({"answer": exc.answer} if exc.answer else {})})
+        except (OSError, sqlite3.Error) as exc:
+            print(f"The requests' review can't be used: {exc}", flush=True)
+            self._reply(HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def _queue_answer(self, store, answer_id: str, sender: str) -> None:
+        data = self._read_body(request_review.MAX_BODY_BYTES)
+        if data is None:
+            return
+        try:
+            body = json.loads(data)
+        except (ValueError, RecursionError):
+            body = None
+        problem = request_review.answer_problem(answer_id, body)
+        if problem:
+            self._reply(HTTPStatus.BAD_REQUEST, problem)
+            return
+        answer, new = store.queue(answer_id, body)
+        if new:
+            print(f"{sender}: an answer to a request, waiting", flush=True)
+        self._reply_json(HTTPStatus.ACCEPTED if new else HTTPStatus.OK, {"answer": answer})
 
     def _song_moves(self) -> dict:
         """The shared music.db's song_id_changes as {old: new or None}; {}

@@ -54,7 +54,7 @@ def _mdw_sync_command(server: "ContractServer") -> list[str]:
 
 
 TARGETS = {
-    "mdhs": (_mdhs_command, {"library", "lyrics", "unsigned_uploads", "global_moods", "plain_http", "sync", "automation",
+    "mdhs": (_mdhs_command, {"library", "lyrics", "unsigned_uploads", "global_moods", "plain_http", "sync", "automation", "review",
                              "catalog"}),
     "mdw": (_mdw_command, {"plain_http"}),
     "mdw-sync": (_mdw_sync_command, {"plain_http", "sync", "catalog"}),

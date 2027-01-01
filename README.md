@@ -209,11 +209,12 @@ Good to know:
   about the account changes). `loginctl show-user <user> --property=Linger` shows it;
   `sudo loginctl disable-linger <user>` turns it off again. Not needed on a desktop you're
   logged into anyway.
-- **What runs in the background**: Help → "Background services (Linux)" explains the four
+- **What runs in the background**: Help → "Background services (Linux)" explains the five
   systemd user units the setup installs (`musicdatabase-share` — the server — and
   `musicdatabase-inbox` — the automation: Leina Radio's new requests, the clean-ups and the GitHub publish, as often
   as Settings → "Automation" says; each a `.service` plus a
-  `.timer` in `~/.config/systemd/user/`), when they run and how to check, stop or remove them; its
+  `.timer`, the automation also a `.path` that starts it when you answer a request in MDB Portable, in
+  `~/.config/systemd/user/`), when they run and how to check, stop or remove them; its
   "Show the full unit files" prints them as installed, or what the setup would write.
 - **Turning it off**: the setup prints the `systemctl --user` commands for that.
 - After changing the folders or the addresses, run "Setup this PC for database sharing"

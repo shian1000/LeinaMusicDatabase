@@ -391,6 +391,9 @@ with `--inbox` = `Settings.phone_inbox_dir` (`.../Database/Inbox`):
   sharing server only, at `GET /automation/runs` and `GET /automation/entries` (paging and errors:
   its docstring; `tests/contract/test_contract_automation.py`), to users granted `view_automation`.
   Kept since 2026-12-03, never pruned; `auto_report.json` is unchanged beside it.
+  The owner's answers sent from MDB Portable wait in `Inbox/request_review.db` and are applied by the same
+  timer script, at once when the `musicdatabase-inbox.path` unit is installed (it watches
+  `Inbox/request_review.wanted`); [handoff](../handoffs/requests-review-for-musicdatabaseportable.md).
   The `apply_corrections` permission is a user's (account.json), not a device's. Leina Radio
   shows nothing for it. It stores permission names it doesn't know as text and checks only the
   ones it knows (its tests cover `apply_corrections`). A new permission therefore needs no change

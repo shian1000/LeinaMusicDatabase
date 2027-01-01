@@ -416,7 +416,8 @@ def run_unattended_steps(keys) -> list:
             if key not in keys or not automation_step_on(key, run_all_off):
                 continue
             if app_is_waiting():
-                say("MusicDatabase is starting - the remaining steps wait for the next run.")
+                say("MusicDatabase is starting or an answer from MDB Portable waits - "
+                    "the remaining steps wait for the next run.")
                 break
             label = RUN_ALL_STEP_LABELS[key]
             before = len(taken)

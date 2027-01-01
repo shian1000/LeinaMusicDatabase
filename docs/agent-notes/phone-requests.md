@@ -284,6 +284,18 @@ item holding no Song / Album / Artist (directly, or as song / songs / album / ar
 logged with its text only; a yes/no question names it with `ask_yes_no(subject=)`. A request
 change's structured part rides in its `"log"` key, which `add_auto_report()` drops
 ([handoff](../handoffs/automation-log-for-musicdatabaseportable.md)).
+
+**Answers from MDB Portable** (2026-12-31, permission `answer_requests`,
+[handoff](../handoffs/requests-review-for-musicdatabaseportable.md)): the sharing server keeps the
+prepared list and the queue in `Inbox/request_review.db` (`musicdatabase_core/request_review.py`),
+`agent_cli/phone_review.py` applies the answers through mdcli's `apply_answers()`, before the timer's own pass (its rules
+mustn't get to an answered case first) and after it; a pass going on stops for an answer or a list asked for as for the
+app (`prompts.stopping_for()`: runs of 13-29 min followed each other after 46 added songs, 2026-12-31). `apply_answers()` and `list_cases()` take the lock themselves:
+never call `process()` holding it. Answers that can ask the import something run one at a time - only
+`followup()` records a `case_id`, so in a batch a question couldn't be tied to its case, and one
+case's followups would answer another's. Until a phone has asked once the file doesn't exist and
+nothing runs. `requests list` carries what the owner decides by: video lengths and descriptions,
+a request's videos (`_add_facts()`).
 Details: `docs/runbooks/database.md` → "Requests from the phone". The app also depends on the `songs` / `artists` /
 `additional_song_artists` schema and on `songs.youtube_video_id`'s values (video id = linked,
 `"N/A"` = confirmed no video, NULL/`""` = unknown, which the phone may search for itself) —

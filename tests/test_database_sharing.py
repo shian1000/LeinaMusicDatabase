@@ -1259,9 +1259,9 @@ def test_install_is_idempotent_and_writes_expected_units(tmp_path, monkeypatch):
     second = sorted((p.name, p.read_text()) for p in sharing.SYSTEMD_USER_DIR.iterdir())
 
     assert first == second
-    assert [name for name, _ in second] == ["musicdatabase-inbox.service", "musicdatabase-inbox.timer",
-                                           "musicdatabase-share.service", "musicdatabase-share.timer"]
-    inbox_service, inbox_timer, service, timer = (text for _, text in second)
+    assert [name for name, _ in second] == ["musicdatabase-inbox.path", "musicdatabase-inbox.service",
+                                           "musicdatabase-inbox.timer", "musicdatabase-share.service", "musicdatabase-share.timer"]
+    inbox_path, inbox_service, inbox_timer, service, timer = (text for _, text in second)
     assert f"--port {sharing.Settings.sharing_port}" in service
     # HTTPS unless SHARING_TLS=off (conftest's empty .env: on)
     assert f"--tls-dir {sharing.SHARING_TLS_DIR}" in service
@@ -1282,9 +1282,12 @@ def test_install_is_idempotent_and_writes_expected_units(tmp_path, monkeypatch):
     assert f"Environment=PATH={Path(sys.executable).parent}:" in inbox_service
     assert "Type=oneshot" in inbox_service
     assert "OnUnitActiveSec=5min" in inbox_timer and "WantedBy=timers.target" in inbox_timer
+    # An answer from MDB Portable starts it at once; PathExists= would start it over and over
+    assert f"PathChanged={sharing.PHONE_INBOX_DIR}/request_review.wanted\n" in inbox_path
+    assert "Unit=musicdatabase-inbox.service" in inbox_path and "WantedBy=paths.target" in inbox_path
     assert calls == [
         ("daemon-reload",), ("enable", "musicdatabase-share.timer"), ("restart", "musicdatabase-share.service"),
-        ("enable", "--now", "musicdatabase-inbox.timer"),
+        ("enable", "--now", "musicdatabase-inbox.timer"), ("enable", "--now", "musicdatabase-inbox.path"),
     ] * 2
 
 

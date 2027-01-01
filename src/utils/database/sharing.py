@@ -27,6 +27,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from musicdatabase_core import request_review
 from config.constants import (
     INBOX_AUTO_TICK,
     INBOX_AUTO_SERVICE_NAME,
@@ -268,6 +269,21 @@ WantedBy=timers.target
 """
 
 
+def _inbox_path_unit() -> str:
+    # PathChanged=, not PathExists=: with the app open the answers have to
+    # wait, and a file that stays there would start the service over and over
+    return f"""[Unit]
+Description=Run the MusicDatabase automation as soon as an answer from MDB Portable comes
+
+[Path]
+PathChanged={f"{PHONE_INBOX_DIR}/{request_review.WAKE_FILE}".replace("%", "%%")}
+Unit={INBOX_AUTO_SERVICE_NAME}.service
+
+[Install]
+WantedBy=paths.target
+"""
+
+
 def _systemctl(*args: str) -> None:
     subprocess.run(["systemctl", "--user", *args], check=True, capture_output=True, text=True)
 
@@ -323,8 +339,11 @@ def install_sharing_service() -> list[str]:
     inbox_service_path = SYSTEMD_USER_DIR / f"{INBOX_AUTO_SERVICE_NAME}.service"
     inbox_timer_path = SYSTEMD_USER_DIR / f"{INBOX_AUTO_SERVICE_NAME}.timer"
     inbox_service_path.write_text(_inbox_service_unit(sys.executable))
+    inbox_path_path = SYSTEMD_USER_DIR / f"{INBOX_AUTO_SERVICE_NAME}.path"
     inbox_timer_path.write_text(_inbox_timer_unit())
-    steps = [f"Wrote {path}" for path in (service_path, timer_path, inbox_service_path, inbox_timer_path)]
+    inbox_path_path.write_text(_inbox_path_unit())
+    steps = [f"Wrote {path}" for path in (service_path, timer_path, inbox_service_path, inbox_timer_path,
+                                          inbox_path_path)]
 
     _systemctl("daemon-reload")
     _systemctl("enable", f"{SHARING_SERVICE_NAME}.timer")
@@ -334,6 +353,8 @@ def install_sharing_service() -> list[str]:
     _systemctl("enable", "--now", f"{INBOX_AUTO_SERVICE_NAME}.timer")
     steps.append(f"Enabled {INBOX_AUTO_SERVICE_NAME}.timer (wakes every {INBOX_AUTO_TICK}: new requests and the "
                  "GitHub publish, as often as Settings -> Automation says)")
+    _systemctl("enable", "--now", f"{INBOX_AUTO_SERVICE_NAME}.path")
+    steps.append(f"Enabled {INBOX_AUTO_SERVICE_NAME}.path (the same at once when MDB Portable sends an answer)")
     return steps
 
 
@@ -347,7 +368,7 @@ class UnitFile:
 
 
 def unit_files() -> list[UnitFile]:
-    """The four units, read-only for Help: each as installed on disk, or -
+    """The five units, read-only for Help: each as installed on disk, or -
     when it isn't - what install_sharing_service() would write now."""
     python = server_python()
     expected = {
@@ -355,6 +376,7 @@ def unit_files() -> list[UnitFile]:
         f"{SHARING_SERVICE_NAME}.timer": _timer_unit(),
         f"{INBOX_AUTO_SERVICE_NAME}.service": _inbox_service_unit(sys.executable),
         f"{INBOX_AUTO_SERVICE_NAME}.timer": _inbox_timer_unit(),
+        f"{INBOX_AUTO_SERVICE_NAME}.path": _inbox_path_unit(),
     }
     files = []
     for name, would_write in expected.items():
@@ -370,7 +392,7 @@ def unit_files() -> list[UnitFile]:
 
 def sharing_service_disable_hint() -> str:
     units = [f"{name}.{kind}" for name in (SHARING_SERVICE_NAME, INBOX_AUTO_SERVICE_NAME)
-             for kind in ("timer", "service")]
+             for kind in ("timer", "service")] + [f"{INBOX_AUTO_SERVICE_NAME}.path"]
     return (
         f"systemctl --user disable --now {' '.join(units)}\n"
         f"rm {' '.join(f'{SYSTEMD_USER_DIR}/{unit}' for unit in units)}\n"

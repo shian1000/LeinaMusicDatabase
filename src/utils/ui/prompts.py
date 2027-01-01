@@ -33,6 +33,7 @@ from utils.common.automation_settings import rule_names_fact, rule_on, user_rule
 _unattended = ContextVar("prompts_unattended", default=None)
 # time.monotonic() after which an unattended loop stops (time_limit())
 _deadline = ContextVar("prompts_deadline", default=None)
+_also_waiting: ContextVar = ContextVar("also_waiting", default=None)
 # The answers given ahead and the log of what was asked, inside scripted()
 _script = ContextVar("prompts_script", default=None)
 
@@ -186,9 +187,22 @@ def time_limit(seconds: float):
 
 
 def app_is_waiting() -> bool:
-    """Unattended: MusicDatabase is starting and waits for the automation."""
+    """Unattended: MusicDatabase is starting and waits for the automation, or
+    what stopping_for() names does."""
     from utils.database.app_lock import app_waiting
-    return _unattended.get() is not None and app_waiting()
+    also = _also_waiting.get()
+    return _unattended.get() is not None and (app_waiting() or (also is not None and also()))
+
+
+@contextmanager
+def stopping_for(waiting):
+    """Unattended loops inside stop as for the app when `waiting()` is true
+    (the automation: an answer sent from MDB Portable)."""
+    token = _also_waiting.set(waiting)
+    try:
+        yield
+    finally:
+        _also_waiting.reset(token)
 
 
 def stop_requested() -> bool:

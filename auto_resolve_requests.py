@@ -4,6 +4,9 @@ sharing"). Each run does only what Settings -> "Automation"'s intervals make
 due (utils/common/automation_settings.py), in this order:
 0. new requests fetched from the rented server, when switched on in Settings
    -> Server -> "Leina server" (utils/database/leina_server.py; off by default);
+   then the owner's answers sent from MDB Portable (agent_cli/phone_review.py;
+   nothing until that app has asked for the requests once), and those that came
+   meanwhile, with the list it shows, once more at the end of the run;
 1. the automatic pass over new requests (utils/database/inbox_auto.py), by
    the built-in rules turned on there and the owner's own ("My rules") -
    which may also add a song Leina Radio asked for;
@@ -147,9 +150,20 @@ def main() -> int:
 
 
 def _main() -> int:
-    from utils.database.public_database import publish_due
+    from agent_cli import phone_review
 
     _fetch_from_leina_server()
+    phone_review.process(prepare=False)
+    try:
+        return _automation()
+    finally:
+        phone_review.process()
+
+
+def _automation() -> int:
+    from agent_cli.phone_review import automation_running
+    from utils.database.public_database import publish_due
+
     requests = due("requests") and bool(new_request_paths())
     clean_ups = due("clean_ups") and files_changed("clean_ups", CLEAN_UP_INPUTS)
     lookups = due("lookups")
@@ -179,7 +193,7 @@ def _main() -> int:
             return 0
         databases = {path: path.stat().st_mtime_ns if path.exists() else None for path in DB_FILES.values()}
         # MDB Portable's timeline (utils/database/automation_log.py)
-        with logged_run() as log:
+        with automation_running(), logged_run() as log:
             if requests:
                 mark_run("requests")
                 log.part("requests")

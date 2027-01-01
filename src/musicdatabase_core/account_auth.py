@@ -67,11 +67,13 @@ PERMISSION_APPLY_CORRECTIONS = "apply_corrections"
 PERMISSION_ADD_SONGS = "add_songs"
 # GET /automation/* (automation_log.py), for the owner's MDB Portable
 PERMISSION_VIEW_AUTOMATION = "view_automation"
+# /review/requests* (request_review.py): reading the open requests and answering them, MDB Portable too
+PERMISSION_ANSWER_REQUESTS = "answer_requests"
 # Leina Radio's start / end of recordings are taken only from these users
 # (utils/database/recording_trims.py); the app sends trims only when it has it
 PERMISSION_EDIT_RECORDING_TRIMS = "edit_recording_trims"
 PERMISSIONS = (PERMISSION_EDIT_GLOBAL_MOODS, PERMISSION_APPLY_CORRECTIONS, PERMISSION_ADD_SONGS,
-               PERMISSION_VIEW_AUTOMATION, PERMISSION_EDIT_RECORDING_TRIMS)
+               PERMISSION_VIEW_AUTOMATION, PERMISSION_EDIT_RECORDING_TRIMS, PERMISSION_ANSWER_REQUESTS)
 
 # Compared against when the user doesn't exist, so a wrong username takes as
 # long as a wrong password (scrypt) and the answer doesn't tell them apart

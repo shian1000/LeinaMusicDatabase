@@ -122,7 +122,7 @@ def test_not_installed_shows_what_the_setup_would_write_and_writes_nothing(units
     help_menu.show_unit_files()
 
     out = capsys.readouterr().out
-    assert out.count("NOT installed - what the setup would write now") == 4
+    assert out.count("NOT installed - what the setup would write now") == 5
     assert sharing._service_unit(sharing.server_python()).strip() in out
     assert sharing._inbox_timer_unit().strip() in out
     assert not units_dir.exists()
@@ -142,7 +142,7 @@ def test_installed_units_are_shown_as_they_are_on_disk(units_dir, capsys):
     assert "musicdatabase-share.service\x1b[0m (installed - shown as it is on disk)" in out
     assert "musicdatabase-share.timer\x1b[0m (installed - shown as it is on disk; the setup would now write" in out
     assert "OnStartupSec=3min" in out
-    assert out.count("NOT installed") == 2
+    assert out.count("NOT installed") == 3
     assert {p.name: p.read_text() for p in units_dir.iterdir()} == before
 
 

@@ -100,6 +100,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(database_sessions, "_GLOBAL_DATABASE_SESSION", None)
     monkeypatch.setattr(database_sessions, "open_database_sessions", lambda: (factory(), _NoTagSession()))
     monkeypatch.setattr(database_sessions, "apply_song_id_changes", lambda **kw: None)
+    # Not the shared test folder's music.db, which another test may leave there empty
+    monkeypatch.setattr("utils.database.migrations.has_pending_migrations", lambda name: False)
 
     monkeypatch.setattr(review, "check_link_cases", lambda cases, on_case=None: {"api": True, "blocked": 0})
     monkeypatch.setattr(review, "check_correction_videos", lambda cases: {"api": True, "blocked": 0})

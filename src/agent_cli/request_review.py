@@ -34,6 +34,7 @@ from utils.ui import inbox_request_review as review
 from utils.youtube.manage_youtube_playlists import extract_video_id
 
 SKIP = "skip"
+DESCRIPTION_SHOWN = 600  # characters of a video's description in `requests list`
 
 
 def _plain(markup: str) -> str:
@@ -94,10 +95,15 @@ def _options_json(options: list) -> list[dict]:
 
 # ==================== links ====================
 
+def _may_keep_main(case) -> bool:
+    """Whether the reported link may stay the song's main one."""
+    return bool(case.dead_video_id and case.song.youtube_video_id == case.dead_video_id
+                and case.dead_still_plays is not False)
+
+
 def _several_params(case) -> dict:
     together = ir.videos_correct_together(case)
-    keep = bool(case.dead_video_id and case.song.youtube_video_id == case.dead_video_id
-                and case.dead_still_plays is not False)
+    keep = _may_keep_main(case)
     return {"videos": f"those of {together} that are correct" + (" (default: both)" if len(together) == 2 else ""),
             "main": f"one of the videos - the song's link, the rest additional videos"
                     + (' - or "keep" (the current link stays the main one)' if keep else "")}
@@ -117,7 +123,8 @@ def link_options(case, kind: str) -> list[dict]:
             options.append(_option("paste_link", label, value, url="a YouTube video link or id"))
         elif value == review._SEVERAL:
             key = "both_links" if len(together) == 2 else "several_links"
-            options.append(_option(key, label, value, **_several_params(case)))
+            options.append({**_option(key, label, value, **_several_params(case)),
+                            "videos": together, "keep_main": _may_keep_main(case)})
         else:
             decision, video_id = value
             key = {ir.USE_VIDEO: f"use:{video_id}", ir.NO_VIDEO: "na", ir.KEEP: "keep",
@@ -180,8 +187,7 @@ def _link_answer(case, kind: str, answer: dict):
         if len(videos) == 1:
             return ir.USE_VIDEO, videos[0], []
         main = answer.get("main")
-        keep = (case.dead_video_id and case.song.youtube_video_id == case.dead_video_id
-                and case.dead_still_plays is not False)
+        keep = _may_keep_main(case)
         if main == "keep" and keep:
             return ir.KEEP, None, list(videos)
         if main not in videos:
@@ -234,8 +240,17 @@ def correction_options(session, case) -> list[dict]:
                       if decision in (fc.MOVE_TO_ARTIST, fc.NEW_ARTIST) or (case.is_covered_artist and decision == fc.ACCEPT)
                       else {"old_video_wrong": "true = remember the replaced video as wrong for the song"}
                       if fc.replaced_video(case, case.new_value) and decision == fc.ACCEPT else {})
-            options.append(_option(key, label, value, **params))
+            row = review.song_album_to_rename(case) if decision == fc.RENAME_ALBUM else target
+            options.append({**_option(key, label, value, **params), **_target(row)})
     return options
+
+
+def _target(row) -> dict:
+    """The artist or album an option names, apart from its label."""
+    if getattr(row, "id", None) is None:
+        return {}
+    return {"target": {"id": row.id, "name": getattr(row, "name", None) or getattr(row, "title", None),
+                       "songs": len(row.songs) if hasattr(row, "songs") else None}}
 
 
 def _artist_ref(session, artist_id):
@@ -618,8 +633,55 @@ def list_cases(lookups: bool = True) -> dict:
             result["cases"].append(song_case_json(session, case))
         result["cases"] += [album_case_json(c) for c in opened["album_request"]]
         result["cases"] += [deleted_case_json(item) for item in deleted_song_requests(session)]
+        _add_facts(session, result["cases"], lookups)
         session.rollback()
         return result
+
+
+def _add_facts(session, cases: list[dict], lookups: bool) -> None:
+    """What tells one recording from another, added to the listed cases: each
+    video's length and the start of its description, a request's videos and a
+    dead link's, the songs' album, year and length."""
+    from utils.database.datatables import Song
+    from utils.database.song_request_songs import LibraryFiles
+    from utils.database.video_durations import stored_video_durations
+    from utils.youtube.manage_youtube_playlists import videos_exist_via_api
+
+    asked = {v for case in cases for v in (case.get("request") or {}).get("youtube_video_ids") or ()}
+    asked |= {v["video_id"] for case in cases for v in case.get("videos") or ()}
+    asked |= {case["dead_video_id"] for case in cases if case.get("dead_video_id")}
+    details, listed = {}, None
+    if lookups and asked:
+        listed = videos_exist_via_api(sorted(asked), details=details)
+    songs = [s for case in cases for s in (case.get("song"), case.get("may_be"), case.get("added_as")) if s]
+    lengths = stored_video_durations(session, [*asked, *(s.get("youtube_video_id") for s in songs)])
+    files = LibraryFiles(session)
+
+    def about(video_id: str, known: dict | None = None) -> dict | None:
+        found = details.get(video_id) or {}
+        facts = {"title": found.get("title"), "channel": found.get("channel"), **(known or {}),
+                 "duration_s": found.get("duration_s") or lengths.get(video_id),
+                 "description": (found.get("description") or "").strip()[:DESCRIPTION_SHOWN] or None}
+        return facts if any(facts.values()) else None
+
+    def video(video_id: str) -> dict:
+        # Listed isn't proof that it plays; only "gone" is final
+        gone = listed is not None and listed.get(video_id) is False
+        return {"video_id": video_id, "plays": False if gone else None, "youtube": about(video_id)}
+
+    for case in cases:
+        for shown in case.get("videos") or ():
+            shown["youtube"] = about(shown["video_id"], shown.get("youtube"))
+        if case.get("dead_video_id"):
+            case["dead_video"] = {**video(case["dead_video_id"]),
+                                  **({"plays": False} if case.get("dead_confirmed_gone") else {})}
+        if "youtube_video_ids" in (case.get("request") or {}):
+            case["request"]["videos"] = [video(v) for v in case["request"]["youtube_video_ids"]]
+    for shown in songs:
+        song = session.get(Song, shown.get("id") or shown.get("song_id"))
+        if song is not None:
+            shown.update(album=song.album, year=song.year, duration_s=lengths.get(song.youtube_video_id)
+                         or next(iter(files.lengths(song.id)), None))
 
 
 def _settled_json(kind: str, case) -> dict:
@@ -664,13 +726,18 @@ def read_answers(path: str) -> dict:
 
 
 def answer(path: str, fill_missing=None) -> dict:
-    """Apply an answers file the way the review applies the owner's answers."""
+    """Apply an answers file (apply_answers())."""
+    return apply_answers(read_answers(path), fill_missing)
+
+
+def apply_answers(data: dict, fill_missing=None) -> dict:
+    """Apply answers ({"answers", "followups", "fill_missing"}, an answers
+    file's content) the way the review applies the owner's."""
     from menu.main_menu.enter_database.manage_database.fetch_database_data.fill_missing_data import (
         fill_missing_for_import,
     )
     from utils.database.database_sessions import submit_global_database_session
 
-    data = read_answers(path)
     wanted = _ByCaseId()
     for given in data.get("answers", []):
         wanted[given["case_id"]] = given

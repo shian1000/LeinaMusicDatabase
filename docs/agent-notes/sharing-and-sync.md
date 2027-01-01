@@ -26,7 +26,7 @@ address, `localhost`, the machine's host name or its Tailscale MagicDNS name (re
 way of reaching the server by name must add that name there. The app depends on that contract, so don't change
 the port or file names unilaterally (nor `/library/<id>`, nor `/lyrics/<song id>` and its JSON, nor the inbox URL, name pattern or answers, nor the playlist / mood / global-mood / cover / listens / saved-songs / later-links / `GET /users/<name>`
 endpoints and their JSON, nor the folder endpoints, nor the permission names, nor MDB Portable's
-`/automation/runs` / `/automation/entries` and their JSON).
+`/automation/runs` / `/automation/entries` / `/review/requests...` and their JSON).
 
 ## `users.py` - users and logging in
 

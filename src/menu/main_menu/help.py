@@ -113,7 +113,7 @@ def _startup_text() -> str:
 
 
 _BACKGROUND_SERVICES = """
-Settings -> Server -> "Setup this PC for database sharing" installs four systemd user units in
+Settings -> Server -> "Setup this PC for database sharing" installs five systemd user units in
 ~/.config/systemd/user/ (user units: no root, they run as you). They're only there once you said
 yes to installing the server.
 
@@ -158,6 +158,9 @@ musicdatabase-inbox.service + musicdatabase-inbox.timer - the automation
   in a terminal window" on, in a window that opens on your desktop for each run with something to
   do (hidden as before when nobody is logged in to the desktop). After a change it refreshes the
   copy for Leina Radio.
+  musicdatabase-inbox.path runs it at once when you answer a request in MDB Portable, the owner's
+  own app (Users -> Permissions says who may): the answer is saved as if given here, or waits
+  until MusicDatabase is closed. Without such an answer it does nothing.
   Your own answers (in the request review and in every checkbox list or yes/no question) go into
   data/decision_log.jsonl, the material for new rules.
 
@@ -170,14 +173,14 @@ Checking, stopping, removing (in a terminal):
   journalctl --user -u musicdatabase-share -u musicdatabase-inbox    what they printed
   systemctl --user stop musicdatabase-share.service         stop the server until the next login
   systemctl --user disable --now musicdatabase-share.timer musicdatabase-share.service
-      musicdatabase-inbox.timer musicdatabase-inbox.service       turn them off for good
-  then delete the four files in ~/.config/systemd/user/ and run: systemctl --user daemon-reload
+      musicdatabase-inbox.timer musicdatabase-inbox.path musicdatabase-inbox.service    ... for good
+  then delete the five files in ~/.config/systemd/user/ and run: systemctl --user daemon-reload
 Running the setup again reinstalls them with the current settings; it also prints these commands.
 """
 
 
 def show_unit_files() -> None:
-    """The four units as installed, or what the setup would write - read-only."""
+    """The five units as installed, or what the setup would write - read-only."""
     from utils.database.sharing import unit_files
 
     for unit in unit_files():
